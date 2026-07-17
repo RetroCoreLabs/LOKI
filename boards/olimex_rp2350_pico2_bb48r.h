@@ -109,13 +109,26 @@
 #endif
 
 /* --- Silicon stepping ---------------------------------------------------
- * PICO_RP2350_A2_SUPPORTED gates the bootrom workaround for RP2350-E3 (the
- * activity-LED bug in rom_reset_usb_boot). It is NOT an E9 mitigation -
- * a common and expensive misreading. E9 (GPIO input + pull-down latching at
- * ~2.0-2.2 V) has NO software workaround at all; pico-sdk issue #1914 was
- * closed with "We won't be providing a software workaround in the SDK...
- * The user can use an external resistor." E9 is fixed in A3/A4 silicon.
- * `chip` on the console prints the stepping and decodes E9 status.
+ * MEASURED 17-JUL-2026 on the bench BB48R (board id 8C15A713EC7AED4E):
+ *   SYSINFO_CHIP_ID revision = 2  ->  stepping A2  ->  RP2350-E9 IS PRESENT.
+ *
+ * The board was NEWLY BOUGHT. "New" therefore does NOT imply A3/A4 - Olimex
+ * is shipping A2 stock. DESIGN FOR A2; do not gamble the BOM on stepping.
+ *
+ * E9: a GPIO input with a pull-down can latch at ~2.0-2.2 V instead of 0 V.
+ * No software workaround exists - pico-sdk issue #1914 was closed with "We
+ * won't be providing a software workaround in the SDK as it isn't clear what
+ * you'd do. The user can use an external resistor." Fixed only in A3/A4.
+ * Mitigation: external pull-downs <= 8.2k. The card design currently
+ * specifies 10k (CONTROLLER-DESIGN.md line 5117) on the /OE_DAISY_* and
+ * BUS_DRIVE_OK fail-safe defaults - too weak. Change them to 4.7k before
+ * schematic capture. Pull-UPS are unaffected; E9 is pull-down only.
+ *
+ * PICO_RP2350_A2_SUPPORTED below is NOT the E9 mitigation - it gates the
+ * bootrom workaround for erratum E3 (the activity-LED bug in
+ * rom_reset_usb_boot). Conflating the two is a common, expensive misreading.
+ *
+ * `chip` on the console prints the stepping and decodes E9 status live.
  */
 #ifndef PICO_RP2350_A2_SUPPORTED
 #define PICO_RP2350_A2_SUPPORTED 1

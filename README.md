@@ -128,17 +128,35 @@ capture is proven:
 2. **BD drive abstraction.** The doc drives a full 24-bit value in one `pio_sm_put`, but
    the hardware is 8-bit latched (3 chunks via `LE_OUT_0/1/2` + `/BD_OE_BUS`). Whether
    `BD_DRIVE_CMD` hides the chunking inside the PIO SM is **not stated**.
-3. **RP2350-E9 vs the fail-safe pull-downs.** An RP2350 GPIO as input with a pull-down
-   can latch at **~2.0-2.2 V** instead of 0. There is **no software mitigation** —
-   pico-sdk maintainer, closing issue #1914: *"We won't be providing a software
-   workaround… The user can use an external resistor."* Fixed only in **A3/A4 silicon**;
-   documented mitigation is an external pull-down **≤ 8.2 kΩ**.
-   `CONTROLLER-DESIGN.md` specifies **10 kΩ** (line 5117, "0603 4x10K array") on exactly
-   the safety-critical defaults — the `/OE_DAISY_*` pass-through and the master
-   `BUS_DRIVE_OK` enable. During reset those pins are high-Z inputs, i.e. precisely when
-   the pull-down is load-bearing. **10 kΩ > 8.2 kΩ.** Action: `t01_blink` prints the
-   stepping; drop pull-downs to 4.7 kΩ regardless. (`PICO_RP2350_A2_SUPPORTED` is *not*
-   an E9 mitigation — that's erratum E3, the activity LED.)
+3. **RP2350-E9 — CONFIRMED PRESENT. Not a risk; a measured fact.**
+
+   **The BB48R on this bench reports stepping A2** (`chip` on 17-JUL-2026: board id
+   `8C15A713EC7AED4E`, `SYSINFO_CHIP_ID revision = 2`). The board was newly bought, so
+   **"new" does not imply A3/A4 — Olimex is shipping A2 stock. Design for A2.**
+
+   E9: an RP2350 GPIO as input with a pull-down can latch at **~2.0-2.2 V** instead of 0.
+   There is **no software mitigation** — pico-sdk maintainer, closing issue #1914:
+   *"We won't be providing a software workaround… The user can use an external
+   resistor."* Fixed only in A3/A4 silicon. Documented mitigation: external pull-down
+   **≤ 8.2 kΩ**. `CONTROLLER-DESIGN.md` specifies **10 kΩ** (line 5117, "0603 4x10K
+   array") on exactly the safety-critical defaults:
+
+   | Pin | Intended safe state | On A2 with 10 kΩ |
+   |---|---|---|
+   | `/OE_DAISY_GRANT` `/OE_DAISY_IDENT` (GPIO46-47) | LOW = pass-through enabled | may latch HIGH → **daisy chain blocked**; downstream cards never see GRANT/IDENT |
+   | `BUS_DRIVE_OK` | LOW = drivers off | may latch HIGH → **bus drivers enabled before firmware boots** |
+
+   During reset these pins are high-Z inputs — precisely when the pull-down is
+   load-bearing. So `CONTROLLER-DESIGN.md`'s claim that *"even a hardware fault that
+   crashes the MCU still leaves the card in a safe state"* is **FALSE on A2 with 10 kΩ**,
+   and the second row is the bus-contention scenario the same doc rates *Critical*.
+
+   **ACTION (before schematic capture): change every pull-DOWN to 4.7 kΩ.** Pull-ups are
+   unaffected — E9 is pull-down only. Do this regardless of stepping: the BOM must not
+   depend on which silicon happened to be in stock.
+
+   (`PICO_RP2350_A2_SUPPORTED` is *not* an E9 mitigation — that's erratum E3, the
+   activity LED. A common and expensive misreading.)
 4. **The BB48R BOM is not in the Olimex repo.** `PICO2-BB48_Rev_A_BOM.csv` is the
    **base BB48**: `U1 W25Q16` (2 MB) assembled, while `U4 W25Q128` (16 MB flash),
    `U5 APS6404L` (8 MB PSRAM) and `R19-R23` (10 k SD pull-ups) are all `NA` — not

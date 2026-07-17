@@ -24,6 +24,26 @@
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
+/* --- configASSERT --------------------------------------------------------
+ * REQUIRED: the RP2350_ARM_NTZ port's portmacro.h calls configASSERT()
+ * directly (vPortRecursiveLock: "configASSERT( ulLockNum <
+ * portRTOS_SPINLOCK_COUNT )"). Omitting it fails the build with
+ * "implicit declaration of function 'configASSERT'".
+ *
+ * RC422Dev defines it EMPTY - `#define configASSERT( x )` - which builds, but
+ * silently deletes every internal FreeRTOS check including that spinlock
+ * bounds test. Not copied here: on this card a silently corrupted lock would
+ * surface as an intermittent bus fault, which is a horrible thing to chase.
+ *
+ * assert() compiles out under NDEBUG, so Release builds pay nothing.
+ * The __ASSEMBLER__ guard is needed because some ports include this header
+ * from .S files, where #include <assert.h> is meaningless.
+ */
+#ifndef __ASSEMBLER__
+    #include <assert.h>
+    #define configASSERT(x) assert(x)
+#endif
+
 /* Scheduler */
 #define configUSE_PREEMPTION                    1
 #define configUSE_TIME_SLICING                  1

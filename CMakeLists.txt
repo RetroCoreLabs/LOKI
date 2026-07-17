@@ -10,7 +10,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# == DO NEVER EDIT THE NEXT LINES for Raspberry Pi Pico VS Code Extension to work ==
+# == DO NOT EDIT THE FOLLOWING LINES for the Raspberry Pi Pico VS Code Extension to work ==
 if(WIN32)
     set(USERHOME $ENV{USERPROFILE})
 else()
@@ -98,9 +98,21 @@ message(STATUS "NDModulE: HAL = ${NDM_HAL_NAME}")
 # CMakeLists says "FreeRTOS-Kernel" - that works on NTFS and breaks on Linux/CI.
 set(FREERTOS_KERNEL_PATH "${CMAKE_CURRENT_LIST_DIR}/external/FreeRTOS-Kernel")
 
-# NOTE: RC422Dev sets `FREERTOS_PORT GCC_ARM_CM0`. Do NOT carry that over - it is
-# vestigial. The fork's FreeRTOS_Kernel_import.cmake selects the port from
-# PICO_PLATFORM itself (rp2350-arm-s -> RP2350_ARM_NTZ) and ignores that variable.
+# RC422Dev sets `FREERTOS_PORT GCC_ARM_CM0` AND does an add_subdirectory() of the
+# kernel ROOT. Neither is needed here, and they only make sense together:
+#
+#   FreeRTOS_Kernel_import.cmake already ends with
+#       add_subdirectory(${FREERTOS_KERNEL_PATH}/${..._RELATIVE_PATH} FREERTOS_KERNEL)
+#   i.e. it adds the PORT directory (portable/ThirdParty/GCC/RP2350_ARM_NTZ),
+#   whose CMakeLists pulls in library.cmake, which is what actually defines the
+#   FreeRTOS-Kernel / FreeRTOS-Kernel-Heap4 targets we link below.
+#
+# Adding the kernel ROOT on top of that runs generic upstream FreeRTOS CMake,
+# which requires FREERTOS_PORT and otherwise dies with
+#   "No SOURCES given to target: freertos_kernel_port".
+# That is the ONLY reason RC422Dev needs FREERTOS_PORT - to satisfy a subdirectory
+# it did not need to add. Drop both, not one: dropping FREERTOS_PORT while keeping
+# the root add_subdirectory is what broke this build the first time.
 add_library(freertos_config INTERFACE)
 target_include_directories(freertos_config SYSTEM INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/include
@@ -116,7 +128,8 @@ else()
     message(FATAL_ERROR "Unsupported PICO_PLATFORM '${PICO_PLATFORM}'")
 endif()
 
-add_subdirectory(${FREERTOS_KERNEL_PATH} FreeRTOS-Kernel)
+# NO add_subdirectory(${FREERTOS_KERNEL_PATH}) here - see the note above. The
+# import cmake has already added the port dir, which defines the targets.
 
 # --- NDDeviceCore -----------------------------------------------------------
 # The portable device cores - the SAME .c files the ND-120 Verilator gate
