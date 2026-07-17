@@ -60,10 +60,15 @@ USB-C, BOOT/RESET buttons, 3.3 V @ 2 A DCDC, 69 × 18 mm, 0.6" row spacing.
 **FreeRTOS on core 0 only. The bus loop is bare-metal on core 1.** Both physical cores
 are used; the kernel just doesn't own core 1.
 
-`CONTROLLER-DESIGN.md` rates the **IDENT decision window at 100 ns**; the PIO trigger
-read is ~7 ns. FreeRTOS scheduling latency is microseconds — three orders of magnitude
-too slow. Even a max-priority task pinned with core affinity still takes the tick ISR on
-its core, so IDENT would be lost intermittently to a timer interrupt.
+The hard constraint is the **8 µs total bus cycle** (the BCU's timeout), plus a **50 ns
+BAPR address hold** that needs a latch — PIO is fast enough. A bus handler in a FreeRTOS
+task can be preempted for a full **1 ms time slice — 125× over budget** — and critical
+sections mask interrupts for µs at a time. Core-1 bare-metal costs nothing, because core
+0 has no hard deadlines.
+
+> **Do not cite "the 100 ns IDENT window" as the reason.** That figure is a *soft design
+> target*, not a deadline — see open issue #1. Earlier revisions of this README argued
+> the split from it and were wrong by 80×.
 
 | Core | Runs | Rules |
 |---|---|---|
@@ -122,9 +127,44 @@ capture is proven:
 
 ## Open issues — do not silently resolve these
 
-1. **IDENT 100 ns window.** `CONTROLLER-DESIGN.md`'s issues table says *add a CPLD
-   (ATF1502)*; a later section says *make the card last in the daisy chain and skip it*.
-   They contradict. **Resolve before schematic capture** — it changes the chip count.
+1. **IDENT — RESOLVED 17-JUL-2026. No CPLD. And there is no 100 ns deadline.**
+
+   `CONTROLLER-DESIGN.md`'s "Critical Issues" table still says *"IDENT 100 ns timing |
+   CRITICAL | Add CPLD comparator"*. **That text is stale and it is a trap** — it was
+   superseded twice and never deleted. `git log -S` on the doc proves the order (all
+   2026-04-10): `beddab3` added the CPLD position → `2b5ed6d` added the no-CPLD
+   solutions → `47f30d6` **"Reframe IDENT as a normal 8us bus cycle, not a 100ns hard
+   deadline"**. The current truth is §"IDENT Cycle Reality Check: It's Just a Bus Cycle"
+   (line 3235): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
+   bounded by the 8 us total cycle limit, and the bus is fully asynchronous."* The
+   Decision Matrix (line 3649) concludes: *"Avoid CPLD unless future flexibility is
+   required."*
+
+   **Locked-in design — one PIO SM + a pending-levels mask** (supersedes the doc's
+   Solutions A/B/C/D):
+
+   ```
+   firmware updates a 4-bit mask only when pending-interrupt state changes (rare)
+   PIO SM:  mask == 0        -> pass-through enabled, never blocks, zero latency
+            /BAPR + match    -> block chain, IRQ firmware, decide within 8 µs
+            /BAPR + no match -> forward (few ns)
+   ```
+
+   A card with no interrupt pending cannot be the IDENT target, so the common case needs
+   no analysis at all. That reframes the question from "which level is it" (the doc's
+   Solution C burned 4 PIO SMs, one per level) to "do I have anything pending" — a 4-bit
+   mask and **one** SM. No CPLD, no comparator, no last-slot constraint.
+
+   It is also *more correct*, not merely faster: the apparent race between the mask
+   update and BAPR is the bus's own specified behaviour. Per
+   `nd-120/Verilog/ND-BUS-DEVICES/README.md`, *"interrupt status for IDENT freezes at
+   BAPR… A request/interrupt raised after the freeze edge waits for the next round."*
+   The mask **is** the frozen status. `ND_TAPE_400.v` samples pending identically, so
+   `make test-tape-core` will enforce the match.
+
+   Residual risk: firmware dying with a stale non-zero mask leaves the chain blocked →
+   pull-down default + watchdog. Note that pull-down is an **E9** pull-down — 4.7 kΩ,
+   see issue #3.
 2. **BD drive abstraction.** The doc drives a full 24-bit value in one `pio_sm_put`, but
    the hardware is 8-bit latched (3 chunks via `LE_OUT_0/1/2` + `/BD_OE_BUS`). Whether
    `BD_DRIVE_CMD` hides the chunking inside the PIO SM is **not stated**.

@@ -22,7 +22,9 @@
 
 static void showPrompt(void)
 {
-    printf("ndm> ");
+    /* Mode-aware: "ndm> " at the root, "dos> " inside dos mode. The console
+     * does not know what modes exist - it just asks for the active prompt. */
+    printf("%s", console_prompt());
     fflush(stdout);
 }
 

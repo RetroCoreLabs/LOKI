@@ -1,0 +1,675 @@
+/**************************************************************************
+** DOS MODE - FAT filesystem shell on the SD card                        **
+**                                                                       **
+** Ronny Hansen                                                          **
+***************************************************************************/
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "pico/stdlib.h"
+
+#include "ff.h"
+#include "sd_spi.h"
+#include "commands.h"
+#include "dos.h"
+
+static FATFS g_fs;
+static bool  g_mounted;
+
+/* One shared 512-byte staging buffer for copy/type. Static, not on the stack:
+ * the console task has 2 KB and a 512-byte frame would eat a quarter of it. */
+static BYTE g_buf[512];
+
+/* Larger staging buffer for the speed test. A big f_read/f_write lets FatFs
+ * take its multi-block CMD18/CMD25 fast path - a 512-byte-per-call loop would
+ * measure per-call overhead, not the card. Static for the same stack reason. */
+#define SPEED_BUF   8192
+static BYTE g_speedbuf[SPEED_BUF];
+
+/* Runaway guard for `dir`. A corrupt cluster chain makes FatFs list forever;
+ * cap it and say so rather than scroll until reset. No real FAT dir is this big. */
+#define DIR_MAX_ENTRIES  4096
+
+/* --- helpers ------------------------------------------------------------ */
+
+/** FatFs result -> text. Printing "FR_NO_FILE" beats printing "error 4". */
+static const char *fr_str(FRESULT fr)
+{
+    switch (fr)
+    {
+    case FR_OK:                  return "ok";
+    case FR_DISK_ERR:            return "disk error";
+    case FR_INT_ERR:             return "internal error";
+    case FR_NOT_READY:           return "not ready (no card?)";
+    case FR_NO_FILE:             return "no such file";
+    case FR_NO_PATH:             return "no such path";
+    case FR_INVALID_NAME:        return "invalid name";
+    case FR_DENIED:              return "denied (dir not empty / read-only?)";
+    case FR_EXIST:               return "already exists";
+    case FR_INVALID_OBJECT:      return "invalid object";
+    case FR_WRITE_PROTECTED:     return "write protected";
+    case FR_INVALID_DRIVE:       return "invalid drive";
+    case FR_NOT_ENABLED:         return "no work area";
+    case FR_NO_FILESYSTEM:       return "no FAT filesystem";
+    case FR_TIMEOUT:             return "timeout";
+    case FR_LOCKED:              return "locked";
+    case FR_NOT_ENOUGH_CORE:     return "out of memory (LFN buffer?)";
+    case FR_TOO_MANY_OPEN_FILES: return "too many open files";
+    case FR_INVALID_PARAMETER:   return "invalid parameter";
+    default:                     return "unknown error";
+    }
+}
+
+static void print_err(const char *what, FRESULT fr)
+{
+    printf("%s: %s (FRESULT %d)\r\n", what, fr_str(fr), (int)fr);
+}
+
+/** FAT type -> text, for the mount report. */
+static const char *fs_type_str(BYTE type)
+{
+    switch (type)
+    {
+    case FS_FAT12: return "FAT12";
+    case FS_FAT16: return "FAT16";
+    case FS_FAT32: return "FAT32";
+    case FS_EXFAT: return "exFAT";
+    default:       return "unknown";
+    }
+}
+
+/** Print a byte count in whatever unit keeps it readable. */
+static void print_size(uint64_t bytes)
+{
+    if (bytes >= (1ull << 30))
+        printf("%lu.%02lu GB", (unsigned long)(bytes >> 30),
+               (unsigned long)(((bytes >> 20) & 1023) * 100 / 1024));
+    else if (bytes >= (1ull << 20))
+        printf("%lu.%02lu MB", (unsigned long)(bytes >> 20),
+               (unsigned long)(((bytes >> 10) & 1023) * 100 / 1024));
+    else if (bytes >= 1024)
+        printf("%lu.%02lu KB", (unsigned long)(bytes >> 10),
+               (unsigned long)((bytes & 1023) * 100 / 1024));
+    else
+        printf("%lu B", (unsigned long)bytes);
+}
+
+/** The card + filesystem facts, printed on entry to dos mode. */
+static void report_card(void)
+{
+    FATFS *fs;
+    DWORD free_clusters;
+    FRESULT fr;
+    uint64_t total_b, free_b;
+    char label[24];
+    DWORD vsn;
+
+    printf("\r\n");
+    printf("CARD      %s\r\n", sd_type_name());
+    printf("BUS       SPI 1-bit @ %lu kHz  (4-bit impossible: only SD_DAT0 is\r\n",
+           (unsigned long)(sd_get_clk_hz() / 1000));
+    printf("          wired on the BB48R - verified in Olimex's schematic)\r\n");
+
+    if (sd_sector_count() != 0)
+    {
+        printf("CAPACITY  ");
+        print_size((uint64_t)sd_sector_count() * 512ull);
+        printf("  (%lu sectors)\r\n", (unsigned long)sd_sector_count());
+    }
+
+    fr = f_getfree("", &free_clusters, &fs);
+    if (fr != FR_OK)
+    {
+        print_err("f_getfree", fr);
+        return;
+    }
+
+    /* (total clusters - 2) reserved entries, per the FAT spec. */
+    total_b = (uint64_t)(fs->n_fatent - 2) * fs->csize * 512ull;
+    free_b  = (uint64_t)free_clusters * fs->csize * 512ull;
+
+    printf("FS        %s", fs_type_str(fs->fs_type));
+#if FF_USE_LABEL
+    if (f_getlabel("", label, &vsn) == FR_OK)
+    {
+        if (label[0] != '\0')
+            printf("  label \"%s\"", label);
+        printf("  serial %04lX-%04lX",
+               (unsigned long)(vsn >> 16), (unsigned long)(vsn & 0xFFFF));
+    }
+#else
+    (void)label; (void)vsn;
+#endif
+    printf("\r\n");
+
+    printf("CLUSTER   %lu bytes (%u sectors)\r\n",
+           (unsigned long)fs->csize * 512ul, (unsigned)fs->csize);
+
+    printf("TOTAL     ");
+    print_size(total_b);
+    printf("\r\nFREE      ");
+    print_size(free_b);
+    if (total_b != 0)
+        printf("  (%lu%% used)",
+               (unsigned long)(100ull - (free_b * 100ull / total_b)));
+    printf("\r\n\r\n");
+}
+
+/* --- commands ----------------------------------------------------------- */
+
+static void dosDir(const char *args)
+{
+    /*
+     * STATIC, not on the stack. FILINFO with LFN is ~280 bytes and DIR is not
+     * tiny; together with cwd[] and printf's own appetite they overflowed the
+     * console task's 2 KB stack and corrupted the adjacent DIR mid-traversal.
+     * The tell: 8.3-only entries showed the PREVIOUS long name (corrupted
+     * DIR.blk_ofs) and the last entry repeated forever (corrupted DIR.dptr).
+     * configCHECK_FOR_STACK_OVERFLOW=2 missed it - the corruption never
+     * reached the end-of-stack canary. Static is safe: the console is
+     * single-task, so dir is never re-entered.
+     */
+    static DIR     dir;
+    static FILINFO fno;
+    static char    cwd[256];
+
+    FRESULT fr;
+    const char *path = (args != NULL && *args != '\0') ? args : ".";
+    unsigned long files = 0, dirs = 0;
+    uint64_t bytes = 0;
+
+    if (f_getcwd(cwd, sizeof(cwd)) == FR_OK)
+        printf("\r\n Directory of %s\r\n\r\n", cwd);
+
+    fr = f_opendir(&dir, path);
+    if (fr != FR_OK)
+    {
+        print_err("f_opendir", fr);
+        return;
+    }
+
+    for (;;)
+    {
+        /*
+         * Clear fname before EVERY f_readdir. FatFs's get_fileinfo uses
+         * fno.fname[0]==0 as its "no LFN present, copy the 8.3 name" sentinel
+         * (ff.c:2742) and returns early at end-of-directory (ff.c:2655) - but
+         * it never clears fname[0] itself on those paths. So a reused FILINFO
+         * carries the PREVIOUS entry's name into any 8.3-only entry, and never
+         * goes empty at end-of-dir -> the classic infinite dir loop. The
+         * contract is that the caller presents a cleared fname each read.
+         */
+        fno.fname[0] = '\0';
+
+        fr = f_readdir(&dir, &fno);
+        if (fr != FR_OK)
+        {
+            print_err("f_readdir", fr);
+            break;
+        }
+        if (fno.fname[0] == '\0')
+            break;                      /* end of directory */
+
+        if (files + dirs >= DIR_MAX_ENTRIES)
+        {
+            printf("  ... stopped at %u entries (runaway guard - corrupt "
+                   "directory chain?)\r\n", DIR_MAX_ENTRIES);
+            break;
+        }
+
+        if (fno.fattrib & AM_DIR)
+        {
+            printf("  %04u-%02u-%02u  %02u:%02u    <DIR>          %s\r\n",
+                   (unsigned)((fno.fdate >> 9) + 1980),
+                   (unsigned)((fno.fdate >> 5) & 15),
+                   (unsigned)(fno.fdate & 31),
+                   (unsigned)(fno.ftime >> 11),
+                   (unsigned)((fno.ftime >> 5) & 63),
+                   fno.fname);
+            dirs++;
+        }
+        else
+        {
+            printf("  %04u-%02u-%02u  %02u:%02u  %12llu  %s\r\n",
+                   (unsigned)((fno.fdate >> 9) + 1980),
+                   (unsigned)((fno.fdate >> 5) & 15),
+                   (unsigned)(fno.fdate & 31),
+                   (unsigned)(fno.ftime >> 11),
+                   (unsigned)((fno.ftime >> 5) & 63),
+                   (unsigned long long)fno.fsize,
+                   fno.fname);
+            files++;
+            bytes += fno.fsize;
+        }
+    }
+    f_closedir(&dir);
+
+    printf("\r\n  %lu file(s)  ", files);
+    print_size(bytes);
+    printf("\r\n  %lu dir(s)\r\n\r\n", dirs);
+}
+
+static void dosCd(const char *args)
+{
+    FRESULT fr;
+    char cwd[256];
+
+    if (args == NULL || *args == '\0')
+    {
+        /* Bare `cd` prints where you are, like DOS. */
+        if (f_getcwd(cwd, sizeof(cwd)) == FR_OK)
+            printf("%s\r\n", cwd);
+        return;
+    }
+
+    fr = f_chdir(args);
+    if (fr != FR_OK)
+    {
+        print_err("cd", fr);
+        return;
+    }
+
+    if (f_getcwd(cwd, sizeof(cwd)) == FR_OK)
+        printf("%s\r\n", cwd);
+}
+
+/** Split "a b" into two tokens in place. Returns false if the second is absent. */
+static bool split2(const char *args, char *a, size_t alen, char *b, size_t blen)
+{
+    const char *sp;
+    size_t n;
+
+    if (args == NULL || *args == '\0')
+        return false;
+
+    sp = strpbrk(args, " \t");
+    if (sp == NULL)
+        return false;
+
+    n = (size_t)(sp - args);
+    if (n == 0 || n >= alen)
+        return false;
+    memcpy(a, args, n);
+    a[n] = '\0';
+
+    while (*sp == ' ' || *sp == '\t')
+        sp++;
+    if (*sp == '\0')
+        return false;
+
+    n = strlen(sp);
+    if (n >= blen)
+        return false;
+    memcpy(b, sp, n + 1);
+    return true;
+}
+
+static void dosCopy(const char *args)
+{
+    char src[128], dst[128];
+    FIL fs_in, fs_out;
+    FRESULT fr;
+    UINT rd, wr;
+    uint64_t total = 0;
+    absolute_time_t t0;
+    uint32_t ms;
+
+    if (!split2(args, src, sizeof(src), dst, sizeof(dst)))
+    {
+        printf("usage: copy <source> <dest>\r\n");
+        return;
+    }
+
+    fr = f_open(&fs_in, src, FA_READ);
+    if (fr != FR_OK) { print_err(src, fr); return; }
+
+    /* CREATE_NEW, not CREATE_ALWAYS: refuse to silently destroy an existing
+     * file. The user can `delete` first if they mean it. */
+    fr = f_open(&fs_out, dst, FA_WRITE | FA_CREATE_NEW);
+    if (fr != FR_OK)
+    {
+        print_err(dst, fr);
+        if (fr == FR_EXIST)
+            printf("(refusing to overwrite - 'delete %s' first)\r\n", dst);
+        f_close(&fs_in);
+        return;
+    }
+
+    t0 = get_absolute_time();
+    for (;;)
+    {
+        fr = f_read(&fs_in, g_buf, sizeof(g_buf), &rd);
+        if (fr != FR_OK) { print_err("read", fr); break; }
+        if (rd == 0) break;
+
+        fr = f_write(&fs_out, g_buf, rd, &wr);
+        if (fr != FR_OK) { print_err("write", fr); break; }
+        if (wr != rd) { printf("short write - disk full?\r\n"); break; }
+
+        total += wr;
+    }
+    ms = (uint32_t)(absolute_time_diff_us(t0, get_absolute_time()) / 1000);
+
+    f_close(&fs_in);
+    f_close(&fs_out);
+
+    if (fr == FR_OK)
+    {
+        printf("copied ");
+        print_size(total);
+        if (ms > 0)
+        {
+            printf(" in %lu ms (", (unsigned long)ms);
+            print_size(total * 1000ull / ms);
+            printf("/s)");
+        }
+        printf("\r\n");
+    }
+}
+
+static void dosRename(const char *args)
+{
+    char from[128], to[128];
+    FRESULT fr;
+
+    if (!split2(args, from, sizeof(from), to, sizeof(to)))
+    {
+        printf("usage: rename <oldname> <newname>\r\n");
+        return;
+    }
+
+    fr = f_rename(from, to);
+    if (fr != FR_OK)
+        print_err("rename", fr);
+    else
+        printf("%s -> %s\r\n", from, to);
+}
+
+static void dosDelete(const char *args)
+{
+    FRESULT fr;
+
+    if (args == NULL || *args == '\0')
+    {
+        printf("usage: delete <file|dir>\r\n");
+        return;
+    }
+
+    fr = f_unlink(args);
+    if (fr != FR_OK)
+    {
+        print_err("delete", fr);
+        if (fr == FR_DENIED)
+            printf("(a directory must be empty, and the file must not be open)\r\n");
+        return;
+    }
+    printf("deleted %s\r\n", args);
+}
+
+static void dosType(const char *args)
+{
+    FIL f;
+    FRESULT fr;
+    UINT rd;
+    uint64_t shown = 0;
+
+    if (args == NULL || *args == '\0')
+    {
+        printf("usage: type <file>\r\n");
+        return;
+    }
+
+    fr = f_open(&f, args, FA_READ);
+    if (fr != FR_OK) { print_err(args, fr); return; }
+
+    printf("\r\n");
+    for (;;)
+    {
+        fr = f_read(&f, g_buf, sizeof(g_buf), &rd);
+        if (fr != FR_OK) { print_err("read", fr); break; }
+        if (rd == 0) break;
+
+        for (UINT i = 0; i < rd; i++)
+        {
+            uint8_t c = g_buf[i];
+            /* Printable + CR/LF/TAB pass through; everything else becomes '.'
+             * so a stray binary file cannot scramble the terminal. */
+            if (c == '\n' || c == '\r' || c == '\t' || (c >= 0x20 && c < 0x7F))
+                putchar(c);
+            else
+                putchar('.');
+        }
+        shown += rd;
+    }
+    f_close(&f);
+
+    printf("\r\n-- ");
+    print_size(shown);
+    printf(" --\r\n");
+}
+
+/*
+ * Write a file, time it, read it back, time it, report throughput.
+ * File is IO.DAT, overwritten if present (per Ronny's spec).
+ *
+ * This is ALSO the write-path validation: `dos` mount + f_getfree only proved
+ * READS (and on FAT32 f_getfree reads the cached FSInfo free-count, so it does
+ * not even walk the FAT). CMD24/CMD25 write and the data-response handshake are
+ * first exercised here. A wrong byte count, a hang, or a readback mismatch all
+ * point at sd_write_blocks / write_data.
+ */
+static void dosSpeed(const char *args)
+{
+    const char *name = "IO.DAT";
+    FIL f;
+    FRESULT fr;
+    UINT bw, br;
+    uint32_t mb = 4;                    /* default test size */
+    uint64_t total, done;
+    absolute_time_t t0;
+    uint32_t ms;
+
+    if (args != NULL && *args != '\0')
+    {
+        long v = strtol(args, NULL, 10);
+        if (v >= 1 && v <= 256)
+            mb = (uint32_t)v;
+        else
+            printf("(size out of range 1..256 MB, using %lu)\r\n", (unsigned long)mb);
+    }
+    total = (uint64_t)mb * 1024u * 1024u;
+
+    /* Fill the staging buffer with a position-independent pattern so a
+     * readback mismatch is a real content check, not just a length check. */
+    for (int i = 0; i < SPEED_BUF; i++)
+        g_speedbuf[i] = (BYTE)(i ^ (i >> 8) ^ 0x5A);
+
+    /* --- WRITE (overwrite: FA_CREATE_ALWAYS) --- */
+    fr = f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS);
+    if (fr != FR_OK) { print_err(name, fr); return; }
+
+    printf("\r\nwriting %lu MB to %s ...\r\n", (unsigned long)mb, name);
+    done = 0;
+    t0 = get_absolute_time();
+    while (done < total)
+    {
+        UINT chunk = (UINT)((total - done < SPEED_BUF) ? (total - done) : SPEED_BUF);
+        fr = f_write(&f, g_speedbuf, chunk, &bw);
+        if (fr != FR_OK) { print_err("write", fr); f_close(&f); return; }
+        if (bw != chunk) { printf("short write - disk full?\r\n"); f_close(&f); return; }
+        done += bw;
+    }
+    /* f_sync forces the FAT + directory + any buffered data to the card, so
+     * the timing includes the real cost of durability, not just RAM buffering. */
+    f_sync(&f);
+    ms = (uint32_t)(absolute_time_diff_us(t0, get_absolute_time()) / 1000);
+    f_close(&f);
+
+    printf("WRITE  ");
+    print_size(total);
+    if (ms > 0)
+    {
+        printf("  %lu ms  ", (unsigned long)ms);
+        print_size(total * 1000ull / ms);
+        printf("/s");
+    }
+    printf("\r\n");
+
+    /* --- READ back --- */
+    fr = f_open(&f, name, FA_READ);
+    if (fr != FR_OK) { print_err(name, fr); return; }
+
+    done = 0;
+    bool mismatch = false;
+    t0 = get_absolute_time();
+    for (;;)
+    {
+        fr = f_read(&f, g_speedbuf, SPEED_BUF, &br);
+        if (fr != FR_OK) { print_err("read", fr); f_close(&f); return; }
+        if (br == 0) break;
+
+        /* Verify the first and last byte of each chunk - cheap, and catches a
+         * read that returns the wrong sector (the suspected `dir` bug). */
+        if (g_speedbuf[0] != (BYTE)(0 ^ 0x5A) ||
+            g_speedbuf[br - 1] != (BYTE)((br - 1) ^ ((br - 1) >> 8) ^ 0x5A))
+            mismatch = true;
+
+        done += br;
+    }
+    ms = (uint32_t)(absolute_time_diff_us(t0, get_absolute_time()) / 1000);
+    f_close(&f);
+
+    printf("READ   ");
+    print_size(done);
+    if (ms > 0)
+    {
+        printf("  %lu ms  ", (unsigned long)ms);
+        print_size(done * 1000ull / ms);
+        printf("/s");
+    }
+    printf("\r\n");
+
+    if (done != total)
+        printf("** SIZE MISMATCH: wrote %llu, read %llu **\r\n",
+               (unsigned long long)total, (unsigned long long)done);
+    else if (mismatch)
+        printf("** CONTENT MISMATCH: readback data is wrong (read-path bug) **\r\n");
+    else
+        printf("OK - %lu MB verified\r\n", (unsigned long)mb);
+    printf("\r\n");
+}
+
+/*
+ * Raw diagnostic: dump the on-disk directory sectors via sd_read_blocks,
+ * BYPASSING FatFs entirely, and read each sector TWICE to check the read is
+ * deterministic. This separates "my driver returns wrong/flaky data at a
+ * sector boundary" from "FatFs directory traversal is broken" - the two
+ * candidates for the `dir` runaway.
+ */
+static void dosDbg(const char *args)
+{
+    (void)args;
+    /* FAT32 root dir physical LBA = database + (dirbase-2)*csize.
+     * (FAT12/16 keep the root dir at a fixed sector = dirbase.) */
+    uint32_t lba;
+    static BYTE s1[512], s2[512];
+
+    printf("\r\nFATFS  type=%d database=%lu dirbase=%lu csize=%u n_fatent=%lu\r\n",
+           (int)g_fs.fs_type, (unsigned long)g_fs.database,
+           (unsigned long)g_fs.dirbase, (unsigned)g_fs.csize,
+           (unsigned long)g_fs.n_fatent);
+
+    if (g_fs.fs_type == FS_FAT32 || g_fs.fs_type == FS_EXFAT)
+        lba = (uint32_t)g_fs.database + ((uint32_t)g_fs.dirbase - 2) * g_fs.csize;
+    else
+        lba = (uint32_t)g_fs.dirbase;
+
+    printf("root dir LBA = %lu\r\n", (unsigned long)lba);
+
+    for (uint32_t s = 0; s < 3; s++)
+    {
+        bool ok1 = sd_read_blocks(s1, lba + s, 1);
+        bool ok2 = sd_read_blocks(s2, lba + s, 1);   /* same sector again */
+        bool same = (memcmp(s1, s2, 512) == 0);
+
+        printf("\r\n--- sector %lu (LBA %lu)  read1=%d read2=%d  deterministic=%s ---\r\n",
+               (unsigned long)s, (unsigned long)(lba + s),
+               ok1, ok2, same ? "YES" : "NO <-- FLAKY READ");
+
+        /* Full 512 bytes: every 32-byte dir entry in the sector. */
+        for (int i = 0; i < 512; i += 16)
+        {
+            printf("%03X: ", i);
+            for (int j = 0; j < 16; j++)
+                printf("%02X ", s1[i + j]);
+            printf(" ");
+            for (int j = 0; j < 16; j++)
+            {
+                uint8_t c = s1[i + j];
+                putchar((c >= 0x20 && c < 0x7F) ? c : '.');
+            }
+            printf("\r\n");
+        }
+    }
+    printf("\r\n");
+}
+
+static void dosExit(const char *args)
+{
+    (void)args;
+
+    /* Unmount so buffered writes are flushed before the card can be pulled. */
+    f_unmount("");
+    g_mounted = false;
+    console_exit_mode();
+    printf("left dos mode\r\n");
+}
+
+/* The DOS mode table. `help` in commands.c walks whatever table is active,
+ * so this needs no help implementation of its own. */
+static const Command DOS_COMMANDS[] = {
+    { "help",   "this list",                          handleHelp },
+    { "dir",    "list directory [path]",              dosDir     },
+    { "cd",     "change directory <path>",            dosCd      },
+    { "copy",   "copy <source> <dest>",               dosCopy    },
+    { "rename", "rename <oldname> <newname>",         dosRename  },
+    { "delete", "delete <file|dir>",                  dosDelete  },
+    { "type",   "print a text file <file>",           dosType    },
+    { "speed",  "throughput test: write+read IO.DAT [MB]", dosSpeed },
+    { "dbg",    "raw dump of root dir sectors (diagnostic)", dosDbg },
+    { "exit",   "unmount and leave dos mode",         dosExit    },
+};
+
+#define DOS_COUNT (sizeof(DOS_COMMANDS) / sizeof(DOS_COMMANDS[0]))
+
+void handleDos(const char *args)
+{
+    FRESULT fr;
+
+    (void)args;
+
+    if (!sd_init())
+    {
+        printf("\r\nNo SD card detected (or it would not initialise).\r\n");
+        printf("Check the card is seated in the BB48R's on-board slot.\r\n");
+        return;
+    }
+
+    /* Mount now (opt = 1), rather than deferring to the first access, so a
+     * bad card is reported HERE instead of inside an unrelated command. */
+    fr = f_mount(&g_fs, "", 1);
+    if (fr != FR_OK)
+    {
+        print_err("mount", fr);
+        if (fr == FR_NO_FILESYSTEM)
+            printf("The card has no FAT/exFAT filesystem. Format it on a PC.\r\n");
+        return;
+    }
+    g_mounted = true;
+
+    report_card();
+    printf("dos mode - 'help' for commands, 'exit' to leave\r\n");
+    console_enter_mode(DOS_COMMANDS, DOS_COUNT, "dos> ");
+}

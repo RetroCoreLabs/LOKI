@@ -1,14 +1,14 @@
 /**************************************************************************
-** CONSOLE COMMAND TABLE                                                 **
+** CONSOLE COMMAND TABLE + MODES                                         **
 **                                                                       **
-** Pattern reused from RC422Dev/src/commands.cpp.                        **
+** Pattern reused from RC422Dev/src/commands.cpp, extended with modes.   **
 **                                                                       **
 ** Ronny Hansen                                                          **
 ***************************************************************************/
 
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
+#include <stdbool.h>
 
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
@@ -18,27 +18,71 @@
 #include "commands.h"
 #include "chipinfo.h"
 
-/* The one table. Adding a command = adding a row here; `help` walks this same
+#if NDM_ENABLE_DOS
+#include "dos.h"
+#endif
+
+/* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
-static const Command COMMANDS[] = {
-    { "help",  "this list",                                     handleHelp  },
+static const Command ROOT_COMMANDS[] = {
+    { "help",  "this list",                                      handleHelp  },
     { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handleChip  },
     { "info",  "firmware + FreeRTOS heap/version info",          handleInfo  },
     { "task",  "list FreeRTOS tasks (core 0 only)",              handleTask  },
+#if NDM_ENABLE_DOS
+    /* The ONE place a build option touches the table. This is the "small
+     * tweak" carve-out - selecting a ROW, not selecting a subsystem. The
+     * subsystem itself (src/app/dos.c, src/fs/) is chosen by CMake. */
+    { "dos",   "enter FAT filesystem mode (SD card)",            handleDos   },
+#endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handleReset },
 };
 
-#define COMMAND_COUNT (sizeof(COMMANDS) / sizeof(COMMANDS[0]))
+#define ROOT_COUNT (sizeof(ROOT_COMMANDS) / sizeof(ROOT_COMMANDS[0]))
+
+/* The ACTIVE table. Starts at root; `dos` points it elsewhere. */
+static const Command *g_tbl    = ROOT_COMMANDS;
+static size_t         g_count  = ROOT_COUNT;
+static const char    *g_prompt = "ndm> ";
+
+void console_enter_mode(const Command *tbl, size_t count, const char *prompt)
+{
+    if (tbl == NULL || count == 0)
+        return;
+    g_tbl    = tbl;
+    g_count  = count;
+    g_prompt = (prompt != NULL) ? prompt : "> ";
+}
+
+void console_exit_mode(void)
+{
+    g_tbl    = ROOT_COMMANDS;
+    g_count  = ROOT_COUNT;
+    g_prompt = "ndm> ";
+}
+
+const char *console_prompt(void)
+{
+    return g_prompt;
+}
+
+bool console_in_mode(void)
+{
+    return (g_tbl != ROOT_COMMANDS);
+}
 
 void handleHelp(const char *args)
 {
     (void)args;
 
-    printf("\r\nNDModulE - ND Controller card Emulator\r\n");
-    printf("HAL: %s\r\n\r\n", NDM_HAL_NAME);
+    printf("\r\n");
+    if (!console_in_mode())
+        printf("NDModulE - ND Controller card Emulator   HAL: %s\r\n\r\n", NDM_HAL_NAME);
 
-    for (size_t i = 0; i < COMMAND_COUNT; i++)
-        printf("  %-8s %s\r\n", COMMANDS[i].name, COMMANDS[i].helpText);
+    /* Walks the ACTIVE table - so `help` inside dos mode lists dos commands,
+     * with no second help implementation to keep in sync. */
+    for (size_t i = 0; i < g_count; i++)
+        printf("  %-8s %s\r\n", g_tbl[i].name, g_tbl[i].helpText);
 
     printf("\r\n");
 }
@@ -56,6 +100,9 @@ void handleInfo(const char *args)
            (unsigned)xPortGetFreeHeapSize(),
            (unsigned)configTOTAL_HEAP_SIZE,
            (unsigned)xPortGetMinimumEverFreeHeapSize());
+    printf("MODULES   FAT:%s DOS:%s\r\n",
+           NDM_ENABLE_FAT ? "yes" : "no",
+           NDM_ENABLE_DOS ? "yes" : "no");
     printf("\r\n");
 }
 
@@ -63,7 +110,7 @@ void handleTask(const char *args)
 {
     (void)args;
 
-    /* Only core 0's tasks exist - the bus loop on core 1 is not a task and
+    /* Only core 0's tasks exist - the bus loop on core 1 is not a task and is
      * deliberately invisible to the scheduler. */
     printf("\r\nTASK            STATE PRI  STACK  NUM\r\n");
 #if (configUSE_TRACE_FACILITY == 1) && (configUSE_STATS_FORMATTING_FUNCTIONS == 1)
@@ -94,7 +141,6 @@ void processCommand(char *input)
     if (input == NULL)
         return;
 
-    /* Skip leading blanks; ignore an empty line. */
     while (*input == ' ' || *input == '\t')
         input++;
     if (*input == '\0')
@@ -111,14 +157,14 @@ void processCommand(char *input)
     }
     else
     {
-        args = input + strlen(input);   /* empty argument tail, never NULL */
+        args = input + strlen(input);   /* empty tail, never NULL */
     }
 
-    for (size_t i = 0; i < COMMAND_COUNT; i++)
+    for (size_t i = 0; i < g_count; i++)
     {
-        if (strcasecmp(name, COMMANDS[i].name) == 0)
+        if (strcasecmp(name, g_tbl[i].name) == 0)
         {
-            COMMANDS[i].handler(args);
+            g_tbl[i].handler(args);
             return;
         }
     }

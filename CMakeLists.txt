@@ -147,6 +147,18 @@ else()
         "lib/NDDeviceCore is empty. Run: git submodule update --init --recursive")
 endif()
 
+# --- Optional modules -------------------------------------------------------
+# Same principle as the HAL: CMake selects the SOURCES. The build option only
+# gates whether a subsystem is compiled at all - it never selects between two
+# implementations inside a file.
+option(NDM_ENABLE_FAT "FAT filesystem on the on-board microSD (FatFs + SPI1)" ON)
+option(NDM_ENABLE_DOS "'dos' console mode: dir/cd/copy/rename/delete/type"    ON)
+
+if(NDM_ENABLE_DOS AND NOT NDM_ENABLE_FAT)
+    message(FATAL_ERROR "NDM_ENABLE_DOS=ON requires NDM_ENABLE_FAT=ON (dos IS the FAT shell)")
+endif()
+message(STATUS "NDModulE: FAT = ${NDM_ENABLE_FAT}, DOS = ${NDM_ENABLE_DOS}")
+
 # --- Shared library ---------------------------------------------------------
 # Built ONCE and linked by every target. Explicit source lists, never
 # file(GLOB): GLOB needs a reconfig to notice new files (RC422Dev's own comment
@@ -158,6 +170,29 @@ add_library(ndmodule_core STATIC
     ${NDM_HAL_DIR}/bus_hal.c
 )
 
+if(NDM_ENABLE_FAT)
+    # FatFs R0.15b, vendored from elm-chan.org (it has no git repo to submodule
+    # - it ships as a release zip, so this is a source drop, not a live dep).
+    # Licence: BSD-1-Clause style, retain the copyright notice. See external/FatFs/ff.c.
+    target_sources(ndmodule_core PRIVATE
+        external/FatFs/ff.c
+        external/FatFs/ffunicode.c   # required by FF_USE_LFN != 0
+        external/FatFs/ffsystem.c    # ff_memalloc/ff_memfree - FF_USE_LFN=3 heap-allocs the LFN buffer
+        src/fs/ff_diskio.c
+        src/fs/sd_spi.c
+    )
+    target_include_directories(ndmodule_core PUBLIC
+        ${CMAKE_CURRENT_LIST_DIR}/external/FatFs
+        ${CMAKE_CURRENT_LIST_DIR}/src/fs
+        ${CMAKE_CURRENT_LIST_DIR}          # ffconf.h includes boards/...h by path
+    )
+    target_link_libraries(ndmodule_core PUBLIC hardware_spi)
+endif()
+
+if(NDM_ENABLE_DOS)
+    target_sources(ndmodule_core PRIVATE src/app/dos.c)
+endif()
+
 target_include_directories(ndmodule_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
     ${CMAKE_CURRENT_LIST_DIR}/src/app
@@ -167,11 +202,13 @@ target_include_directories(ndmodule_core PUBLIC
 )
 
 # The ONE place #ifdef-able config is injected. Reserved for small tweaks
-# (which HAL name to print, debug LEDs on/off) - never for selecting whole
-# subsystems. Those are chosen by source selection above.
+# (which HAL name to print, whether a command-table ROW exists) - never for
+# selecting whole subsystems. Those are chosen by source selection above.
 target_compile_definitions(ndmodule_core PUBLIC
     NDM_HAL_NAME="${NDM_HAL_NAME}"
     NDM_HAL_${NDM_HAL}=1
+    NDM_ENABLE_FAT=$<BOOL:${NDM_ENABLE_FAT}>
+    NDM_ENABLE_DOS=$<BOOL:${NDM_ENABLE_DOS}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC
