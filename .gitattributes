@@ -1,0 +1,13 @@
+# This repo is authored on Windows but consumed on Linux: the nd-120 gate
+# builds under WSL2/bash, and the pico-sdk toolchain is POSIX. A shell script
+# checked out with CRLF dies with `bash: \r: command not found`, so pin
+# everything to LF regardless of the developer's platform.
+* text=auto eol=lf
+
+# Binary-ish things that must never be touched
+*.png binary
+*.pdf binary
+*.bin binary
+*.img binary
+*.bpun binary
+*.BPUN binary

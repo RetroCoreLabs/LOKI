@@ -1,0 +1,19 @@
+# Pico / CMake build output
+build/
+*.uf2
+*.elf
+*.bin
+*.hex
+*.dis
+*.map
+compile_commands.json
+
+# Editors
+.vscode/settings.json
+.idea/
+*.swp
+
+# KiCad
+*-backups/
+*.kicad_prl
+fp-info-cache

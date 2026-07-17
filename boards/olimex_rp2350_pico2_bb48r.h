@@ -1,0 +1,124 @@
+/**************************************************************************
+** Olimex RP2350-PICO2-BB48R board definition                            **
+**                                                                       **
+** The pico-sdk ships no Olimex board header (checked: src/boards/       **
+** include/boards/ has gen4/ilabs/pimoroni/seeed/sparkfun/... but no     **
+** olimex). Modelled on pimoroni_pico_plus2_rp2350.h - the closest       **
+** shipped board: also RP2350B + 16 MB flash + 8 MB PSRAM.               **
+**                                                                       **
+** DO NOT use PICO_BOARD=pico2 for this board. pico2.h sets              **
+** PICO_RP2350A=1 (the RP2350A, only 30 GPIO) and PICO_FLASH_SIZE_BYTES  **
+** = 4 MB. The BB48R is an RP2350B with 48 GPIO and 16 MB - the card's   **
+** pin map reaches GPIO47, so pico2.h would silently truncate it.        **
+**                                                                       **
+** Sources:                                                              **
+**   docs/olimex/RP2350-PICO2-BB48-user-manual.pdf                       **
+**   docs/olimex/PICO2-BB48_Rev_A.kicad_sch  (one schematic covers BB48  **
+**                                            and BB48R)                 **
+**   docs/design/CONTROLLER-DESIGN.md  "Pin Reservation Analysis"        **
+***************************************************************************/
+
+#ifndef _BOARDS_OLIMEX_RP2350_PICO2_BB48R_H
+#define _BOARDS_OLIMEX_RP2350_PICO2_BB48R_H
+
+// For board detection
+#define OLIMEX_RP2350_PICO2_BB48R
+
+// pico_cmake_set PICO_PLATFORM=rp2350
+
+/* --- Chip variant -------------------------------------------------------
+ * RP2350B (QFN-80, 48 GPIO) - BOM confirms "U3 ... RP2350B(QFN-80...)".
+ *
+ * platform_defs.h:48 does `#if PICO_RP2350A` -> 30 GPIO when 1, 48 when 0.
+ * An UNDEFINED macro also evaluates to 0 there, which is how the Pimoroni
+ * header gets away with omitting it - but relying on undefined-is-zero for
+ * something this load-bearing is asking for trouble. Be explicit.
+ */
+#define PICO_RP2350A 0
+
+/* --- Flash --------------------------------------------------------------
+ * BB48R = 16 MB (U4, W25Q128JVSIQ).
+ *
+ * CAUTION: the Olimex OSHW repo's PICO2-BB48_Rev_A_BOM.csv is the BASE BB48,
+ * not the BB48R - it fits U1 (W25Q16, 2 MB) and marks U4 (W25Q128, 16 MB),
+ * U5 (APS6404L, 8 MB PSRAM) and R19-R23 (SD pull-ups) as "NA" = not
+ * assembled. One schematic, two variants, and no BB48R BOM is published.
+ * If a board ever reports 2 MB here, it is a plain BB48, not an R.
+ */
+// pico_cmake_set_default PICO_FLASH_SIZE_BYTES = (16 * 1024 * 1024)
+#ifndef PICO_FLASH_SIZE_BYTES
+#define PICO_FLASH_SIZE_BYTES (16 * 1024 * 1024)
+#endif
+
+/* --- On-board LED -------------------------------------------------------
+ * GPIO25 "User_Led" per the BB48R user manual. Same pin as pico2/Pimoroni.
+ */
+#ifndef PICO_DEFAULT_LED_PIN
+#define PICO_DEFAULT_LED_PIN 25
+#endif
+
+/* --- PSRAM --------------------------------------------------------------
+ * 8 MB QSPI PSRAM (U5, APS6404L-3SQR-SN) with chip select on GPIO8.
+ *
+ * NOTE: hardware_psram arrived in pico-sdk 2.3.0; SDK 2.0.0 (what is
+ * currently installed here) has no PSRAM library, and the exact macro name
+ * the 2.3.0 library expects has NOT been verified against 2.3.0 source.
+ * Treat this define as provisional until built against 2.3.0.
+ */
+#define OLIMEX_BB48R_PSRAM_CS_PIN 8
+
+/* --- microSD (on-board slot, SPI1) --------------------------------------
+ * From CONTROLLER-DESIGN.md's verified pin reservation table:
+ *   GPIO9  SPI1_CSn   / SD CS
+ *   GPIO10 SPI1_SCK   / SD_CLK
+ *   GPIO11 SPI1_TX    / SD_CMD  (MOSI)
+ *   GPIO24 SPI1_RX    / SD_DAT0 (MISO)
+ *
+ * CAUTION: CONTROLLER-DESIGN.md claims 10k pull-ups R19-R23 are "already
+ * populated" on the BB48R. The only BOM published says NA (not assembled)
+ * - but that BOM is the non-R variant, so this is UNVERIFIED either way.
+ * Check the actual board before relying on internal-pull-free SD operation.
+ */
+#define OLIMEX_BB48R_SD_SPI_PORT   spi1
+#define OLIMEX_BB48R_SD_CS_PIN     9
+#define OLIMEX_BB48R_SD_SCK_PIN    10
+#define OLIMEX_BB48R_SD_MOSI_PIN   11
+#define OLIMEX_BB48R_SD_MISO_PIN   24
+
+/* --- Reserved GPIO ------------------------------------------------------
+ * 6 of 48 are consumed by the module itself: 8 (PSRAM CS), 9/10/11/24 (SD),
+ * 25 (LED). This fragments the LOW bank and is WHY the card cannot have a
+ * 24-bit contiguous BD bus - see CONTROLLER-DESIGN.md "Critical Finding".
+ * USB, RESET, BOOTSEL and the QSPI flash use dedicated pins: zero GPIO cost.
+ */
+#define OLIMEX_BB48R_RESERVED_GPIO_MASK \
+    ((1u << 8) | (1u << 9) | (1u << 10) | (1u << 11) | (1u << 24) | (1u << 25))
+
+/* --- UART ---------------------------------------------------------------
+ * The console runs over USB CDC, not UART - GPIO0/1 carry the Pi Pico W
+ * INT lines on the card. Default the UART off so nothing claims those pins.
+ */
+#ifndef PICO_DEFAULT_UART
+#define PICO_DEFAULT_UART 0
+#endif
+#ifndef PICO_DEFAULT_UART_TX_PIN
+#define PICO_DEFAULT_UART_TX_PIN 0
+#endif
+#ifndef PICO_DEFAULT_UART_RX_PIN
+#define PICO_DEFAULT_UART_RX_PIN 1
+#endif
+
+/* --- Silicon stepping ---------------------------------------------------
+ * PICO_RP2350_A2_SUPPORTED gates the bootrom workaround for RP2350-E3 (the
+ * activity-LED bug in rom_reset_usb_boot). It is NOT an E9 mitigation -
+ * a common and expensive misreading. E9 (GPIO input + pull-down latching at
+ * ~2.0-2.2 V) has NO software workaround at all; pico-sdk issue #1914 was
+ * closed with "We won't be providing a software workaround in the SDK...
+ * The user can use an external resistor." E9 is fixed in A3/A4 silicon.
+ * `chip` on the console prints the stepping and decodes E9 status.
+ */
+#ifndef PICO_RP2350_A2_SUPPORTED
+#define PICO_RP2350_A2_SUPPORTED 1
+#endif
+
+#endif /* _BOARDS_OLIMEX_RP2350_PICO2_BB48R_H */

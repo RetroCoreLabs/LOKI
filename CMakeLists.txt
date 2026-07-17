@@ -1,0 +1,197 @@
+# NDModulE - ND Controller card Emulator (RP2350 on the ND-100 bus)
+#
+# Structure follows RC422Dev (the working RS-422/HDLC bridge) but fixes the
+# issues that would bite here. Each deviation is explained where it happens -
+# they are deliberate, not drift.
+
+cmake_minimum_required(VERSION 3.13)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# == DO NEVER EDIT THE NEXT LINES for Raspberry Pi Pico VS Code Extension to work ==
+if(WIN32)
+    set(USERHOME $ENV{USERPROFILE})
+else()
+    set(USERHOME $ENV{HOME})
+endif()
+set(sdkVersion 2.3.0)
+set(toolchainVersion 15_2_Rel1)
+set(picotoolVersion 2.3.0)
+set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
+if (EXISTS ${picoVscode})
+    include(${picoVscode})
+endif()
+# ====================================================================================
+#
+# Versions above are CURRENT as of 2026-07-17 (verified against the GitHub
+# releases API, not from memory):
+#   pico-sdk  2.3.0  (2026-07-03)   picotool 2.3.0   toolchain 15_2_Rel1
+# The toolchain pin comes from pico-vscode's own versionBundles.json for 2.3.0.
+# RC422Dev pins sdk 2.0.0 / toolchain 13_2_Rel1 - three releases behind. 2.1.0
+# DROPPED RP2350 A0/A1 support and 2.3.0 added hardware_psram, which this board
+# needs (8 MB PSRAM). Do not silently downgrade these to match a stale install.
+
+# --- Board ------------------------------------------------------------------
+# The BB48R is an RP2350B: 48 GPIO, 16 MB flash, 8 MB PSRAM. The pico-sdk ships
+# NO Olimex board header, and PICO_BOARD=pico2 would be wrong twice - it sets
+# PICO_RP2350A=1 (the 30-GPIO A variant) and 4 MB flash. Our pin map reaches
+# GPIO47, so that would silently truncate it. Hence a local board header.
+set(PICO_BOARD olimex_rp2350_pico2_bb48r CACHE STRING "Board type")
+list(APPEND PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards)
+
+# RP2350 Arm Secure. RC422Dev sets rp2040; this is the single most important
+# line to get right when porting from it.
+set(PICO_PLATFORM rp2350-arm-s)
+
+# --- Build type -------------------------------------------------------------
+# RC422Dev does `set(CMAKE_BUILD_TYPE Debug CACHE STRING ... FORCE)`, which makes
+# Release UNBUILDABLE. This card has a 100 ns IDENT decision window and a ~7 ns
+# PIO trigger read - the difference between -O0 and -O2 is the difference between
+# meeting those deadlines and not. Default to Debug for convenience, but never
+# FORCE it: `cmake -DCMAKE_BUILD_TYPE=Release` must work.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Debug or Release" )
+endif()
+
+include(pico_sdk_import.cmake)
+
+project(NDModulE
+    LANGUAGES C CXX ASM
+    DESCRIPTION "ND Controller card Emulator - RP2350 on the ND-100 bus"
+)
+
+pico_sdk_init()
+
+# --- HAL selection ----------------------------------------------------------
+# CMake picks the HAL SOURCE; there is no #ifdef choosing between them.
+#
+# Two .c files implementing ONE header (nd_bus_if.h) is not duplication - it is
+# the opposite. The interface is shared; the implementations differ because the
+# HARDWARE differs. #ifdef'ing both into one file means the unbuilt path is
+# never compiled, so it rots silently and nobody notices until they need it.
+set(NDM_HAL "card" CACHE STRING "Bus HAL: card (PCB, PIO+latches+5V) or rig (Tang Nano 20K, direct pins 3.3V)")
+set_property(CACHE NDM_HAL PROPERTY STRINGS card rig)
+
+if(NDM_HAL STREQUAL "card")
+    set(NDM_HAL_DIR   ${CMAKE_CURRENT_LIST_DIR}/src/hal/rp2350-card)
+    set(NDM_HAL_NAME  "rp2350-card")
+elseif(NDM_HAL STREQUAL "rig")
+    set(NDM_HAL_DIR   ${CMAKE_CURRENT_LIST_DIR}/src/hal/rig-tang)
+    set(NDM_HAL_NAME  "rig-tang")
+else()
+    message(FATAL_ERROR "NDM_HAL must be 'card' or 'rig', got '${NDM_HAL}'")
+endif()
+message(STATUS "NDModulE: HAL = ${NDM_HAL_NAME}")
+
+# --- FreeRTOS ---------------------------------------------------------------
+# MUST be the Raspberry Pi fork: upstream FreeRTOS/FreeRTOS-Kernel (V11.3.0)
+# has NO RP2350 port at all - only RP2040. The fork carries
+# portable/ThirdParty/GCC/RP2350_ARM_NTZ, which is what pico-examples uses.
+#
+# The fork has NO TAGS and has not been pushed since 2024-11-13, so the
+# submodule is pinned by COMMIT SHA, never by branch.
+#
+# Note the path case: external/FreeRTOS-Kernel with a capital K, matching
+# .gitmodules exactly. RC422Dev's .gitmodules says "FreeRTOS-kernel" while its
+# CMakeLists says "FreeRTOS-Kernel" - that works on NTFS and breaks on Linux/CI.
+set(FREERTOS_KERNEL_PATH "${CMAKE_CURRENT_LIST_DIR}/external/FreeRTOS-Kernel")
+
+# NOTE: RC422Dev sets `FREERTOS_PORT GCC_ARM_CM0`. Do NOT carry that over - it is
+# vestigial. The fork's FreeRTOS_Kernel_import.cmake selects the port from
+# PICO_PLATFORM itself (rp2350-arm-s -> RP2350_ARM_NTZ) and ignores that variable.
+add_library(freertos_config INTERFACE)
+target_include_directories(freertos_config SYSTEM INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+
+if("${PICO_PLATFORM}" STREQUAL "rp2040")
+    include(${FREERTOS_KERNEL_PATH}/portable/ThirdParty/GCC/RP2040/FreeRTOS_Kernel_import.cmake)
+elseif("${PICO_PLATFORM}" STREQUAL "rp2350-arm-s")
+    include(${FREERTOS_KERNEL_PATH}/portable/ThirdParty/GCC/RP2350_ARM_NTZ/FreeRTOS_Kernel_import.cmake)
+elseif("${PICO_PLATFORM}" STREQUAL "rp2350-riscv")
+    include(${FREERTOS_KERNEL_PATH}/portable/ThirdParty/GCC/RP2350_RISC-V/FreeRTOS_Kernel_import.cmake)
+else()
+    message(FATAL_ERROR "Unsupported PICO_PLATFORM '${PICO_PLATFORM}'")
+endif()
+
+add_subdirectory(${FREERTOS_KERNEL_PATH} FreeRTOS-Kernel)
+
+# --- NDDeviceCore -----------------------------------------------------------
+# The portable device cores - the SAME .c files the ND-120 Verilator gate
+# compiles and proves against the real CPU RTL. Dependency-free by contract:
+# if anything here ever pulls in pico-sdk or FreeRTOS, the gate dies and the
+# firmware loses its only proof of correctness. tools/check-layering.sh in that
+# repo enforces it.
+set(NDDEVICECORE_PATH "${CMAKE_CURRENT_LIST_DIR}/lib/NDDeviceCore")
+if(EXISTS ${NDDEVICECORE_PATH}/CMakeLists.txt)
+    # Host unit tests belong to that repo's own build, not to firmware builds.
+    set(NDDEVICECORE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    add_subdirectory(${NDDEVICECORE_PATH} NDDeviceCore)
+else()
+    message(FATAL_ERROR
+        "lib/NDDeviceCore is empty. Run: git submodule update --init --recursive")
+endif()
+
+# --- Shared library ---------------------------------------------------------
+# Built ONCE and linked by every target. Explicit source lists, never
+# file(GLOB): GLOB needs a reconfig to notice new files (RC422Dev's own comment
+# admits this) and, worse here, it would compile every app into every target.
+add_library(ndmodule_core STATIC
+    src/app/chipinfo.c
+    src/app/console.c
+    src/app/commands.c
+    ${NDM_HAL_DIR}/bus_hal.c
+)
+
+target_include_directories(ndmodule_core PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/include
+    ${CMAKE_CURRENT_LIST_DIR}/src/app
+    ${CMAKE_CURRENT_LIST_DIR}/src/bus
+    ${CMAKE_CURRENT_LIST_DIR}/src/hal/common
+    ${NDM_HAL_DIR}
+)
+
+# The ONE place #ifdef-able config is injected. Reserved for small tweaks
+# (which HAL name to print, debug LEDs on/off) - never for selecting whole
+# subsystems. Those are chosen by source selection above.
+target_compile_definitions(ndmodule_core PUBLIC
+    NDM_HAL_NAME="${NDM_HAL_NAME}"
+    NDM_HAL_${NDM_HAL}=1
+)
+
+target_link_libraries(ndmodule_core PUBLIC
+    pico_stdlib
+    pico_multicore        # core 1 runs the bus loop bare-metal
+    pico_unique_id        # board id in `chip`
+    hardware_clocks
+    hardware_pio
+    hardware_dma
+    hardware_flash
+    nddevicecore
+    freertos_config
+    FreeRTOS-Kernel
+    FreeRTOS-Kernel-Heap4
+)
+
+# --- Targets ----------------------------------------------------------------
+# One executable per bring-up rung, each with its own main.c. Bus contention is
+# rated *Critical* in CONTROLLER-DESIGN.md, so nothing drives the bus until
+# t03_sniff proves capture works with every driver disabled.
+function(ndm_add_target name)
+    add_executable(${name} targets/${name}/main.c)
+    target_link_libraries(${name} PRIVATE ndmodule_core)
+
+    # Console is USB CDC. UART stdio stays off: GPIO0/1 carry the Pi Pico W
+    # INT lines on the card, so stdio must not claim them.
+    pico_enable_stdio_usb(${name} 1)
+    pico_enable_stdio_uart(${name} 0)
+
+    pico_add_extra_outputs(${name})
+endfunction()
+
+ndm_add_target(t01_blink)      # LED + USB CDC + FreeRTOS boots; `chip` prints stepping
+#ndm_add_target(t02_gpio_walk) # latch /OE + /LE strobes, scope check
+#ndm_add_target(t03_sniff)     # IN PINS,12 capture, ALL DRIVERS DISABLED
+#ndm_add_target(fw_main)       # tape400 core: IOX + IDENT + interrupt

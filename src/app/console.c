@@ -1,0 +1,102 @@
+/**************************************************************************
+** CONSOLE TASK (core 0, FreeRTOS)                                       **
+**                                                                       **
+** Line editor over USB CDC, feeding the command table in commands.c.    **
+** Structure reused from RC422Dev/src/console.cpp.                       **
+**                                                                       **
+** Ronny Hansen                                                          **
+***************************************************************************/
+
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "console.h"
+#include "commands.h"
+#include "chipinfo.h"
+
+#define LINE_MAX 128
+
+static void showPrompt(void)
+{
+    printf("ndm> ");
+    fflush(stdout);
+}
+
+static void consoleTask(void *pvParameters)
+{
+    char line[LINE_MAX];
+    size_t len = 0;
+
+    (void)pvParameters;
+
+    /* Give the host a moment to enumerate the CDC device, otherwise the
+     * banner is transmitted into the void and the first thing the user sees
+     * is a bare prompt. */
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    printf("\r\n\r\nNDModulE - ND Controller card Emulator\r\n");
+
+    /* Print the chip banner unprompted at boot: the RP2350 stepping decides
+     * whether the card's fail-safe pull-downs actually hold (RP2350-E9), so it
+     * should never be something you have to remember to ask for. */
+    chipinfo_print();
+
+    printf("type 'help'\r\n");
+    showPrompt();
+
+    for (;;)
+    {
+        /* Non-blocking: this task must not hog core 0 waiting on a key. */
+        int c = getchar_timeout_us(0);
+
+        if (c == PICO_ERROR_TIMEOUT)
+        {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
+        if (c == '\r' || c == '\n')
+        {
+            printf("\r\n");
+            line[len] = '\0';
+            if (len > 0)
+                processCommand(line);
+            len = 0;
+            showPrompt();
+            continue;
+        }
+
+        if (c == '\b' || c == 0x7F)     /* backspace / DEL */
+        {
+            if (len > 0)
+            {
+                len--;
+                printf("\b \b");        /* erase the glyph on the terminal */
+                fflush(stdout);
+            }
+            continue;
+        }
+
+        if (c >= 0x20 && c < 0x7F && len < (LINE_MAX - 1))
+        {
+            line[len++] = (char)c;
+            putchar(c);                 /* local echo */
+            fflush(stdout);
+        }
+        /* Anything else (control chars, escape sequences) is dropped. */
+    }
+}
+
+void initialize_console_task(void)
+{
+    xTaskCreate(consoleTask,
+                "console",
+                CONSOLE_TASK_STACK / sizeof(StackType_t),
+                NULL,
+                CONSOLE_TASK_PRIORITY,
+                NULL);
+}
