@@ -21,6 +21,7 @@
 #define NDM_TIMEKEEP_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 #ifdef __cplusplus
@@ -57,6 +58,12 @@ bool tk_set_calendar(int year, int mon, int mday, int hour, int min, int sec);
  * @return false if the clock has never been set (out is left untouched).
  */
 bool tk_get_tm(struct tm *out);
+
+/**
+ * Current wall clock as microseconds since the Unix epoch (1970). Used to
+ * stamp log lines with real date/time. @return false if the clock is unset.
+ */
+bool tk_get_unix_us(int64_t *out);
 
 /* --- console command handlers (registered in commands.c) --------------- */
 void handleDate(const char *args);     /**< print the date (display only)   */

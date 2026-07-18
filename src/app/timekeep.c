@@ -56,6 +56,21 @@ bool tk_get_tm(struct tm *out)
     return aon_timer_get_time_calendar(out);
 }
 
+bool tk_get_unix_us(int64_t *out)
+{
+    struct timespec ts;
+
+    /* The AON timer was set from a calendar via pico_mktime (seconds since the
+     * 1970 epoch), so aon_timer_get_time() yields a Unix timespec directly. */
+    if (out == NULL || !aon_timer_is_running())
+        return false;
+    if (!aon_timer_get_time(&ts))
+        return false;
+
+    *out = (int64_t)ts.tv_sec * 1000000 + (int64_t)ts.tv_nsec / 1000;
+    return true;
+}
+
 /* --- console commands -------------------------------------------------- */
 
 void handleDate(const char *args)

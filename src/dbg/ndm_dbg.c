@@ -6,13 +6,16 @@
 ** source). The header still defines NDM_DBG_EMIT as a no-op when the      **
 ** feature is off, so call sites need no #ifdef.                           **
 **                                                                        **
-** SHAPE. `debug` enters a console sub-shell (`debug>`, like `dos`) - you   **
-** set a FILTER, inspect the live STATE, then start a trace DUMP that       **
-** streams matching events until any key returns you to `debug>`. `exit`    **
-** leaves the mode. The filter, the shared live state, and the             **
-** run-until-key VIEW loop are deliberately factored so the future         **
-** `debugw` colour dashboard is just a second render SINK over the same     **
-** machinery (dbg_run_view(SINK_DASH)).                                    **
+** SHAPE. `debug` enters a console sub-shell (`debug>`, like `dos`) - set a **
+** FILTER, inspect the live STATE, then start a trace DUMP (line stream) or **
+** DASH (ANSI colour dashboard) that renders matching events until any key  **
+** returns you to `debug>`. `exit` leaves the mode. The filter, the shared  **
+** live state, and dbg_run_view(sink) are shared between the two views -    **
+** the dashboard is just a second render SINK.                            **
+**                                                                        **
+** Timestamps: the producer stamps monotonic time_us_64(); the consumer     **
+** renders WALL clock (from the AON timer, timekeep) when the clock is set,  **
+** else a +sec.usec-since-boot fallback.                                   **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -20,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>               /* gmtime_r, struct tm */
 
 #include "pico/stdlib.h"
 #include "pico/util/queue.h"    /* queue_t - the transport */
@@ -28,6 +32,7 @@
 #include "task.h"
 
 #include "commands.h"           /* Command table + console_enter/exit_mode */
+#include "timekeep.h"           /* tk_get_unix_us - wall clock */
 #include "ndm_dbg.h"
 
 #ifndef NDM_DBG_RING_LEN
@@ -38,10 +43,17 @@
 #define NDM_DBG_TASK_PRIO   (tskIDLE_PRIORITY + 1)
 #define NDM_DBG_DRAIN_BATCH  64                  /* max drained before yielding   */
 
-/* Render sinks - which view (if any) is currently consuming events. Designed
- * for reuse: STREAM is the line dump; DASH is the (Phase 4) colour dashboard;
- * both share the filter, the live state and dbg_run_view(). */
+#define DASH_LOG_ROWS 16                         /* visible log lines on dashboard */
+
+/* Render sinks - which view (if any) is currently consuming events. STREAM is
+ * the line dump; DASH is the colour dashboard; both share the filter, the live
+ * state and dbg_run_view(). */
 typedef enum { SINK_NONE = 0, SINK_STREAM, SINK_DASH } dbg_sink;
+
+/* Colour on/off (default on). SGR helpers collapse to "" when off. */
+static bool g_colour = true;
+#define CC(code) (g_colour ? "\x1b[" code "m" : "")
+#define CRST     (g_colour ? "\x1b[0m" : "")
 
 /* --- state ------------------------------------------------------------- */
 
@@ -49,11 +61,21 @@ volatile uint32_t g_dbg_active = 0;              /* the producer gate           
 
 static queue_t        g_queue;
 static ndm_dbg_state  g_state;
+static ndm_msg        g_last;                     /* last folded message (header) */
 static volatile uint32_t g_dropped = 0;          /* producer bumps on full queue */
 static uint32_t       g_reported_drops = 0;      /* consumer's high-water report */
 static uint32_t       g_seq = 0;                 /* per-emit sequence            */
 static volatile dbg_sink g_sink = SINK_NONE;     /* active render sink           */
 static bool           g_inited = false;
+
+/* Wall-clock mapping, sampled when a view starts: wall_us = mono_us + offset. */
+static int64_t g_wall_offset_us = 0;
+static bool    g_clock_ok = false;
+
+/* Dashboard log ring (most recent DASH_LOG_ROWS matching events). */
+static ndm_msg g_log[DASH_LOG_ROWS];
+static int     g_log_head = 0;
+static int     g_log_count = 0;
 
 /* The filter: -1 in a field = "any". Shared by every sink. */
 typedef struct
@@ -70,6 +92,20 @@ static const char *DEV_NAMES[NDM_DEV_COUNT] = {
     "BUS", "FLPY", "SMD", "SCSI", "TERM", "LP", "TAPE", "HDLC", "ETH", "RTC"
 };
 
+/* Per-device SGR colour (used for both stream lines and dashboard rows). */
+static const char *DEV_COLOR[NDM_DEV_COUNT] = {
+    "\x1b[37m",  /* BUS  white   */
+    "\x1b[33m",  /* FLPY yellow  */
+    "\x1b[36m",  /* SMD  cyan    */
+    "\x1b[35m",  /* SCSI magenta */
+    "\x1b[32m",  /* TERM green   */
+    "\x1b[93m",  /* LP   br-yel  */
+    "\x1b[34m",  /* TAPE blue    */
+    "\x1b[95m",  /* HDLC br-mag  */
+    "\x1b[92m",  /* ETH  br-grn  */
+    "\x1b[90m"   /* RTC  grey    */
+};
+
 /* Message-type → short name, indexed by ndm_msg_type (1-based; 0 unused). */
 static const char *MSG_NAMES[] = {
     "?", "LATCH", "READ", "WRITE", "PIN", "IRQ", "IDENT", "DEV", "MARK"
@@ -78,6 +114,11 @@ static const char *MSG_NAMES[] = {
 static const char *dev_name(uint8_t t)
 {
     return (t < NDM_DEV_COUNT) ? DEV_NAMES[t] : "?";
+}
+
+static const char *dev_color(uint8_t t)
+{
+    return (g_colour && t < NDM_DEV_COUNT) ? DEV_COLOR[t] : "";
 }
 
 /* Parse a device-class token (case-insensitive). Returns -1 if not a device. */
@@ -113,6 +154,99 @@ static bool filter_match(const ndm_msg *m)
     return true;
 }
 
+/* --- timestamp formatting ---------------------------------------------- */
+
+/* Sample the wall/monotonic offset once, when a view starts. */
+static void dbg_sync_clock(void)
+{
+    int64_t w;
+    if (tk_get_unix_us(&w))
+    {
+        g_wall_offset_us = w - (int64_t)time_us_64();
+        g_clock_ok = true;
+    }
+    else
+    {
+        g_clock_ok = false;
+    }
+}
+
+/* Format a producer monotonic timestamp as wall clock (HH:MM:SS.uuuuuu, UTC)
+ * when the clock is set, else +sec.usec since boot. */
+static void fmt_ts(uint64_t mono_us, char *out, size_t n)
+{
+    if (g_clock_ok)
+    {
+        int64_t   w    = (int64_t)mono_us + g_wall_offset_us;
+        time_t    secs = (time_t)(w / 1000000);
+        unsigned  us   = (unsigned)(w % 1000000);
+        struct tm tmv;
+        gmtime_r(&secs, &tmv);
+        snprintf(out, n, "%02d:%02d:%02d.%06u",
+                 tmv.tm_hour, tmv.tm_min, tmv.tm_sec, us);
+    }
+    else
+    {
+        unsigned long long s  = mono_us / 1000000ULL;
+        unsigned           us = (unsigned)(mono_us % 1000000ULL);
+        snprintf(out, n, "+%llu.%06u", s, us);
+    }
+}
+
+/* --- event formatting -------------------------------------------------- */
+
+static void fmt_body(const ndm_msg *m, char *b, size_t n)
+{
+    switch (m->msg_type)
+    {
+    case NDM_MSG_ADDR_LATCH:
+        snprintf(b, n, "LATCH  %06o %c", (unsigned)(m->payload & 0xFFFFFFu),
+                 (m->flags & NDM_F_WRITE) ? 'W' : 'R');
+        break;
+    case NDM_MSG_DATA_READ:
+        snprintf(b, n, "READ   = %06o", (unsigned)(m->payload & 0xFFFFu));
+        break;
+    case NDM_MSG_DATA_WRITE:
+        snprintf(b, n, "WRITE  = %06o", (unsigned)(m->payload & 0xFFFFu));
+        break;
+    case NDM_MSG_PIN_CHANGE:
+        snprintf(b, n, "PIN    %04x (chg %04x)", (unsigned)(m->payload & 0xFFFFu),
+                 (unsigned)((m->payload >> 16) & 0xFFFFu));
+        break;
+    case NDM_MSG_IRQ_CHANGE:
+        snprintf(b, n, "IRQ    sum=%02x lvl=%u", (unsigned)(m->payload & 0xFFu),
+                 (unsigned)((m->payload >> 8) & 0xFFu));
+        break;
+    case NDM_MSG_IDENT:
+        snprintf(b, n, "IDENT  lvl=%u ident=%o",
+                 (unsigned)((m->payload >> 16) & 0xFFu),
+                 (unsigned)(m->payload & 0xFFFFu));
+        break;
+    case NDM_MSG_DEV_EVENT:
+        snprintf(b, n, "DEV    code=%u (%u,%u,%u)", (unsigned)(m->payload & 0xFFu),
+                 (unsigned)((m->payload >> 8) & 0xFFu),
+                 (unsigned)((m->payload >> 16) & 0xFFu),
+                 (unsigned)((m->payload >> 24) & 0xFFu));
+        break;
+    case NDM_MSG_MARK:
+        snprintf(b, n, "MARK");
+        break;
+    default:
+        snprintf(b, n, "? type=%u", m->msg_type);
+        break;
+    }
+}
+
+/* One event → "ts  DEV/unit  BODY [ERR]" (no colour; caller wraps). */
+static void fmt_event(const ndm_msg *m, char *buf, size_t n)
+{
+    char ts[24], body[52];
+    fmt_ts(m->ts_us, ts, sizeof ts);
+    fmt_body(m, body, sizeof body);
+    snprintf(buf, n, "%-15s %-4s/%u  %s%s", ts, dev_name(m->dev_type),
+             m->dev_unit, body, (m->flags & NDM_F_ERROR) ? " ERR" : "");
+}
+
 /* --- producer ---------------------------------------------------------- */
 
 void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
@@ -123,9 +257,6 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
     if (!g_inited)
         return;
 
-    /* Timestamp + sequence stamped by the producer. seq is a plain increment:
-     * for real use there is ONE producer (core 1); the self-test is the only
-     * other caller and never runs concurrently. A torn debug seq is harmless. */
     m.ts_us    = time_us_64();
     m.seq      = ++g_seq;
     m.msg_type = msg_type;
@@ -141,13 +272,13 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
 
 /* --- consumer: fold + render ------------------------------------------- */
 
-/* Fold one message into the shared latest-values state. */
 static void dbg_fold(const ndm_msg *m)
 {
     g_state.events++;
     g_state.last_ts_us    = m->ts_us;
     g_state.last_dev_type = m->dev_type;
     g_state.last_dev_unit = m->dev_unit;
+    g_last = *m;
 
     switch (m->msg_type)
     {
@@ -174,62 +305,85 @@ static void dbg_fold(const ndm_msg *m)
     }
 }
 
-/* Print one message as a stream line. Addresses/data in OCTAL (this is an ND
- * bus). Timestamp is monotonic +sec.usec since boot for now; wall-clock
- * rendering arrives with the dashboard/log phases. */
+/* Stream sink: one coloured line per event. */
 static void dbg_print(const ndm_msg *m)
 {
-    unsigned long long s  = m->ts_us / 1000000ULL;
-    unsigned           us = (unsigned)(m->ts_us % 1000000ULL);
+    char line[96];
+    fmt_event(m, line, sizeof line);
+    printf("%s%s%s\r\n", dev_color(m->dev_type), line, CRST);
+}
 
-    printf("+%llu.%06u  %-4s/%u  ", s, us, dev_name(m->dev_type), m->dev_unit);
+/* Dashboard sink: remember the event for the scrolling log. */
+static void dbg_log_push(const ndm_msg *m)
+{
+    g_log[g_log_head] = *m;
+    g_log_head = (g_log_head + 1) % DASH_LOG_ROWS;
+    if (g_log_count < DASH_LOG_ROWS)
+        g_log_count++;
+}
 
-    switch (m->msg_type)
+static const char DASH_SEP[] =
+    "------------------------------------------------------------";
+
+/* Full dashboard repaint (in-place, cursor-home + clear-to-EOL per line so it
+ * does not flicker). Single writer = the consumer task. Assumes an 80x24-ish
+ * ANSI terminal; narrower/shorter terminals still work, just clipped. */
+static void render_dash(void)
+{
+    ndm_dbg_state s = g_state;
+    char clk[24], buf[96];
+    int  i, r, start;
+
+    fmt_ts(time_us_64(), clk, sizeof clk);
+
+    printf("\x1b[H");   /* home */
+
+    printf("%s NDModulE bus monitor %s  %s%s%s\x1b[K\r\n",
+           CC("1;37"), CRST, CC("36"), clk, CRST);
+    printf(" phase %s%-5s%s   pins %s%04x%s\x1b[K\r\n",
+           CC("33"), (s.phase == 2) ? "WRITE" : (s.phase == 1) ? "READ" : "idle",
+           CRST, CC("36"), (unsigned)s.pins, CRST);
+
+    printf(" IRQ ");
+    for (i = 0; i < 4; i++)
     {
-    case NDM_MSG_ADDR_LATCH:
-        printf("LATCH  %06o %c", (unsigned)(m->payload & 0xFFFFFFu),
-               (m->flags & NDM_F_WRITE) ? 'W' : 'R');
-        break;
-    case NDM_MSG_DATA_READ:
-        printf("READ   = %06o", (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_DATA_WRITE:
-        printf("WRITE  = %06o", (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_PIN_CHANGE:
-        printf("PIN    %04x (chg %04x)", (unsigned)(m->payload & 0xFFFFu),
-               (unsigned)((m->payload >> 16) & 0xFFFFu));
-        break;
-    case NDM_MSG_IRQ_CHANGE:
-        printf("IRQ    sum=%02x lvl=%u", (unsigned)(m->payload & 0xFFu),
-               (unsigned)((m->payload >> 8) & 0xFFu));
-        break;
-    case NDM_MSG_IDENT:
-        printf("IDENT  lvl=%u ident=%o", (unsigned)((m->payload >> 16) & 0xFFu),
-               (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_DEV_EVENT:
-        printf("DEV    code=%u (%u,%u,%u)", (unsigned)(m->payload & 0xFFu),
-               (unsigned)((m->payload >> 8) & 0xFFu),
-               (unsigned)((m->payload >> 16) & 0xFFu),
-               (unsigned)((m->payload >> 24) & 0xFFu));
-        break;
-    case NDM_MSG_MARK:
-        printf("MARK");
-        break;
-    default:
-        printf("? type=%u", m->msg_type);
-        break;
+        int  lvl = 10 + i;
+        bool on  = ((s.irq_sum >> i) & 1u) != 0;
+        printf(" %s%d%s", on ? CC("1;31") : CC("90"), lvl, CRST);
+    }
+    printf("     sum=%02x\x1b[K\r\n", (unsigned)s.irq_sum);
+
+    fmt_event(&g_last, buf, sizeof buf);
+    printf(" last %s%s%s\x1b[K\r\n", dev_color(g_last.dev_type), buf, CRST);
+    printf("%s\x1b[K\r\n", DASH_SEP);
+
+    /* Log rows, oldest → newest; blank-pad the rest so the frame is stable. */
+    start = (g_log_head - g_log_count + DASH_LOG_ROWS * 4) % DASH_LOG_ROWS;
+    for (r = 0; r < DASH_LOG_ROWS; r++)
+    {
+        if (r < g_log_count)
+        {
+            int idx = (start + r) % DASH_LOG_ROWS;
+            fmt_event(&g_log[idx], buf, sizeof buf);
+            printf(" %s%s%s\x1b[K\r\n", dev_color(g_log[idx].dev_type), buf, CRST);
+        }
+        else
+        {
+            printf("\x1b[K\r\n");
+        }
     }
 
-    if (m->flags & NDM_F_ERROR)
-        printf("  ERR");
-    printf("\r\n");
+    printf("%s\x1b[K\r\n", DASH_SEP);
+    printf(" events %u  dropped %u  filter:%s   [any key: back]\x1b[K",
+           (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off");
+    fflush(stdout);
 }
 
 static void dbg_consumer_task(void *pv)
 {
-    ndm_msg m;
+    ndm_msg  m;
+    uint64_t last_paint = 0;
+    bool     dirty = false;
     (void)pv;
 
     for (;;)
@@ -237,26 +391,45 @@ static void dbg_consumer_task(void *pv)
         int n = 0;
 
         /* Drain even with no sink so the shared state stays current for
-         * `state` and the queue never backs up. (With no sink the emit gate
-         * means nothing is queued anyway, except the self-test.) */
+         * `state` and the queue never backs up. */
         while (queue_try_remove(&g_queue, &m))
         {
             dbg_fold(&m);
-            if (g_sink == SINK_STREAM && filter_match(&m))
-                dbg_print(&m);
-            /* SINK_DASH rendering lands in Phase 4 (reuses filter + state). */
+            if (filter_match(&m))
+            {
+                if (g_sink == SINK_STREAM)
+                    dbg_print(&m);
+                else if (g_sink == SINK_DASH)
+                {
+                    dbg_log_push(&m);
+                    dirty = true;
+                }
+            }
             if (++n >= NDM_DBG_DRAIN_BATCH)
-                break;   /* yield periodically so we never hog core 0 */
+                break;
         }
 
-        /* Surface any producer drops (loss must be visible, not silent). */
+        /* Surface producer drops (loss must be visible, not silent). */
         {
             uint32_t d = g_dropped;
             g_state.dropped = d;
-            if (g_sink != SINK_NONE && d != g_reported_drops)
+            if (g_sink == SINK_STREAM && d != g_reported_drops)
             {
                 printf("  <%u events dropped>\r\n", (unsigned)(d - g_reported_drops));
                 g_reported_drops = d;
+            }
+        }
+
+        /* Dashboard repaint: throttle to ~10 Hz on change, plus a ~4 Hz clock
+         * tick so the header time advances even when the bus is quiet. */
+        if (g_sink == SINK_DASH)
+        {
+            uint64_t now = time_us_64();
+            if ((dirty && now - last_paint >= 100000) || now - last_paint >= 250000)
+            {
+                render_dash();
+                last_paint = now;
+                dirty = false;
             }
         }
 
@@ -264,19 +437,25 @@ static void dbg_consumer_task(void *pv)
     }
 }
 
-/* --- the reusable "run a view until a key" loop ------------------------ *
- * Sets the sink (which turns the producer gate on so real events flow),
- * blocks the console task until ANY key is pressed, then restores. STREAM and
- * the future DASH share this exactly; only the per-event rendering differs
- * (in the consumer, keyed off g_sink). */
+/* --- the reusable "run a view until a key" loop ------------------------ */
 static void dbg_run_view(dbg_sink sink)
 {
-    g_reported_drops = g_dropped;   /* only report drops during this view */
-    g_sink       = sink;
-    g_dbg_active = 1;               /* let the (future) real producer flow */
+    dbg_sync_clock();
+    g_reported_drops = g_dropped;
 
-    printf("\r\n--- trace %s: press any key to stop ---\r\n",
-           (sink == SINK_DASH) ? "dashboard" : "dump");
+    if (sink == SINK_DASH)
+    {
+        g_log_count = 0;
+        g_log_head  = 0;
+        printf("\x1b[2J\x1b[H\x1b[?25l");   /* clear, home, hide cursor */
+    }
+    else
+    {
+        printf("\r\n--- trace dump: press any key to stop ---\r\n");
+    }
+
+    g_sink       = sink;
+    g_dbg_active = 1;                        /* let a real producer flow too */
 
     for (;;)
     {
@@ -288,7 +467,11 @@ static void dbg_run_view(dbg_sink sink)
 
     g_dbg_active = 0;
     g_sink       = SINK_NONE;
-    printf("\r\n--- stopped ---\r\n");
+
+    if (sink == SINK_DASH)
+        printf("\x1b[?25h\x1b[r\x1b[2J\x1b[H");  /* cursor, reset region, clear */
+    else
+        printf("\r\n--- stopped ---\r\n");
 }
 
 /* --- self-test producer ------------------------------------------------ */
@@ -296,10 +479,6 @@ static void dbg_run_view(dbg_sink sink)
 static void dbg_selftest(uint32_t n)
 {
     uint32_t i;
-
-    /* Emit directly (bypassing the g_dbg_active gate) so the pipe is exercised
-     * before a real producer exists. Vary device + message type by index so the
-     * output shows the tagging and the filter surface. */
     for (i = 0; i < n; i++)
     {
         uint8_t dev  = (uint8_t)(NDM_DEV_FLOPPY + (i % 4)); /* FLPY,SMD,SCSI,TERM */
@@ -318,8 +497,9 @@ static void dbg_selftest(uint32_t n)
             ndm_dbg_emit(NDM_MSG_DATA_WRITE, dev, unit, NDM_F_WRITE, 0200u + i);
             break;
         case 3:
+            /* level-11 active: sum bit (11-10)=1, level field 11 */
             ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0u, 0u,
-                         (1u << 0) | (11u << 8));
+                         (1u << 1) | (11u << 8));
             break;
         default:
             ndm_dbg_emit(NDM_MSG_IDENT, dev, unit, 0u, 021u | (11u << 16));
@@ -347,12 +527,8 @@ static void dbgFilters(const char *args)
     printf("\r\n");
 }
 
-/* `filter` - REPLACES the current filter with the given spec. Tokens (any
- * order): a device name (SMD/FLPY/SCSI/TERM/LP/TAPE/HDLC/ETH/RTC/BUS), a
- * message name (LATCH/READ/WRITE/PIN/IRQ/IDENT/DEV/MARK), or a number = unit.
- *   filter            show current
- *   filter clear      remove filter (show all)
- *   filter smd 0 irq  dev SMD, unit 0, msg IRQ */
+/* `filter` - REPLACES the filter. Tokens (any order): device name, message
+ * name, or a number = unit. `filter` shows; `filter clear` removes it. */
 static void dbgFilter(const char *args)
 {
     char buf[80];
@@ -380,17 +556,11 @@ static void dbgFilter(const char *args)
     {
         int d, mt;
         if (tok[0] >= '0' && tok[0] <= '9')
-        {
             f.dev_unit = (int16_t)atoi(tok);
-        }
         else if ((d = dev_from_name(tok)) >= 0)
-        {
             f.dev_type = (int16_t)d;
-        }
         else if ((mt = msg_from_name(tok)) >= 0)
-        {
             f.msg_type = (int16_t)mt;
-        }
         else
         {
             printf("filter: unknown token '%s'  (device | msg | unit-number)\r\n", tok);
@@ -407,7 +577,7 @@ static void dbgState(const char *args)
 {
     ndm_dbg_state s;
     (void)args;
-    s = g_state;   /* best-effort snapshot (torn field is fine for a readout) */
+    s = g_state;
 
     printf("\r\nbus state:\r\n");
     printf("  phase %s   irq(sum) %02x   pins %04x\r\n",
@@ -427,14 +597,19 @@ static void dbgDump(const char *args)
     dbg_run_view(SINK_STREAM);
 }
 
+static void dbgDash(const char *args)
+{
+    (void)args;
+    dbg_run_view(SINK_DASH);
+}
+
 static void dbgTest(const char *args)
 {
     uint32_t nn = 12;
     if (args != NULL && args[0] != '\0')
         nn = (uint32_t)atoi(args);
 
-    /* Turn the stream on, inject synthetic events, and watch them go by until a
-     * key is pressed - proves the whole pipe with no bus pins. */
+    dbg_sync_clock();
     g_reported_drops = g_dropped;
     g_sink = SINK_STREAM;
     printf("\r\n--- self-test: %u events, press any key to stop ---\r\n", (unsigned)nn);
@@ -450,13 +625,13 @@ static void dbgTest(const char *args)
     printf("\r\n--- stopped ---\r\n");
 }
 
-static void dbgDash(const char *args)
+static void dbgColour(const char *args)
 {
-    (void)args;
-    /* The colour dashboard is Phase 4. The plumbing is ready (dbg_run_view
-     * SINK_DASH + the shared filter/state); only the per-event render is TODO,
-     * so decline cleanly rather than show a broken screen. */
-    printf("dashboard (debugw) view is not implemented yet - Phase 4.\r\n");
+    if (args != NULL && strcasecmp(args, "off") == 0)
+        g_colour = false;
+    else if (args != NULL && strcasecmp(args, "on") == 0)
+        g_colour = true;
+    printf("colour %s\r\n", g_colour ? "on" : "off");
 }
 
 static void dbgExit(const char *args)
@@ -467,16 +642,16 @@ static void dbgExit(const char *args)
     console_exit_mode();
 }
 
-/* Debug-mode command table (its own prompt). `help` walks this table. */
 static const Command DEBUG_COMMANDS[] = {
-    { "help",    "this list",                                  handleHelp },
-    { "filter",  "set filter: filter [dev] [unit] [msg] | clear", dbgFilter },
-    { "filters", "show the current filter",                    dbgFilters },
-    { "state",   "show current bus state (last addr/data/irq)", dbgState  },
-    { "dump",    "stream matching events (any key stops)",     dbgDump    },
-    { "test",    "inject synthetic events then dump [n]",       dbgTest   },
-    { "dash",    "colour dashboard view (Phase 4)",            dbgDash    },
-    { "exit",    "leave debug mode",                           dbgExit    },
+    { "help",    "this list",                                     handleHelp },
+    { "filter",  "set filter: filter [dev] [unit] [msg] | clear", dbgFilter  },
+    { "filters", "show the current filter",                       dbgFilters },
+    { "state",   "show current bus state (last addr/data/irq)",   dbgState   },
+    { "dump",    "stream matching events (any key stops)",        dbgDump    },
+    { "dash",    "colour dashboard view (any key stops)",         dbgDash    },
+    { "test",    "inject synthetic events then dump [n]",         dbgTest    },
+    { "colour",  "colour on|off",                                 dbgColour  },
+    { "exit",    "leave debug mode",                              dbgExit    },
 };
 #define DEBUG_COUNT (sizeof(DEBUG_COMMANDS) / sizeof(DEBUG_COMMANDS[0]))
 
@@ -484,7 +659,7 @@ void handleDebug(const char *args)
 {
     (void)args;
     console_enter_mode(DEBUG_COMMANDS, DEBUG_COUNT, "debug> ");
-    printf("\r\ndebug mode - set a 'filter', check 'state', then 'dump'.\r\n");
+    printf("\r\ndebug mode - 'filter', 'state', then 'dump' or 'dash'.\r\n");
     printf("'help' lists commands, 'exit' leaves.\r\n");
 }
 
@@ -496,6 +671,7 @@ void ndm_dbg_init(void)
         return;
 
     memset(&g_state, 0, sizeof(g_state));
+    memset(&g_last, 0, sizeof(g_last));
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
     g_inited = true;
 
