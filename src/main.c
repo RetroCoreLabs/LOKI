@@ -1,13 +1,17 @@
 /**************************************************************************
-** t01_blink - rung 1 of the bring-up ladder                             **
+** NDModulE firmware - main entry (core 0)                               **
 **                                                                       **
-** Proves: the board boots, FreeRTOS runs on core 0, USB CDC enumerates, **
-** the console works, and - the actual point - `chip` reports the RP2350 **
-** stepping so the RP2350-E9 question is settled by measurement instead  **
-** of by assuming the board is new enough.                               **
+** ONE firmware, built from this single base with compile-time features  **
+** (NDM_ENABLE_FAT / DOS / DEBUG / ...). There is no ladder of separate   **
+** t0x programs; the former bring-up rungs are compile-time STAGES, and   **
+** the bus stage defaults OFF so a default build touches NO bus pin -     **
+** CONTROLLER-DESIGN.md rates bus contention *Critical*, and this keeps   **
+** the "prove capture before driving" safety as a flag.                  **
 **                                                                       **
-** TOUCHES NO BUS PIN. Every bus driver stays disabled until t03_sniff   **
-** proves capture; CONTROLLER-DESIGN.md rates bus contention *Critical*. **
+** The default build boots FreeRTOS on core 0, brings up USB CDC + the    **
+** console, and prints the RP2350 stepping (so the RP2350-E9 question is  **
+** settled by measurement, not assumed). Core 1 stays parked until a bus  **
+** stage is enabled.                                                     **
 **                                                                       **
 ** Ronny Hansen                                                          **
 ***************************************************************************/

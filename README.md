@@ -87,30 +87,31 @@ both HALs in one file behind `#ifdef` means the unbuilt path never compiles, so 
 silently.
 
 ```
-lib ndmodule_core            built once, shared by every target
+lib ndmodule_core            built once, linked by the firmware
   src/hal/rig-tang/          }  same nd_bus_if.h
   src/hal/rp2350-card/       }  CMake picks one:  -DNDM_HAL=rig|card
   src/bus/                   core-1 bare-metal bus loop
   src/app/                   core-0 FreeRTOS tasks (console, SD, ...)
 
-targets/t01_blink   t02_gpio_walk   t03_sniff   fw_main
-  -> separate executables, each its own main.c, all link ndmodule_core
+src/main.c   ->   ONE firmware:  ndmodule  ->  ndmodule.uf2
 ```
 
-No `file(GLOB)`: it compiles every app into every target and needs a reconfig to notice
-new files.
+**One firmware, not a ladder of programs.** The same base is built with compile-time
+features on/off (`NDM_ENABLE_FAT/DOS/DEBUG/…`) — no `file(GLOB)` (it needs a reconfig to
+notice new files).
 
-### Bring-up ladder
+### Bring-up stages (compile-time, not separate executables)
 
 Bus contention is rated **Critical** in the design doc, so nothing drives the bus until
-capture is proven:
+capture is proven. The former bring-up rungs are now **compile-time stages** of the single
+`ndmodule` firmware, and the bus stage defaults **off** — the same safety, as a flag:
 
-| Target | Proves |
+| Stage (flag) | Proves |
 |---|---|
-| `t01_blink` | LED + USB CDC + FreeRTOS boots. **Prints the RP2350 chip stepping** (see E9 below) |
-| `t02_gpio_walk` | latch `/OE` `/LE` strobes, on a scope |
-| `t03_sniff` | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB |
-| `fw_main` | tape400 core: IOX + IDENT + interrupt |
+| default (bus off) | LED + USB CDC + FreeRTOS boots. **Prints the RP2350 chip stepping** (see E9 below); console/`dos`/`date`/`debug` |
+| gpio-walk | latch `/OE` `/LE` strobes, on a scope |
+| sniff | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
+| full bus | device cores: IOX + IDENT + interrupt on the real bus |
 
 ## Documentation
 

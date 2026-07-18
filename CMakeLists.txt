@@ -227,23 +227,19 @@ target_link_libraries(ndmodule_core PUBLIC
     FreeRTOS-Kernel-Heap4
 )
 
-# --- Targets ----------------------------------------------------------------
-# One executable per bring-up rung, each with its own main.c. Bus contention is
-# rated *Critical* in CONTROLLER-DESIGN.md, so nothing drives the bus until
-# t03_sniff proves capture works with every driver disabled.
-function(ndm_add_target name)
-    add_executable(${name} targets/${name}/main.c)
-    target_link_libraries(${name} PRIVATE ndmodule_core)
+# --- Firmware target --------------------------------------------------------
+# ONE firmware, built from the same base (src/main.c) with compile-time features
+# on/off - NOT a ladder of separate executables. The former bring-up rungs
+# (blink / gpio-walk / sniff / full-bus) are compile-time STAGES; the bus stage
+# defaults OFF so a default build drives NO bus pin. Bus contention is rated
+# *Critical* in CONTROLLER-DESIGN.md - this keeps the "prove capture before
+# driving" safety as a flag instead of as four separate programs.
+add_executable(ndmodule src/main.c)
+target_link_libraries(ndmodule PRIVATE ndmodule_core)
 
-    # Console is USB CDC. UART stdio stays off: GPIO0/1 carry the Pi Pico W
-    # INT lines on the card, so stdio must not claim them.
-    pico_enable_stdio_usb(${name} 1)
-    pico_enable_stdio_uart(${name} 0)
+# Console is USB CDC. UART stdio stays off: GPIO0/1 carry the companion (ESP32)
+# INT lines on the card, so stdio must not claim them.
+pico_enable_stdio_usb(ndmodule 1)
+pico_enable_stdio_uart(ndmodule 0)
 
-    pico_add_extra_outputs(${name})
-endfunction()
-
-ndm_add_target(t01_blink)      # LED + USB CDC + FreeRTOS boots; `chip` prints stepping
-#ndm_add_target(t02_gpio_walk) # latch /OE + /LE strobes, scope check
-#ndm_add_target(t03_sniff)     # IN PINS,12 capture, ALL DRIVERS DISABLED
-#ndm_add_target(fw_main)       # tape400 core: IOX + IDENT + interrupt
+pico_add_extra_outputs(ndmodule)

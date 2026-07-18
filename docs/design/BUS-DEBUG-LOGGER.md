@@ -75,36 +75,69 @@ Two hard requirements from Ronny:
 
 ---
 
-## 4. The bus-event model
+## 4. The message model — a device-tagged, fixed-size union envelope
 
-A fixed-size, trivially-copyable record (target **16 bytes**, cache-friendly, power-of-two ring):
+**DECIDED (Ronny, 2026-07-18): a fixed-size envelope with the filterable fields at the top level and
+a `union` payload keyed by message type.** Fixed-size (not TLV) because `queue_t` copies fixed-size
+elements and a fixed record is the fastest to *create* on core 1 and to *parse/filter* on the
+receiver — the explicit goal. Target **24 bytes**.
+
+Every message carries **device identity** (type + unit) at the top level so the receiver can filter
+("show only SMD unit 0", "hide terminal chatter") without decoding the union.
 
 ```c
+/* Message discriminator. */
 typedef enum : uint8_t {
-    NDM_EV_ADDR_LATCH = 1,  /* BAPR: 24-bit address latched (+ R/W direction)      */
-    NDM_EV_DATA_READ,       /* device→CPU data placed on the bus                    */
-    NDM_EV_DATA_WRITE,      /* CPU→device data taken from the bus                   */
-    NDM_EV_PIN_CHANGE,      /* a monitored control pin changed (BIOXE/BDRY/…)       */
-    NDM_EV_IRQ_CHANGE,      /* summed interrupt state (levels 10–13) changed        */
-    NDM_EV_IDENT,           /* OUTIDENT on a level → ident code returned            */
-    NDM_EV_MARK,            /* user/text marker injected from core 0 (e.g. "boot")  */
-} ndm_ev_type;
+    NDM_MSG_ADDR_LATCH = 1, /* BAPR: address latched (+ R/W direction)            */
+    NDM_MSG_DATA_READ,      /* device→CPU data placed on the bus                  */
+    NDM_MSG_DATA_WRITE,     /* CPU→device data taken from the bus                 */
+    NDM_MSG_PIN_CHANGE,     /* a monitored control pin changed                    */
+    NDM_MSG_IRQ_CHANGE,     /* summed interrupt state (levels 10–13) changed      */
+    NDM_MSG_IDENT,          /* OUTIDENT on a level → ident code returned          */
+    NDM_MSG_DEV_EVENT,      /* device-internal event (seek, char, error, …)       */
+    NDM_MSG_MARK,           /* text marker injected from core 0 (e.g. "boot")     */
+} ndm_msg_type;
+
+/* Device class — the ONE canonical list, shared by emitter and receiver.
+ * Lives NDModulE-side (the registrar knows each device's type + thumbwheel);
+ * NDDeviceCore stays dependency-free and does NOT carry it. */
+typedef enum : uint8_t {
+    NDM_DEV_BUS = 0,        /* pure bus event, not tied to one device             */
+    NDM_DEV_FLOPPY, NDM_DEV_SMD, NDM_DEV_SCSI, NDM_DEV_TERMINAL,
+    NDM_DEV_LINEPRINTER, NDM_DEV_TAPE, NDM_DEV_HDLC, NDM_DEV_ETHERNET, NDM_DEV_RTC,
+} ndm_dev_class;
+
+/* Top-level flags (bitmask). */
+enum { NDM_F_WRITE = 1<<0, NDM_F_ERROR = 1<<1 };
 
 typedef struct {
-    uint64_t ts_us;    /* time_us_64() sampled at emit (cheap MMIO read)            */
-    uint32_t addr;     /* 24-bit bus address (or 0)                                 */
-    uint16_t data;     /* 16-bit data word (or 0)                                   */
-    uint8_t  type;     /* ndm_ev_type                                               */
-    uint8_t  aux;      /* type-specific: R/W flag, pin id, irq bitmask, level/ident */
-} ndm_dbg_event;       /* 16 bytes                                                  */
+    uint64_t ts_us;      /* time_us_64() at emit (cheap MMIO read; wall-clock applied on core 0) */
+    uint32_t seq;        /* monotonic per-emit counter — detects gaps/ordering    */
+    uint8_t  msg_type;   /* ndm_msg_type   ┐                                       */
+    uint8_t  dev_type;   /* ndm_dev_class  │ TOP-LEVEL, filterable without         */
+    uint8_t  dev_unit;   /* thumbwheel/unit│ touching the union                    */
+    uint8_t  flags;      /* NDM_F_*        ┘                                       */
+    union {                                 /* 4 bytes, keyed by msg_type          */
+        struct { uint32_t addr; } latch;    /* addr in low 24 bits (dir in flags)  */
+        struct { uint16_t data; } xfer;     /* data read/write                     */
+        struct { uint16_t state, changed; } pin;  /* pin snapshot + changed mask   */
+        struct { uint8_t sum, level; } irq; /* OR of interrupt_bits + which level  */
+        struct { uint8_t level; uint16_t code; } ident;
+        struct { uint8_t code; uint8_t a, b, c; } dev; /* device-specific detail   */
+        char text[4];                       /* short marker tag (longer via seq of MARKs) */
+    } u;
+} ndm_msg;               /* 24 bytes; POD, trivially copyable into queue_t         */
 ```
 
-- **Timestamp is captured on core 1** as monotonic µs-since-boot (`time_us_64()` — a couple of
-  timer reads, no formatting). Wall-clock date/time is applied **on core 0** at render time by adding
-  the AON epoch (§9). This keeps core 1 free of any calendar math.
-- `NDM_EV_IRQ_CHANGE.aux` carries the OR of `interrupt_bits` across all registered devices (bits
-  10–13). The bus loop already computes this to drive the /BINT lines, so the logger just snapshots
-  it — no new work. **[ASSUMPTION]** the future bus loop exposes that OR at the point it drives /BINT.
+- **Timestamp captured on core 1** as monotonic µs-since-boot (`time_us_64()`, no formatting).
+  Wall-clock is applied **on core 0** at render (§9) — core 1 does no calendar math.
+- **Device tag is set at emit.** For bus-level messages the bus loop knows which device (if any) the
+  strobed address decodes to, so it fills `dev_type`/`dev_unit`; unmatched bus traffic is `NDM_DEV_BUS`.
+  Device-internal `NDM_MSG_DEV_EVENT`s are tagged by the device driver's call site.
+- **Colour lives nowhere in here.** The message is pure data + tags; the receiver colours it from the
+  theme (§8). That is what keeps presentation configurable without touching the wire format.
+- `NDM_MSG_IRQ_CHANGE.u.irq.sum` = OR of `interrupt_bits` across all devices (bits 10–13), which the
+  bus loop already computes to drive /BINT. **[ASSUMPTION]** it exposes that OR at the /BINT drive point.
 
 ---
 
@@ -113,13 +146,22 @@ typedef struct {
 ```c
 /* src/dbg/ndm_dbg.h — included by the bus HAL / device tick on core 1 */
 #if NDM_ENABLE_DEBUG
-  void ndm_dbg_emit(uint8_t type, uint32_t addr, uint16_t data, uint8_t aux); /* wait-free */
+  /* Fills ts_us/seq itself; caller passes the discriminator, device tag, flags
+   * and the 4-byte payload. Wait-free (queue_try_add). */
+  void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
+                    uint8_t flags, uint32_t payload);
   extern volatile uint32_t g_dbg_active;
-  #define NDM_DBG_EMIT(t,a,d,x) do { if (g_dbg_active) ndm_dbg_emit((t),(a),(d),(x)); } while (0)
+  #define NDM_DBG_EMIT(mt,dt,du,fl,pl) \
+      do { if (g_dbg_active) ndm_dbg_emit((mt),(dt),(du),(fl),(pl)); } while (0)
+  /* Convenience wrappers keep call sites terse, e.g.:
+   *   NDM_DBG_LATCH(NDM_DEV_SMD, unit, addr, is_write)
+   *   NDM_DBG_DEV(NDM_DEV_LINEPRINTER, unit, DEV_CHAR, byte)          */
 #else
-  #define NDM_DBG_EMIT(t,a,d,x) ((void)0)   /* compiles to nothing */
+  #define NDM_DBG_EMIT(mt,dt,du,fl,pl) ((void)0)   /* compiles to nothing */
 #endif
 ```
+The 4-byte `payload` is reinterpreted into the right `union` arm by `msg_type` inside `ndm_dbg_emit`
+(a single 32-bit store — no per-arm branching on the hot path).
 
 - With `NDM_ENABLE_DEBUG=OFF` the macro is **gone** — no ring, no counter, no branch. That is the
   "save space/performance" switch.
@@ -176,6 +218,12 @@ typedef struct {
     uint8_t  last_rw;      /* direction of that latch     */
     uint16_t last_data;    /* last data read or written   */
     uint16_t last_ident;   /* last IDENT (level<<8 | code) */
+    uint8_t  last_dev_type;/* device class of the last event (for the header) */
+    uint8_t  last_dev_unit;/* its unit/thumbwheel                             */
+
+    /* optional per-device-class activity (for the dashboard + filtering):
+     * last-seen ts + a small event counter per (class,unit). Kept tiny. */
+    /* ndm_dev_activity dev[NDM_DEV_COUNT][NDM_MAX_UNITS];  // see §8 filtering */
 
     /* counters / bookkeeping */
     uint64_t last_ts_us;   /* ts of the most recent event */
@@ -212,35 +260,63 @@ event as a line and lets the struct back its summaries; `debugw` paints the stru
 and the events in the scroll region. Neither owns its own copy of the truth.
 
 ### `debug` — serial stream (MVP)
-- New root command. Turns on the USB-stream sink, sets `g_dbg_active`, and prints events as lines:
+- New root command. Turns on the USB-stream sink, sets `g_dbg_active`, and prints one line per event.
+  Each line carries the **device tag** (`dev_type`+`unit`) so it reads and filters at a glance:
   ```
-  12:04:31.442197  LATCH  addr=0177400 R
-  12:04:31.442210  READ   addr=0177400 data=0000123
-  12:04:31.443001  IRQ    lvl={11}          (sum across devices)
-  12:04:31.443655  IDENT  lvl=11 ident=021
+  12:04:31.442197  SMD/0    LATCH  addr=0154000 R
+  12:04:31.442210  SMD/0    READ   addr=0154000 data=0000123
+  12:04:31.443001  BUS      IRQ    sum={11}
+  12:04:31.443655  SMD/0    IDENT  lvl=11 ident=021
+  12:04:31.501090  LP/0     DEV    char='A'
   ```
-- A keypress (`q` / Ctrl-C) stops it and clears the gate. `debug off` also works non-interactively.
+- **Filtering** (all optional args): `debug smd` (one class), `debug smd 0` (class+unit),
+  `debug irq` (one msg type), `debug off`. The consumer applies the filter before printing; the
+  filter is just a match on the top-level `dev_type`/`dev_unit`/`msg_type` fields — no union decode.
+- A keypress (`q` / Ctrl-C) stops it and clears the gate.
 
-### `debugw` — VT220 dashboard
+### `debugw` — colour dashboard (ANSI, not VT220-specific)
 - Enters a **console mode** (reuses `console_enter_mode`, like `dos`) so it owns the screen until
-  exit. ANSI/VT220 with colour, scroll-region split:
+  exit. Plain **ANSI**: a scroll region for the log + addressed writes for a fixed header.
   ```
-  ┌ NDModulE bus monitor ───────────────── 2026-07-18 12:04:31 ┐   ← top pane (fixed)
-  │ PHASE: READ   /BIOXE:0 /BDRY:1 /BAPR:1 /BINACK:1            │     redrawn on change
-  │ IRQ(sum): 10:· 11:● 12:· 13:·      last addr: 0177400 R     │
+  ┌ NDModulE bus monitor ───────────────── 2026-07-18 12:04:31 ┐   ← header (fixed)
+  │ PHASE: READ   BAPR:1 BIOXE:0 BDRY:1 BINACK:1 OUTID:1        │     redrawn on change
+  │ IRQ(sum): 10·  11●  12·  13·      last: SMD/0 0154000 R     │     (colour by role)
   │ last data: 0000123                 dropped: 0               │
   ├────────────────────────────────────────────────────────────┤
-  │ 12:04:31.442  LATCH 0177400 R                               │   ← scroll region
-  │ 12:04:31.442  READ  0177400 = 0000123                       │     (log tail)
-  │ …                                                           │
+  │ 12:04:31.442  SMD/0  LATCH 0154000 R                        │   ← scroll region
+  │ 12:04:31.442  SMD/0  READ  0154000 = 0000123               │     (colour per device)
   └────────────────────────────────────────────────────────────┘
   ```
-- Uses `ESC[<top>;<bot>r` to set a scroll region for the log, `ESC[H`-addressed writes for the top
-  pane, and SGR colours (green=idle, yellow=active, red=dropped/error). Redraw the top pane only when
-  a field changes; append to the scroll region per event.
-- Exit on `q` / Ctrl-] → `console_exit_mode()`, restore the screen (`ESC[r`, `ESC[2J`).
-- **[ASSUMPTION]** the user's terminal honours VT220 scroll-regions + 8/16 colour. Degrade to a plain
-  repaint if not (no cursor-save/restore reliance).
+- Mechanics: `ESC[<top>;<bot>r` scroll region, `ESC[H`-addressed header writes, SGR colour from the
+  **theme** (below). Redraw the header only when a field changes; append to the scroll region per event.
+  Same optional class/unit filter as `debug`.
+- Exit on `q` / Ctrl-] → `console_exit_mode()`, restore (`ESC[r`, `ESC[2J`).
+- **[ASSUMPTION]** the terminal honours ANSI scroll-regions + 16 colour (essentially universal). If
+  colour is off (see below) it degrades to a plain repaint — no cursor-save/restore reliance.
+
+### Colour theme & config (ANSI, file-configurable)
+- **Semantic roles, not hard-coded colours.** The renderer colours by *role*: `pin_hi`, `pin_lo`,
+  `error`, `addr`, `data`, `irq`, and one colour **per device class** (SMD, SCSI, floppy, terminal,
+  line-printer, …) so each device's lines are visually distinct. A small `theme[role] → ANSI SGR`
+  table holds the defaults.
+- **`colour` command:** `colour on` / `colour off` (mono fallback) / `colour reload` (re-read the
+  file). Off means no escape codes at all — safe for a dumb capture.
+- **FAT config file `debug.cfg`** (root of the SD card), loaded at boot if present, e.g.:
+  ```
+  # role      = ansi-sgr
+  error       = 1;31      # bold red
+  smd         = 36        # cyan
+  scsi        = 35        # magenta
+  lineprinter = 33        # yellow
+  pin_hi      = 32
+  pin_lo      = 90
+  ```
+  Missing file → built-in defaults. Missing role line → that role keeps its default. Parsing is a
+  tiny `role = number[;number…]` reader (FatFs is already present under `NDM_ENABLE_FAT`).
+- **Rejected: full termcap/terminfo.** It is a terminal-capability *database* aimed at portability
+  across many terminal types; here the firmware talks to one known terminal, so a role→SGR file gives
+  the same practical result at a fraction of the code. (A termcap *subset* remains possible later if a
+  real need appears.)
 
 ---
 
@@ -248,14 +324,19 @@ and the events in the scroll region. Neither owns its own copy of the truth.
 
 **Chosen: on-chip AON timer now; ESP32 NTP-over-SPI later.** (Ronny, 2026-07-18.)
 
-- RP2350 has **no legacy RTC** (that peripheral was removed vs RP2040). The pico-sdk provides
-  `pico_aon_timer` (backed by **POWMAN**'s always-on timer on RP2350) with `aon_timer_start`,
-  `aon_timer_set_time`/`_from_timespec`, `aon_timer_get_time` using `struct tm`/`timespec`.
-  **[ASSUMPTION — verify against the RP2350 datasheet/SDK]** exact API names + that POWMAN keeps time
-  across warm resets; it will **not** survive a full power-off without external backup.
-- **New commands:**
-  - `date` / `time` — print current wall clock.
-  - `date YYYY-MM-DD` and `time HH:MM:SS` (or a combined `settime YYYY-MM-DD HH:MM:SS`) — set the AON
+- RP2350 has **no legacy RTC** (that peripheral was removed vs RP2040). **VERIFIED against the
+  installed SDK 2.3.0** (`pico_aon_timer/include/pico/aon_timer.h`): `aon_timer_start_calendar`,
+  `aon_timer_set_time_calendar`, `aon_timer_get_time_calendar`, `aon_timer_is_running` — all using
+  `struct tm`; the calendar path converts via `pico_mktime`, and `pico_aon_timer` pulls in
+  `hardware_powman` on RP2350. Confirmed compiles+links into the firmware.
+  **[STILL UNVERIFIED]** on-chip runtime behaviour (needs a flash + `settime` on the board) and whether
+  POWMAN retains time across warm reset; it will **not** survive a full power-off without external backup.
+- **IMPLEMENTED (Phase 1, `src/app/timekeep.c`):** `tk_set_calendar()` is the single setter that both
+  `settime` and the future ESP32 clock-sync call. `settime` is the authoritative setter; `date`/`time`
+  are display-only (one setter = no ambiguity about the time-of-day when only a date is given).
+- **Commands as built:**
+  - `date` / `time` — print current wall clock (or "clock not set").
+  - `settime YYYY-MM-DD HH:MM:SS` — set the AON
     timer. Until set, log lines fall back to `+<µs-since-boot>` relative stamps (clearly marked).
 - **Render path:** core-0 keeps `epoch`: the wall-clock instant corresponding to a known
   µs-since-boot reference. Each event's `ts_us` → wall clock = `epoch + (ts_us - ref_us)`. Sub-second
@@ -307,30 +388,44 @@ set(NDM_DBG_RING_LEN 1024 CACHE STRING "SPSC event ring length (power of two)")
    on the current image immediately.
 2. **Ring + consumer + emit API** — `src/dbg/` SPSC ring, `g_dbg_active`, `dbg_consumer` task, the
    `NDM_DBG_EMIT` macro, and the self-test producer (§5) so it runs with no bus loop.
-3. **`debug`** serial-stream command (over the self-test source first).
-4. **`debugw`** VT220 dashboard (mode, panes, colour, live state snapshot).
-5. **Wire real events** — call `NDM_DBG_EMIT` from the bus loop when it lands (t03_sniff → fw_main).
+3. **`debug`** serial-stream command + device-tag filtering (over the self-test source first).
+4. **`debugw`** ANSI colour dashboard (mode, header, scroll region) + `colour`/`debug.cfg` theme.
+5. **Wire real events** — call `NDM_DBG_EMIT` from the bus loop / device drivers when the bus loop
+   lands (the bus-stage compile flag on the single `ndmodule` firmware).
 6. **FAT `log.txt` + PSRAM cache** (`NDM_ENABLE_DEBUG_FILE`).
 7. **ESP32 SPI clock-sync messages** — when the ESP32 link exists.
 
-Phases 1–4 need **no bus pins** and run on the current `t01_blink` image → shippable/flashable now.
+Phases 1–4 need **no bus pins** and run on the single `ndmodule` firmware (bus stage off) →
+shippable/flashable now.
 
 ---
 
 ## 13. Open decisions (need Ronny)
 
 1. ~~Ring primitive~~ — **DECIDED: pico-sdk `queue_t`** with non-blocking `queue_try_add/remove` (§6).
-2. **Event size / timestamp width:** 16 B with 64-bit `ts_us` (proposed) vs 32-bit µs to shrink to
-   12 B (needs wrap handling on core 0).
-3. **`debugw` exit key** and whether `debug`/`debugw` are two commands or `debug` + `debug -w`.
-4. **`log.txt` size cap + rotation** count (§10).
-5. **Which control pins** the monitor tracks by name in the top pane (BAPR/BIOXE/BDRY/BINACK/OUTIDENT
-   + /BINT10-13 proposed) — confirm the set from CONTROLLER-DESIGN.md pin map.
-6. **`settime` syntax** — separate `date`/`time` vs one combined command.
+2. ~~Event model~~ — **DECIDED: 24-byte fixed device-tagged union envelope** (§4), 64-bit `ts_us`.
+3. ~~Colour~~ — **DECIDED: ANSI + FAT `debug.cfg` role→SGR** (§8); termcap rejected. **DECIDED: two
+   commands** `debug` (stream) + `debugw` (dashboard).
+4. ~~`settime`~~ — **DECIDED & BUILT: `settime` is the single setter; `date`/`time` display-only** (§9).
+5. **`debugw` exit key** — proposed `q` / Ctrl-] (minor).
+6. **`log.txt` size cap + rotation** count (§10).
+7. **Which control pins** the monitor names in the header (BAPR/BIOXE/BDRY/BINACK/OUTIDENT + /BINT10-13
+   proposed) — confirm the set from CONTROLLER-DESIGN.md pin map.
 
 ---
 
 ## 14. What this does NOT change
-- NDDeviceCore stays pico-sdk-free (logger lives in NDModulE `src/dbg/`).
-- The bus-bring-up ladder (t02/t03) is unchanged; the logger *rides* the sniff rung and gives it its
-  read-out. Nothing here drives a bus pin.
+- NDDeviceCore stays pico-sdk-free (logger lives in NDModulE `src/dbg/`). The `ndm_dev_class` enum is
+  NDModulE-side; NDDeviceCore does not learn about logging or device classes.
+- Nothing here drives a bus pin. The bus-bring-up stages are compile-time flags on the single
+  `ndmodule` firmware (bus **off** by default — the documented "prove capture before driving" safety);
+  the logger *is* the read-out for the sniff stage when it is enabled.
+
+---
+
+## 15. Firmware structure (naming realignment, Ronny 2026-07-18)
+- **One firmware, `ndmodule` → `ndmodule.uf2`**, built from `src/main.c`. No ladder of `t0x`
+  executables — the same base with compile-time on/off features (`NDM_ENABLE_FAT/DOS/DEBUG/…`).
+- The former bring-up rungs (blink / gpio-walk / sniff / full-bus) become **compile-time stages**, not
+  separate programs; the bus stage defaults **off** so a default build touches no bus pin — the same
+  safety the ladder gave, expressed as a flag.
