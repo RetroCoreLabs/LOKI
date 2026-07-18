@@ -82,20 +82,46 @@ ndfs_error_t ndfs_open_block(const ndfs_block_io *io, uint32_t total_pages,
                              bool read_only, ndfs_filesystem_t **out_fs);
 ```
 - `fs` gains (under the ifdef) the `io` + a small **page cache** of N × 2048-byte slots. `read_page`
-  becomes "find id in cache, else evict + `read_block` into a slot, return the slot pointer".
-- **Cache size N** = the worst-case number of page pointers a single operation holds live at once
-  (from the pointer-lifetime audit — §pending). If callers hold few pages (likely: master + one
-  entry + one data page), a **small fixed cache (e.g. 4–8 pages)** works with ZERO field-access
-  rewrites — only what `read_page` RETURNS changes. **[VERIFY via the audit; this is the make/break
-  for the "direct" approach.]** If some caller holds too many pages simultaneously, that specific
-  caller gets a guarded copy-into-scratch tweak.
-- Writes: `write_page` marks the slot dirty; flush on eviction / close via `write_block`.
+  becomes "find id in cache, else load via `read_block` into a slot, return the slot pointer".
+
+**AUDIT RESULT (agent, 2026-07-18 — filesystem.c, 2825 lines): the seam is clean and this works.**
+- `read_page` (fs c:96) and `write_page_ptr` (c:103) are the **ONLY** two block-id→pointer
+  converters. `fs->data` is touched raw in exactly **3** lifecycle spots (assign in `open_internal`
+  c:1407, `free` in `ndfs_close` c:1475, whole-image `memcpy` in `ndfs_to_buffer` c:2781). **No
+  `fs->data + offset` arithmetic exists anywhere else** — intercepting the two primitives intercepts
+  100% of block content access. Only `ndfs_to_buffer` needs a guarded stream-through-`read_block`.
+- **Field access is all copy-out** (`ndfs_bp_from_bytes`/`oe_from_bytes`/`ue_from_bytes`/`mb_parse`
+  copy into value structs) — **no struct-overlay-on-buffer**, so field-decode bodies need **zero
+  rewrite**. Only what `read_page` RETURNS changes.
+- **Max distinct pages held live simultaneously = 3** (read path `read_subindexed_data` and write
+  path `allocate_and_write_data`: sub-index + group-index + data). BUT callers **pin** an outer
+  page pointer across up to hundreds of thousands of inner `read_page` calls, so a naive LRU that
+  evicts a still-referenced slot would DANGLE.
+- **DESIGN: pin/handle model.** `read_page`/`write_page_ptr` return a **pinned** cache page; add an
+  explicit release at the end of each holding function (~10 functions, behind `#ifdef`). Cache must
+  guarantee ≥3 concurrent live pins → **N = 8 pages (16 KiB)** is the safe, cheap default (3 for the
+  chain + headroom for read+write coherence, e.g. `write_user_page` pins a read page while writing a
+  write page). Localized change to ~10 functions, NOT a rewrite. Riskiest holders (do first):
+  `read_subindexed_data`, `load_structures`, `allocate_and_write_data`, `ensure_object_dir_page`,
+  `write_user_page`.
+- Writes: a pinned slot is marked dirty; write-back via `write_block` on release/eviction/close.
+  Write-path also peaks at 3 pinned pages — the pool serves read+write pins coherently.
 - **Firmware side** (`ndm_ndfs.c`): `read_block(ctx, id, out)` = `ndm_media_read(ctrl, unit,
   id*2048, out, 2048)`; `write_block` = `ndm_media_write(...)` (subject to the §4 lock).
-- **Payoff:** the whole disk is never resident. Floppy AND 75 MB SMD both work; RAM cost is
-  N×2 KB, not the image size.
 
 `ndfs_open_buffer` stays as-is for host/whole-image use; `ndfs_open_block` is the embedded door.
+
+### RAM floor is the mount metadata, NOT the disk (important)
+Dropping the whole-image buffer does **not** make mount O(1): `load_structures` still materializes
+into RAM the allocation **bitmap** (`ceil(total_pages/8)` bytes — a few KB even for a Winchester),
+**all object entries** (`fs->objects[]`, grown to the actual file count, capped `MAX_INTERNAL_OBJECTS
+= 16384`), and up to **256 user entries**. That resident metadata — not the 16 KB page cache — is
+the real firmware memory floor, and it is **independent of image size**:
+- Floppy (dozens of files): a few KB → fits SRAM heap.
+- SMD / Winchester (many files): up to ~MB → **malloc from PSRAM**. Still ~100× smaller than the
+  whole image, so the block-IO seam is what makes big disks viable at all.
+**[DECISION]** where the ndfs handle's mallocs land (SRAM vs PSRAM) — tie to a PSRAM-aware allocator;
+for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 
 ---
 
@@ -149,7 +175,8 @@ Console shape: a `ndfs` sub-shell (like `floppy`/`dos`) OR `ndfs <verb> …` roo
 ---
 
 ## 7. Open decisions
-1. **Page-cache size N** — from the pointer-lifetime audit (§3). Make/break for "direct" block IO.
+1. ~~Page-cache size~~ — **RESOLVED by audit: N = 8 pinned pages (16 KiB), pin/handle model** (§3).
+   The seam is feasible with ~10 guarded holder-function edits; feature go/no-go is clear.
 2. Contribute the `NDFS_BLOCK_IO` seam upstream (PR) vs keep it in our submodule pin.
 3. Console UX: `ndfs` sub-shell vs `ndfs <verb>` root commands.
 4. `snprintf`: keep stdio (pulls in no file IO) vs shim it for a no-stdio build.
