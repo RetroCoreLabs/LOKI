@@ -253,6 +253,7 @@ target_link_libraries(ndmodule_core PUBLIC
     hardware_pio
     hardware_dma
     hardware_flash
+    hardware_psram       # info: report PSRAM size/availability
     nddevicecore
     freertos_config
     FreeRTOS-Kernel

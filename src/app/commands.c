@@ -9,11 +9,32 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <malloc.h>            /* mallinfo - system (C) heap usage */
 
 #include "pico/stdlib.h"
 #include "pico/bootrom.h"
+#include "hardware/psram.h"    /* psram_get_size / psram_is_available */
 #include "FreeRTOS.h"
 #include "task.h"
+
+#if NDM_ENABLE_FAT
+#include "sd_spi.h"            /* sd_init / sd_present / sd_type_name / ... */
+#endif
+
+/* System (C-library) heap lives between these linker symbols; malloc's used
+ * bytes come from mallinfo. This is the SRAM heap, separate from the FreeRTOS
+ * heap (a static array). */
+extern char __StackLimit, __bss_end__;
+
+static uint32_t sram_heap_total(void)
+{
+    return (uint32_t)(&__StackLimit - &__bss_end__);
+}
+static uint32_t sram_heap_free(void)
+{
+    struct mallinfo mi = mallinfo();
+    return sram_heap_total() - (uint32_t)mi.uordblks;
+}
 
 #include "commands.h"
 #include "chipinfo.h"
@@ -109,13 +130,46 @@ void handleInfo(const char *args)
     printf("FREERTOS  %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("CORES     FreeRTOS on %d core(s); core 1 is bare-metal (bus loop)\r\n",
            (int)configNUMBER_OF_CORES);
-    printf("HEAP      %u free / %u total, min ever free %u\r\n",
+    printf("RTOS HEAP %u free / %u total, min ever free %u\r\n",
            (unsigned)xPortGetFreeHeapSize(),
            (unsigned)configTOTAL_HEAP_SIZE,
            (unsigned)xPortGetMinimumEverFreeHeapSize());
-    printf("MODULES   FAT:%s DOS:%s\r\n",
+    printf("RAM       %u KB free / %u KB (system heap, SRAM)\r\n",
+           (unsigned)(sram_heap_free() / 1024),
+           (unsigned)(sram_heap_total() / 1024));
+
+    /* PSRAM: psram_get_size() is 0 unless the runtime brought PSRAM up (needs
+     * PICO_PSRAM_CS_PIN in the board header). Report the truth either way. */
+    {
+        size_t ps = psram_get_size();
+        if (ps != 0 && psram_is_available())
+            printf("PSRAM     %u MB available\r\n", (unsigned)(ps / (1024 * 1024)));
+        else
+            printf("PSRAM     not initialized (8 MB on GPIO8; enable PICO_PSRAM_CS_PIN)\r\n");
+    }
+
+#if NDM_ENABLE_FAT
+    /* No hardware card-detect pin exists on the BB48R (only CS/CLK/CMD/DAT0 are
+     * wired), so presence is PROBED over SPI, not read from a switch. */
+    if (!sd_present())
+        sd_init();                       /* idempotent one-shot detect */
+    if (sd_present())
+    {
+        uint32_t sec = sd_sector_count();
+        printf("SD CARD   present: %s, %u sectors (%u MB)\r\n",
+               sd_type_name(), (unsigned)sec,
+               (unsigned)(((uint64_t)sec * 512) / (1024 * 1024)));
+    }
+    else
+    {
+        printf("SD CARD   no card detected (probed over SPI)\r\n");
+    }
+#endif
+
+    printf("MODULES   FAT:%s DOS:%s DEBUG:%s\r\n",
            NDM_ENABLE_FAT ? "yes" : "no",
-           NDM_ENABLE_DOS ? "yes" : "no");
+           NDM_ENABLE_DOS ? "yes" : "no",
+           NDM_ENABLE_DEBUG ? "yes" : "no");
     printf("\r\n");
 }
 

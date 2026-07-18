@@ -40,6 +40,33 @@
  * is WRONG for RP2350 - RP2350 has A0..A4 steppings, there is no B0/B1/B2.
  * Trust the .c comment, not the header's.
  */
+/*
+ * Format a frequency with the correct SI unit and casing: Hz / kHz / MHz
+ * (hertz = "Hz"; kilo = lowercase "k"; mega = uppercase "M"). Auto-scales so a
+ * 150 MHz clock shows "150 MHz", not "150000 kHz". NB: "mHz" would be
+ * millihertz - never use it for a clock.
+ */
+static void fmt_hz(uint32_t hz, char *buf, size_t n)
+{
+    if (hz >= 1000000u)
+    {
+        uint32_t mhz = hz / 1000000u;
+        uint32_t rem = (hz % 1000000u) / 1000u;   /* kHz remainder */
+        if (rem != 0u)
+            snprintf(buf, n, "%lu.%03lu MHz", (unsigned long)mhz, (unsigned long)rem);
+        else
+            snprintf(buf, n, "%lu MHz", (unsigned long)mhz);
+    }
+    else if (hz >= 1000u)
+    {
+        snprintf(buf, n, "%lu kHz", (unsigned long)(hz / 1000u));
+    }
+    else
+    {
+        snprintf(buf, n, "%lu Hz", (unsigned long)hz);
+    }
+}
+
 static const char *stepping_name(uint8_t rev)
 {
     switch (rev)
@@ -108,10 +135,15 @@ void chipinfo_print(void)
     printf("FLASH    %u MB (configured; not probed)\r\n",
            (unsigned)(PICO_FLASH_SIZE_BYTES / (1024 * 1024)));
 
-    printf("CLOCKS   sys %lu kHz  peri %lu kHz  usb %lu kHz\r\n",
-           (unsigned long)(clock_get_hz(clk_sys) / 1000),
-           (unsigned long)(clock_get_hz(clk_peri) / 1000),
-           (unsigned long)(clock_get_hz(clk_usb) / 1000));
+    {
+        /* clk_sys IS the processor clock on RP2350 - so this is the CPU speed. */
+        char sys[24], peri[24], usb[24];
+        fmt_hz(clock_get_hz(clk_sys),  sys,  sizeof sys);
+        fmt_hz(clock_get_hz(clk_peri), peri, sizeof peri);
+        fmt_hz(clock_get_hz(clk_usb),  usb,  sizeof usb);
+        printf("CPU      %s  (clk_sys)\r\n", sys);
+        printf("CLOCKS   peri %s   usb %s\r\n", peri, usb);
+    }
 
     printf("SDK      %s\r\n", PICO_SDK_VERSION_STRING);
     printf("BOARD    %s\r\n", PICO_BOARD);
