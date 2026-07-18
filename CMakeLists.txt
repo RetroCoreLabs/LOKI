@@ -154,6 +154,8 @@ endif()
 # implementations inside a file.
 option(NDM_ENABLE_FAT "FAT filesystem on the on-board microSD (FatFs + SPI1)" ON)
 option(NDM_ENABLE_DOS "'dos' console mode: dir/cd/copy/rename/delete/type"    ON)
+option(NDM_ENABLE_DEBUG "Bus debug logger: 'debug' command + core1→core0 event queue" ON)
+set(NDM_DBG_RING_LEN 512 CACHE STRING "debug event queue depth (messages)")
 
 if(NDM_ENABLE_DOS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_DOS=ON requires NDM_ENABLE_FAT=ON (dos IS the FAT shell)")
@@ -215,6 +217,11 @@ if(NDM_ENABLE_DOS)
     target_sources(ndmodule_core PRIVATE src/app/dos.c)
 endif()
 
+if(NDM_ENABLE_DEBUG)
+    target_sources(ndmodule_core PRIVATE src/dbg/ndm_dbg.c)
+    target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)
+endif()
+
 target_include_directories(ndmodule_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
     ${CMAKE_CURRENT_LIST_DIR}/src/app
@@ -231,6 +238,8 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_HAL_${NDM_HAL}=1
     NDM_ENABLE_FAT=$<BOOL:${NDM_ENABLE_FAT}>
     NDM_ENABLE_DOS=$<BOOL:${NDM_ENABLE_DOS}>
+    NDM_ENABLE_DEBUG=$<BOOL:${NDM_ENABLE_DEBUG}>
+    NDM_DBG_RING_LEN=${NDM_DBG_RING_LEN}
 )
 
 target_link_libraries(ndmodule_core PUBLIC

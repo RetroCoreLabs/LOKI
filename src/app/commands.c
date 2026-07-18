@@ -20,6 +20,10 @@
 #include "timekeep.h"
 #include "buildinfo.h"
 
+#if NDM_ENABLE_DEBUG
+#include "ndm_dbg.h"
+#endif
+
 #if NDM_ENABLE_DOS
 #include "dos.h"
 #endif
@@ -35,6 +39,9 @@ static const Command ROOT_COMMANDS[] = {
     { "date",    "show current date (set with settime)",         handleDate    },
     { "time",    "show current time (set with settime)",         handleTime    },
     { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handleSetTime },
+#if NDM_ENABLE_DEBUG
+    { "debug",   "bus debug logger: debug on|off|test [n]|status", handleDebug },
+#endif
 #if NDM_ENABLE_DOS
     /* The ONE place a build option touches the table. This is the "small
      * tweak" carve-out - selecting a ROW, not selecting a subsystem. The

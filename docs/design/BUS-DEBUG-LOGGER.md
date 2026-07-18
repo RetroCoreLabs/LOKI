@@ -386,9 +386,12 @@ set(NDM_DBG_RING_LEN 1024 CACHE STRING "SPSC event ring length (power of two)")
 
 1. **Timekeeping** — `pico_aon_timer` wrapper + `date`/`time`/`settime` commands. Standalone, testable
    on the current image immediately.
-2. **Ring + consumer + emit API** — `src/dbg/` SPSC ring, `g_dbg_active`, `dbg_consumer` task, the
-   `NDM_DBG_EMIT` macro, and the self-test producer (§5) so it runs with no bus loop.
-3. **`debug`** serial-stream command + device-tag filtering (over the self-test source first).
+2. **Ring + consumer + emit API — DONE** (`src/dbg/ndm_dbg.{c,h}`): `queue_t` transport,
+   `g_dbg_active` gate, `dbg_consumer` task, `NDM_DBG_EMIT` macro, 24-byte device-tagged message
+   (uint32 packed payload), self-test producer. `NDM_ENABLE_DEBUG` CMake option; `ndm_dbg_init()`
+   started from `main`; `DEBUG` shown in `build`.
+3. **`debug`** command — DONE (basic): `debug on|off|test [n]|status`; stream prints tagged lines.
+   Device-tag *filtering* (`debug smd 0`) still TODO.
 4. **`debugw`** ANSI colour dashboard (mode, header, scroll region) + `colour`/`debug.cfg` theme.
 5. **Wire real events** — call `NDM_DBG_EMIT` from the bus loop / device drivers when the bus loop
    lands (the bus-stage compile flag on the single `ndmodule` firmware).

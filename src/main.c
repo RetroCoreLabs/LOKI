@@ -23,6 +23,9 @@
 #include "task.h"
 
 #include "console.h"
+#if NDM_ENABLE_DEBUG
+#include "ndm_dbg.h"
+#endif
 
 #define BLINK_TASK_PRIORITY  (tskIDLE_PRIORITY + 1)
 #define BLINK_TASK_STACK     512
@@ -59,6 +62,14 @@ int main(void)
      * chance of a half-initialised HAL touching a bus pin. */
 
     initialize_console_task();
+
+#if NDM_ENABLE_DEBUG
+    /* Bring up the debug event pipe (queue + consumer task) on core 0. The
+     * producer stays gated off until `debug on`/`debug test`, so this is inert
+     * until asked for. */
+    ndm_dbg_init();
+#endif
+
     xTaskCreate(blinkTask, "blink",
                 BLINK_TASK_STACK / sizeof(StackType_t),
                 NULL, BLINK_TASK_PRIORITY, NULL);

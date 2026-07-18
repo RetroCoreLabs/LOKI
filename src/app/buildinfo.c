@@ -28,8 +28,9 @@ void handleBuild(const char *args)
 
     /* Compile-time module switches. Each NDM_ENABLE_* is a $<BOOL:> define
      * (1/0) from CMake; add a line here as new modules land (e.g. DEBUG). */
-    printf("MODULES   FAT:%s  DOS:%s\r\n",
+    printf("MODULES   FAT:%s  DOS:%s  DEBUG:%s\r\n",
            NDM_ENABLE_FAT ? "on" : "off",
-           NDM_ENABLE_DOS ? "on" : "off");
+           NDM_ENABLE_DOS ? "on" : "off",
+           NDM_ENABLE_DEBUG ? "on" : "off");
     printf("\r\n");
 }
