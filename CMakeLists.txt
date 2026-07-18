@@ -161,6 +161,12 @@ set(NDM_DBG_RING_LEN 512 CACHE STRING "debug event queue depth (messages)")
 # decode->device->response path can be validated from the console. Pin-free, so
 # ON by default (see docs/design/VIRTUAL-BUS-HARNESS.md).
 option(NDM_ENABLE_BUSSIM "Virtual bus harness: 'iox'/'ident' inject + device dispatch" ON)
+# Embed the norskdata-ndfs library (submodule) as an optional module: `ndfs <file>`
+# opens a FAT image as an ND filesystem over the block-IO seam. Requires FAT.
+option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
+if(NDM_ENABLE_NDFS AND NOT NDM_ENABLE_FAT)
+    message(FATAL_ERROR "NDM_ENABLE_NDFS=ON requires NDM_ENABLE_FAT=ON (ndfs rides FatFs)")
+endif()
 
 if(NDM_ENABLE_DOS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_DOS=ON requires NDM_ENABLE_FAT=ON (dos IS the FAT shell)")
@@ -249,6 +255,42 @@ if(NDM_ENABLE_BUSSIM)
     )
 endif()
 
+if(NDM_ENABLE_NDFS)
+    set(NDFS_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/norskdata-ndfs/ndfs-c)
+    if(NOT EXISTS ${NDFS_DIR}/src/filesystem.c)
+        message(FATAL_ERROR
+            "lib/norskdata-ndfs is empty. Run: git submodule update --init --recursive")
+    endif()
+    # Compile the ndfs-c sources straight into ndmodule_core (like FatFs), NOT via
+    # its own CMake (which pulls in host test targets). Do NOT define
+    # NDFS_WITH_STDIO_BACKEND - backend_stdio.c then compiles to an empty TU and
+    # snprintf stays the core's only stdio symbol (freestanding-clean).
+    target_sources(ndmodule_core PRIVATE
+        ${NDFS_DIR}/src/endian_util.c
+        ${NDFS_DIR}/src/nd_time.c
+        ${NDFS_DIR}/src/ndfs_name.c
+        ${NDFS_DIR}/src/block_pointer.c
+        ${NDFS_DIR}/src/master_block.c
+        ${NDFS_DIR}/src/bit_file.c
+        ${NDFS_DIR}/src/user_friend.c
+        ${NDFS_DIR}/src/user_entry.c
+        ${NDFS_DIR}/src/object_entry.c
+        ${NDFS_DIR}/src/filesystem.c
+        ${NDFS_DIR}/src/backend_stdio.c   # empty without NDFS_WITH_STDIO_BACKEND
+        ${NDFS_DIR}/src/image_creator.c
+        ${NDFS_DIR}/src/boot_loader.c
+        ${NDFS_DIR}/src/sintran.c
+        ${NDFS_DIR}/src/xat.c
+        ${NDFS_DIR}/src/parity.c
+        ${NDFS_DIR}/src/wildmatch.c
+        src/ndfs/ndm_ndfs.c               # our glue + `ndfs` sub-shell
+    )
+    target_include_directories(ndmodule_core PUBLIC
+        ${NDFS_DIR}/include
+        ${CMAKE_CURRENT_LIST_DIR}/src/ndfs
+    )
+endif()
+
 target_include_directories(ndmodule_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
     ${CMAKE_CURRENT_LIST_DIR}/src/app
@@ -268,6 +310,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_DEBUG=$<BOOL:${NDM_ENABLE_DEBUG}>
     NDM_DBG_RING_LEN=${NDM_DBG_RING_LEN}
     NDM_ENABLE_BUSSIM=$<BOOL:${NDM_ENABLE_BUSSIM}>
+    NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC

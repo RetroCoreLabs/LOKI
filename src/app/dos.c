@@ -15,6 +15,9 @@
 #include "ndm_fs.h"       /* shared, ref-counted FAT mount */
 #include "commands.h"
 #include "dos.h"
+#if NDM_ENABLE_NDFS
+#include "ndm_ndfs.h"     /* `ndfs <file>` - open an ND filesystem image */
+#endif
 
 /* One shared 512-byte staging buffer for copy/type. Static, not on the stack:
  * the console task has 2 KB and a 512-byte frame would eat a quarter of it. */
@@ -661,6 +664,9 @@ static const command DOS_COMMANDS[] = {
     { "rename", "rename <oldname> <newname>",         dos_rename  },
     { "delete", "delete <file|dir>",                  dos_delete  },
     { "type",   "print a text file <file>",           dos_type    },
+#if NDM_ENABLE_NDFS
+    { "ndfs",   "open an ND filesystem image <file>",  handle_ndfs },
+#endif
     { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed },
     { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg },
     { "exit",   "unmount and leave dos mode",         dos_exit    },
