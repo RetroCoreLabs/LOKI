@@ -44,7 +44,16 @@
 #define NDM_DBG_TASK_PRIO   (tskIDLE_PRIORITY + 1)
 #define NDM_DBG_DRAIN_BATCH  64                  /* max drained before yielding   */
 
-#define DASH_LOG_ROWS 16                         /* visible log lines on dashboard */
+/* Dashboard geometry. The terminal is queried at `dash` start (ESC[18t →
+ * ESC[8;rows;cols t); on timeout we keep the previous size, defaulting 80x24.
+ * The log ring is sized for the tallest terminal we honour. */
+#define DASH_HEADER_ROWS 6                       /* title, pins x2, irq, last, sep */
+#define DASH_FOOTER_ROWS 2                       /* sep, status                   */
+#define DASH_MAX_ROWS    64
+#define DASH_MIN_ROWS    10
+#define DASH_MAX_COLS    200
+#define DASH_MIN_COLS    40
+#define DASH_MAX_LOG     (DASH_MAX_ROWS - DASH_HEADER_ROWS - DASH_FOOTER_ROWS)
 
 /* Render sinks - which view (if any) is currently consuming events. STREAM is
  * the line dump; DASH is the colour dashboard; both share the filter, the live
@@ -73,10 +82,15 @@ static bool           g_inited = false;
 static int64_t g_wall_offset_us = 0;
 static bool    g_clock_ok = false;
 
-/* Dashboard log ring (most recent DASH_LOG_ROWS matching events). */
-static ndm_msg g_log[DASH_LOG_ROWS];
+/* Dashboard log ring (most recent matching events, up to the tallest screen). */
+static ndm_msg g_log[DASH_MAX_LOG];
 static int     g_log_head = 0;
 static int     g_log_count = 0;
+
+/* Live terminal geometry (queried per dash; persists as "previous size"). */
+static int  g_dash_rows = 24;
+static int  g_dash_cols = 80;
+static char DASH_DASHES[DASH_MAX_COLS + 1];       /* filled with '-' at init */
 
 /* The filter: -1 in a field = "any". Shared by every sink. */
 typedef struct
@@ -110,6 +124,25 @@ static const char *DEV_COLOR[NDM_DEV_COUNT] = {
 /* Message-type → short name, indexed by ndm_msg_type (1-based; 0 unused). */
 static const char *MSG_NAMES[] = {
     "?", "LATCH", "READ", "WRITE", "PIN", "IRQ", "IDENT", "DEV", "MARK"
+};
+
+/* ND-bus control-signal bit positions in the `pins` bitmask. This is the
+ * CONTRACT the future bus loop fills (NDM_MSG_PIN_CHANGE payload: state in the
+ * low 16 bits, changed-mask in the high 16). A set bit = signal ASSERTED,
+ * abstracting the real active-low electrical level. Names are the ND-100 bus
+ * signal names (ND-06.026 bus spec / CONTROLLER-DESIGN.md). Keep PIN_NAMES in
+ * lockstep with this enum. */
+enum
+{
+    PIN_BAPR = 0, PIN_BIOXE, PIN_BMEM, PIN_BDRY, PIN_BINPUT, PIN_BINACK,
+    PIN_BDAP, PIN_OUTIDENT, PIN_BREQ, PIN_INGRANT,
+    PIN_BINT10, PIN_BINT11, PIN_BINT12, PIN_BINT13,
+    PIN_COUNT
+};
+static const char *PIN_NAMES[PIN_COUNT] = {
+    "BAPR", "BIOXE", "BMEM", "BDRY", "BINPUT", "BINACK",
+    "BDAP", "OUTIDENT", "BREQ", "INGRANT",
+    "BINT10", "BINT11", "BINT12", "BINT13"
 };
 
 static const char *dev_name(uint8_t t)
@@ -318,32 +351,103 @@ static void dbg_print(const ndm_msg *m)
 static void dbg_log_push(const ndm_msg *m)
 {
     g_log[g_log_head] = *m;
-    g_log_head = (g_log_head + 1) % DASH_LOG_ROWS;
-    if (g_log_count < DASH_LOG_ROWS)
+    g_log_head = (g_log_head + 1) % DASH_MAX_LOG;
+    if (g_log_count < DASH_MAX_LOG)
         g_log_count++;
 }
 
-static const char DASH_SEP[] =
-    "------------------------------------------------------------";
+/* Truncate a plain (colour-free) string to at most `max` visible chars. */
+static void clip(char *s, int max)
+{
+    if (max >= 0 && (int)strlen(s) > max)
+        s[max] = '\0';
+}
+
+/* Query the terminal size: send ESC[18t and parse ESC[8;rows;cols t within a
+ * ~200 ms budget. @return true and fills rows/cols on a complete reply, else
+ * false (caller keeps the previous size / 80x24 default). Runs in the console
+ * task during dash setup, before the render sink is armed - so it owns input. */
+static bool dash_query_size(int *rows, int *cols)
+{
+    absolute_time_t deadline;
+    int state = 0, r = 0, c = 0;
+
+    printf("\x1b[18t");
+    fflush(stdout);
+
+    deadline = make_timeout_time_ms(200);
+    while (!time_reached(deadline))
+    {
+        int ch = getchar_timeout_us(2000);
+        if (ch == PICO_ERROR_TIMEOUT)
+            continue;
+
+        /* Recognise ESC [ 8 ; <rows> ; <cols> t ; any mismatch resets. */
+        switch (state)
+        {
+        case 0: state = (ch == 0x1B) ? 1 : 0; break;
+        case 1: state = (ch == '[')  ? 2 : 0; break;
+        case 2: state = (ch == '8')  ? 3 : 0; break;
+        case 3: if (ch == ';') { state = 4; r = 0; } else state = 0; break;
+        case 4:
+            if (ch >= '0' && ch <= '9') r = r * 10 + (ch - '0');
+            else if (ch == ';')        { state = 5; c = 0; }
+            else                        state = 0;
+            break;
+        case 5:
+            if (ch >= '0' && ch <= '9') c = c * 10 + (ch - '0');
+            else if (ch == 't')
+            {
+                if (r > 0 && c > 0) { *rows = r; *cols = c; return true; }
+                state = 0;
+            }
+            else state = 0;
+            break;
+        default: state = 0; break;
+        }
+    }
+    return false;
+}
+
+/* One row of named ND-bus pins with their values (green=asserted, grey=0). */
+static void dash_pins_row(uint16_t pins, int from, int to)
+{
+    int i;
+    for (i = from; i < to && i < PIN_COUNT; i++)
+    {
+        bool on = ((pins >> i) & 1u) != 0;
+        printf(" %s%-8s:%d%s", on ? CC("1;32") : CC("90"),
+               PIN_NAMES[i], on ? 1 : 0, CRST);
+    }
+    printf("\x1b[K\r\n");
+}
 
 /* Full dashboard repaint (in-place, cursor-home + clear-to-EOL per line so it
- * does not flicker). Single writer = the consumer task. Assumes an 80x24-ish
- * ANSI terminal; narrower/shorter terminals still work, just clipped. */
+ * does not flicker). Single writer = the consumer task. Uses the queried
+ * terminal geometry (g_dash_rows/cols); long lines are clipped to width. */
 static void render_dash(void)
 {
     ndm_dbg_state s = g_state;
-    char clk[24], buf[96];
-    int  i, r, start;
+    char clk[24], buf[DASH_MAX_COLS + 1];
+    int  i, r, start, visible, logrows;
+    int  seplen  = (g_dash_cols > 1) ? (g_dash_cols - 1) : 1;
+    int  textmax = (g_dash_cols > 3) ? (g_dash_cols - 2) : 1;  /* lead space + reset */
+
+    logrows = g_dash_rows - DASH_HEADER_ROWS - DASH_FOOTER_ROWS;
+    if (logrows < 1)            logrows = 1;
+    if (logrows > DASH_MAX_LOG) logrows = DASH_MAX_LOG;
 
     fmt_ts(time_us_64(), clk, sizeof clk);
 
     printf("\x1b[H");   /* home */
 
-    printf("%s NDModulE bus monitor %s  %s%s%s\x1b[K\r\n",
-           CC("1;37"), CRST, CC("36"), clk, CRST);
-    printf(" phase %s%-5s%s   pins %s%04x%s\x1b[K\r\n",
+    /* Row 1: title + clock + bus phase. Rows 2-3: named pins + values. */
+    printf("%s NDModulE bus monitor %s  %s%s%s   phase %s%-5s%s\x1b[K\r\n",
+           CC("1;37"), CRST, CC("36"), clk, CRST,
            CC("33"), (s.phase == 2) ? "WRITE" : (s.phase == 1) ? "READ" : "idle",
-           CRST, CC("36"), (unsigned)s.pins, CRST);
+           CRST);
+    dash_pins_row(s.pins, 0, 7);
+    dash_pins_row(s.pins, 7, PIN_COUNT);
 
     printf(" IRQ ");
     for (i = 0; i < 4; i++)
@@ -355,17 +459,20 @@ static void render_dash(void)
     printf("     sum=%02x\x1b[K\r\n", (unsigned)s.irq_sum);
 
     fmt_event(&g_last, buf, sizeof buf);
+    clip(buf, textmax);
     printf(" last %s%s%s\x1b[K\r\n", dev_color(g_last.dev_type), buf, CRST);
-    printf("%s\x1b[K\r\n", DASH_SEP);
+    printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
 
     /* Log rows, oldest → newest; blank-pad the rest so the frame is stable. */
-    start = (g_log_head - g_log_count + DASH_LOG_ROWS * 4) % DASH_LOG_ROWS;
-    for (r = 0; r < DASH_LOG_ROWS; r++)
+    visible = (g_log_count < logrows) ? g_log_count : logrows;
+    start   = (g_log_head - visible + DASH_MAX_LOG * 4) % DASH_MAX_LOG;
+    for (r = 0; r < logrows; r++)
     {
-        if (r < g_log_count)
+        if (r < visible)
         {
-            int idx = (start + r) % DASH_LOG_ROWS;
+            int idx = (start + r) % DASH_MAX_LOG;
             fmt_event(&g_log[idx], buf, sizeof buf);
+            clip(buf, textmax);
             printf(" %s%s%s\x1b[K\r\n", dev_color(g_log[idx].dev_type), buf, CRST);
         }
         else
@@ -374,9 +481,10 @@ static void render_dash(void)
         }
     }
 
-    printf("%s\x1b[K\r\n", DASH_SEP);
-    printf(" events %u  dropped %u  filter:%s   [any key: back]\x1b[K",
-           (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off");
+    printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
+    printf(" events %u  dropped %u  filter:%s  %dx%d  [any key: back]\x1b[K",
+           (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off",
+           g_dash_cols, g_dash_rows);
     fflush(stdout);
 }
 
@@ -446,6 +554,18 @@ static void dbg_run_view(dbg_sink sink)
 
     if (sink == SINK_DASH)
     {
+        int qr, qc;
+        /* Ask the terminal its size; keep the previous (default 80x24) on
+         * timeout. Do this BEFORE arming the render sink so we own the input. */
+        if (dash_query_size(&qr, &qc))
+        {
+            if (qr < DASH_MIN_ROWS) qr = DASH_MIN_ROWS;
+            if (qr > DASH_MAX_ROWS) qr = DASH_MAX_ROWS;
+            if (qc < DASH_MIN_COLS) qc = DASH_MIN_COLS;
+            if (qc > DASH_MAX_COLS) qc = DASH_MAX_COLS;
+            g_dash_rows = qr;
+            g_dash_cols = qc;
+        }
         g_log_count = 0;
         g_log_head  = 0;
         printf("\x1b[2J\x1b[H\x1b[?25l");   /* clear, home, hide cursor */
@@ -609,9 +729,13 @@ static void dbgState(const char *args)
     s = g_state;
 
     printf("\r\nbus state:\r\n");
-    printf("  phase %s   irq(sum) %02x   pins %04x\r\n",
+    printf("  phase %s   irq(sum) %02x\r\n",
            (s.phase == 2) ? "WRITE" : (s.phase == 1) ? "READ" : "idle",
-           (unsigned)s.irq_sum, (unsigned)s.pins);
+           (unsigned)s.irq_sum);
+    printf(" ");
+    dash_pins_row(s.pins, 0, 7);
+    printf(" ");
+    dash_pins_row(s.pins, 7, PIN_COUNT);
     printf("  last: %s/%u  addr %06o %c  data %06o  ident %o\r\n",
            dev_name(s.last_dev_type), s.last_dev_unit,
            (unsigned)s.last_addr, s.last_rw ? 'W' : 'R',
@@ -702,6 +826,8 @@ void ndm_dbg_init(void)
 
     memset(&g_state, 0, sizeof(g_state));
     memset(&g_last, 0, sizeof(g_last));
+    memset(DASH_DASHES, '-', DASH_MAX_COLS);   /* dashboard separator source */
+    DASH_DASHES[DASH_MAX_COLS] = '\0';
     dbg_settings_load();   /* restore persisted filter + colour, if any */
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
     g_inited = true;
