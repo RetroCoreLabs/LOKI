@@ -13,6 +13,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>            /* malloc/free for copyin */
 
 #include "pico/stdlib.h"        /* getchar_timeout_us */
 
@@ -203,6 +204,166 @@ static void ndfs_show_dir(const char *arg)
     printf("\r\n");
 }
 
+/* Split "a b" into two tokens in place (a copy). Returns false if b absent. */
+static bool split2(const char *args, char *a, size_t alen, char *b, size_t blen)
+{
+    const char *sp;
+    size_t n;
+    if (args == NULL || *args == '\0')
+        return false;
+    sp = strpbrk(args, " \t");
+    if (sp == NULL)
+        return false;
+    n = (size_t)(sp - args);
+    if (n == 0 || n >= alen)
+        return false;
+    memcpy(a, args, n);
+    a[n] = '\0';
+    while (*sp == ' ' || *sp == '\t') sp++;
+    if (*sp == '\0')
+        return false;
+    n = strlen(sp);
+    if (n >= blen)
+        return false;
+    memcpy(b, sp, n + 1);
+    return true;
+}
+
+/* `type <path>` - print an NDFS file as text (parity stripped to ASCII). */
+static void ndfs_show_type(const char *arg)
+{
+    uint8_t *data = NULL;
+    size_t   sz = 0, i;
+    ndfs_error_t e;
+
+    if (arg == NULL || arg[0] == '\0')
+    {
+        printf(" usage: type <user/name:type>\r\n");
+        return;
+    }
+    e = ndfs_read_file_parity(g_fs, arg, NDFS_PARITY_STRIP, &data, &sz);
+    if (e != NDFS_OK)
+    {
+        printf(" type: error %d\r\n", e);
+        return;
+    }
+    printf("\r\n---- %s (%lu bytes) ----\r\n", arg, (unsigned long)sz);
+    for (i = 0; i < sz; i++)
+    {
+        char ch = (char)data[i];
+        if (ch == '\n' || ch == '\r' || ch == '\t' || (ch >= 32 && ch < 127))
+            putchar(ch);
+        else
+            putchar('.');
+    }
+    printf("\r\n---- end ----\r\n\r\n");
+    ndfs_free_data(data);
+}
+
+/* `copyout <ndfs-path> <fatpath>` - NDFS file -> FAT card (raw bytes). */
+static void ndfs_copyout(const char *arg)
+{
+    char     src[80], dst[96];
+    uint8_t *data = NULL;
+    size_t   sz = 0;
+    UINT     bw;
+    FIL      out;
+    FRESULT  fr;
+    ndfs_error_t e;
+
+    if (!split2(arg, src, sizeof src, dst, sizeof dst))
+    {
+        printf(" usage: copyout <ndfs-path> <fatpath>\r\n");
+        return;
+    }
+    e = ndfs_read_file(g_fs, src, &data, &sz);
+    if (e != NDFS_OK)
+    {
+        printf(" copyout: read error %d\r\n", e);
+        return;
+    }
+    /* CREATE_NEW: never silently clobber a FAT file. */
+    fr = f_open(&out, dst, FA_WRITE | FA_CREATE_NEW);
+    if (fr != FR_OK)
+    {
+        printf(" copyout: cannot create '%s'%s\r\n", dst,
+               (fr == FR_EXIST) ? " (exists - delete it first)" : "");
+        ndfs_free_data(data);
+        return;
+    }
+    fr = f_write(&out, data, (UINT)sz, &bw);
+    f_close(&out);
+    ndfs_free_data(data);
+    if (fr == FR_OK && bw == sz)
+        printf(" copied %lu bytes -> %s\r\n", (unsigned long)sz, dst);
+    else
+        printf(" copyout: write failed\r\n");
+}
+
+/* `copyin <fatpath> <ndfs-path>` - FAT card -> NDFS file (raw bytes). */
+static void ndfs_copyin(const char *arg)
+{
+    char     src[96], dst[80];
+    FIL      in;
+    FRESULT  fr;
+    UINT     br;
+    uint8_t *buf;
+    FSIZE_t  sz;
+    ndfs_error_t e;
+
+    if (!split2(arg, src, sizeof src, dst, sizeof dst))
+    {
+        printf(" usage: copyin <fatpath> <ndfs-path>\r\n");
+        return;
+    }
+    fr = f_open(&in, src, FA_READ);
+    if (fr != FR_OK)
+    {
+        printf(" copyin: cannot open '%s'\r\n", src);
+        return;
+    }
+    sz  = f_size(&in);
+    buf = (uint8_t *)malloc((size_t)sz);
+    if (buf == NULL)
+    {
+        printf(" copyin: out of memory for %lu bytes\r\n", (unsigned long)sz);
+        f_close(&in);
+        return;
+    }
+    fr = f_read(&in, buf, (UINT)sz, &br);
+    f_close(&in);
+    if (fr != FR_OK || br != sz)
+    {
+        printf(" copyin: read failed\r\n");
+        free(buf);
+        return;
+    }
+    e = ndfs_write_file(g_fs, dst, buf, (size_t)sz);   /* write-through */
+    free(buf);
+    if (e == NDFS_OK)
+        printf(" copied %lu bytes -> %s (NDFS)\r\n", (unsigned long)sz, dst);
+    else
+        printf(" copyin: write error %d%s\r\n", e,
+               (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
+}
+
+/* `delete <ndfs-path>` - remove a file from the NDFS image (write-through). */
+static void ndfs_delete_cmd(const char *arg)
+{
+    ndfs_error_t e;
+    if (arg == NULL || arg[0] == '\0')
+    {
+        printf(" usage: delete <user/name:type>\r\n");
+        return;
+    }
+    e = ndfs_delete_file(g_fs, arg);
+    if (e == NDFS_OK)
+        printf(" deleted %s\r\n", arg);
+    else
+        printf(" delete: error %d%s\r\n", e,
+               (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
+}
+
 /* --- entry: open + nested sub-shell ------------------------------------ */
 
 void handle_ndfs(const char *args)
@@ -298,10 +459,19 @@ void handle_ndfs(const char *args)
             ndfs_show_info();
         else if (strcasecmp(cmd, "dir") == 0 || strcasecmp(cmd, "ls") == 0)
             ndfs_show_dir(rest);
+        else if (strcasecmp(cmd, "type") == 0)
+            ndfs_show_type(rest);
+        else if (strcasecmp(cmd, "copyout") == 0)
+            ndfs_copyout(rest);
+        else if (strcasecmp(cmd, "copyin") == 0)
+            ndfs_copyin(rest);
+        else if (strcasecmp(cmd, "delete") == 0 || strcasecmp(cmd, "del") == 0)
+            ndfs_delete_cmd(rest);
         else if (strcasecmp(cmd, "help") == 0)
-            printf(" info | dir [user] | exit   (type/copy: coming in phase D)\r\n");
+            printf(" info | dir [user] | type <path> | copyout <ndfs> <fat> |"
+                   " copyin <fat> <ndfs> | delete <path> | exit\r\n");
         else
-            printf(" ? '%s'  (info / dir [user] / exit)\r\n", cmd);
+            printf(" ? '%s'  (info/dir/type/copyout/copyin/delete/exit)\r\n", cmd);
     }
 
     ndfs_close(g_fs);          /* final flush */
