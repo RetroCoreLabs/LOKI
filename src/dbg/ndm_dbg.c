@@ -100,6 +100,11 @@ static int  g_dash_rows = 24;
 static int  g_dash_cols = 80;
 static char DASH_DASHES[DASH_MAX_COLS + 1];       /* filled with '-' at init */
 
+/* Dashboard help overlay (key 'h') + a force-repaint request from the key loop
+ * so a keypress reacts now instead of at the next throttle tick. */
+static bool g_dash_help    = false;
+static bool g_dash_repaint = false;
+
 /* The filter: -1 in a field = "any". Shared by every sink. */
 typedef struct
 {
@@ -501,9 +506,28 @@ static void render_dash(void)
     }
 
     printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
-    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo | other: back]\x1b[K",
+    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo  h help  other: back]\x1b[K",
            (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off",
            g_dash_cols, g_dash_rows);
+    fflush(stdout);
+}
+
+/* Help overlay for the dashboard (key 'h'): the demo-scenario legend. Aligned
+ * with SPACES (never tabs) so it copies out cleanly. */
+static void render_help(void)
+{
+    printf("\x1b[2J\x1b[H");
+    printf("%s NDModulE dash - demo scenarios %s\x1b[K\r\n\r\n", CC("1;37"), CRST);
+    printf("   1   IOX read (SMD)          BAPR > BIOXE+BINPUT > BINACK > BDRY\x1b[K\r\n");
+    printf("   2   IOX write (floppy)      BAPR > BIOXE > BDRY\x1b[K\r\n");
+    printf("   3   interrupt + IDENT       BINT11 > OUTIDENT           (level 11)\x1b[K\r\n");
+    printf("   4   DMA read (SMD)          BREQ > INGRANT > BMEM+BAPR > BDRY\x1b[K\r\n");
+    printf("   5   DMA write (SMD)         BREQ > INGRANT > BMEM+BAPR > BDRY\x1b[K\r\n");
+    printf("   6   terminal rx + tx        BINT12 > OUTIDENT, then BINT10\x1b[K\r\n");
+    printf("   7   SMD seek + irq          BINT11 > OUTIDENT           (level 11)\x1b[K\r\n");
+    printf("   8   line printer output     BINT10 > OUTIDENT           (level 10)\x1b[K\r\n");
+    printf("   9   SCSI error              BAPR > BIOXE+BINPUT  (ERR)\x1b[K\r\n");
+    printf("\r\n   h   this help            any other key: back to dashboard\x1b[K\r\n");
     fflush(stdout);
 }
 
@@ -624,11 +648,16 @@ static void dbg_consumer_task(void *pv)
         if (g_sink == SINK_DASH)
         {
             uint64_t now = time_us_64();
-            if ((dirty && now - last_paint >= 100000) || now - last_paint >= 250000)
+            bool due = g_dash_repaint ||
+                       (dirty && now - last_paint >= 100000) ||
+                       now - last_paint >= 250000;
+            if (due)
             {
-                render_dash();
+                if (g_dash_help) render_help();   /* single writer: help XOR frame */
+                else             render_dash();
                 last_paint = now;
                 dirty = false;
+                g_dash_repaint = false;
             }
         }
 
@@ -770,6 +799,8 @@ static void dbg_run_view(dbg_sink sink)
         }
         g_log_count = 0;
         g_log_head  = 0;
+        g_dash_help = false;
+        g_dash_repaint = false;
         printf("\x1b[2J\x1b[H\x1b[?25l");   /* clear, home, hide cursor */
     }
     else
@@ -788,12 +819,28 @@ static void dbg_run_view(dbg_sink sink)
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        /* In the dashboard, keys 1-9 fire a demo scenario; any other key
-         * exits. In the plain stream dump, any key exits. */
-        if (sink == SINK_DASH && c >= '1' && c <= '9')
+        /* In the dashboard: 'h' shows the scenario help (any key returns from
+         * it); keys 1-9 fire a demo scenario; any other key exits. In the plain
+         * stream dump, any key exits. */
+        if (sink == SINK_DASH)
         {
-            dbg_scenario(c - '0');
-            continue;
+            if (g_dash_help)   /* help is up: any key dismisses it, back to frame */
+            {
+                g_dash_help = false;
+                g_dash_repaint = true;
+                continue;
+            }
+            if (c >= '1' && c <= '9')
+            {
+                dbg_scenario(c - '0');
+                continue;
+            }
+            if (c == 'h' || c == 'H')
+            {
+                g_dash_help = true;
+                g_dash_repaint = true;
+                continue;
+            }
         }
         break;
     }
