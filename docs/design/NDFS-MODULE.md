@@ -48,26 +48,24 @@ Inputs:
 ## 2. Embedding approach
 
 ```
-  lib/norskdata-ndfs  (git submodule, pinned)         ← upstream, unmodified except #ifdefs
-     src/*.c  (compile the subset we use)
+  lib/norskdata-ndfs  (git submodule, pinned @ a0f2dc4)   ← upstream, UNMODIFIED
+     src/*.c  (build the whole set; skip tools/, tests/)
      include/ndfs/*.h
-        ▲   provides ndfs_open_* / list / read / (write)
-        │   NEW generic seam:  ndfs_block_io { read_block, write_block, ctx }  [behind #ifdef]
+        ▲   provides ndfs_open_buffer* (in-RAM) AND ndfs_open_block (our door)
+        │   ndfs_block_io { read_block, write_block, destroy, ctx }  (the one storage path)
   ┌─────┴───────────────────────────────────────────────┐
   │ src/ndfs/ndm_ndfs.{c,h}  (firmware glue, NDM_ENABLE_NDFS)                  │
   │   - implements read_block/write_block via ndm_media_read/write            │
   │   - `ndfs` console command(s): info / dir / type / copy                   │
-  │   - snprintf shim if we build no-stdio (optional)                         │
   └───────────────────────────────────────────────────────────────────────────┘
 ```
-- **Submodule** `lib/norskdata-ndfs`, pinned by commit (like `lib/NDDeviceCore`).
-- CMake option **`NDM_ENABLE_NDFS`** (requires FAT). Compile only the `src/*.c` we need (start with
-  the read-only subset the survey identified), skipping `tools/` (CLI, does host file IO) and
-  `tests/`.
-- **`#ifdef` discipline:** all our edits to upstream are guarded — `NDFS_BLOCK_IO` (the block-IO
-  seam, §3) and `NDFS_EMBEDDED` (any other embedded tweak, e.g. `snprintf`). Default (undefined) =
-  today's whole-buffer behaviour, so `ndtool` and the host tests are untouched. Intent: these are
-  clean enough to offer upstream as a PR later.
+- **Submodule** `lib/norskdata-ndfs`, pinned at **`a0f2dc4`** (like `lib/NDDeviceCore`).
+- CMake option **`NDM_ENABLE_NDFS`** (requires FAT). Build the whole `src/*.c` set — the seam is ONE
+  storage path, not a subset — skipping `tools/` (host CLI) and `tests/`. Do NOT define
+  `NDFS_WITH_STDIO_BACKEND`; the PC-only `fopen` backend's TU then compiles empty.
+- **No `#ifdef` fork on our side:** the seam is already the library's single storage path upstream;
+  `ndfs_open_buffer*` remains an in-RAM backend and `ndfs_open_block` is our door. We add only
+  `ndm_ndfs.c` (the two block callbacks) + the `ndfs` commands — no edits to upstream `.c`.
 
 ---
 
@@ -242,13 +240,12 @@ Console shape: a `ndfs` sub-shell (like `floppy`/`dos`) OR `ndfs <verb> …` roo
 ---
 
 ## 6. Validation ("does the referenced code work?")
-- Phase A builds only the pulled-in `src/*.c` and links them; a `ndfs` smoke command opens a known
-  floppy image through the block seam and prints master-block validity — proving the library runs
-  on-target unchanged (bar the `#ifdef` seam).
-- Cross-check the same image with the host `ndtool` (which uses the untouched buffer path) so we
-  know our block-IO seam yields identical parses.
-- Keep the upstream Unity tests runnable on the host (our `#ifdef`s default-off), so we don't
-  regress the library.
+- Phase A builds the library + `ndm_ndfs` and opens the attached `/floppy` image through the block
+  seam; a `ndfs` smoke command prints master-block validity — proving the library runs on-target.
+- Transparency is ALREADY proven upstream: `tests/test_backend_stdio.c` opens the same image via
+  buffer / host-file / mock-block and asserts byte-identical parses (228 tests, ASan+UBSan+LSan and
+  Valgrind clean). So an on-target parse that matches the host result is the expected outcome.
+- The upstream host test-suite stays the regression net (run on the host, never on the Pico).
 
 ---
 
