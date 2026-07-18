@@ -1,6 +1,14 @@
 # NDModulE — NDFS module (embed norskdata-ndfs) design
 
-**Status: DESIGN / for approval (2026-07-18). No code written yet.**
+**Status: UPSTREAM SEAM DELIVERED — NDModulE glue NOT started (2026-07-18).**
+The block-IO seam this module depends on is DONE in `norskdata-ndfs` on `origin/main`:
+`df58a71` (seam) + `a0f2dc4` (durability/hardening). Pull before integrating. The library no
+longer holds the whole image in RAM — every page goes through a backend vtable behind an 8-slot
+(16 KiB) pinned page cache, so images far larger than PSRAM mount. What remains is the NDModulE
+side: the submodule, the `ndm_ndfs` glue that binds `ndm_media` to the seam, and the `ndfs`
+commands. The integration contract as delivered is §3; the deltas from the original design
+(durability model, concurrency rule, media-API signature) are called out there — READ THEM.
+
 Embed the Norsk Data filesystem library (`norskdata-ndfs`, C) as an OPTIONAL compiled-in module
 so the firmware can inspect and (eventually) fully manage the ND filesystem INSIDE an attached
 disk image — reading/writing the image **directly via block IO on the FAT file**, not by copying
@@ -63,26 +71,90 @@ Inputs:
 
 ---
 
-## 3. The block-IO seam (the core change)
+## 3. Integration contract (AS DELIVERED — df58a71 + a0f2dc4)
 
-**Today:** `read_page(fs, id)` returns `fs->data + id*2048`; callers read fields in place through
-that pointer, and may hold several page pointers at once during one operation.
+The seam is the library's ONE storage path now (not an `#ifdef` fork): every page goes through an
+`ndfs_block_io` vtable behind an 8-slot (16 KiB) pinned LRU page cache. We bind `ndm_media` to it
+and call `ndfs_open_block`. One call:
 
-**Embedded (`#ifdef NDFS_BLOCK_IO`):** the filesystem is opened over a provider instead of a buffer:
 ```c
-typedef struct
-{
-    /* Read/write one 2048-byte NDFS page (page_id * 2048 = byte offset). */
-    bool (*read_block) (void *ctx, uint32_t page_id, uint8_t *out);   /* out: 2048 bytes */
-    bool (*write_block)(void *ctx, uint32_t page_id, const uint8_t *in);
-    void *ctx;
-} ndfs_block_io;
+#include <ndfs/ndfs.h>
 
-ndfs_error_t ndfs_open_block(const ndfs_block_io *io, uint32_t total_pages,
-                             bool read_only, ndfs_filesystem_t **out_fs);
+/* Our binding context. NOTE the signature reconciliation below: our ndm_media
+ * takes the controller enum BY VALUE and a uint32_t byte position - NOT the
+ * `ndm_ctrl *` / uint64_t the upstream sample sketched. */
+typedef struct { ndm_ctrl ctrl; uint8_t unit; } media_ref;
+
+static bool ndfs_read_block(void *ctx, uint32_t page_id, uint8_t *out)
+{
+    media_ref *m = ctx;
+    return ndm_media_read (m->ctrl, m->unit,
+                           (uint32_t)((uint64_t)page_id * NDFS_PAGE_SIZE),
+                           out, NDFS_PAGE_SIZE);
+}
+static bool ndfs_write_block(void *ctx, uint32_t page_id, const uint8_t *in)
+{
+    media_ref *m = ctx;
+    return ndm_media_write(m->ctrl, m->unit,
+                           (uint32_t)((uint64_t)page_id * NDFS_PAGE_SIZE),
+                           in, NDFS_PAGE_SIZE);
+}
+
+/* media_ref + the fn pointers MUST outlive the handle. */
+static media_ref g_ref = { NDM_CTRL_FLOPPY, 0 };
+ndfs_block_io io = {
+    .read_block  = ndfs_read_block,
+    .write_block = ndfs_write_block,   /* pass-through; NULL forces read-only  */
+    .destroy     = NULL,               /* WE own g_ref; the library won't free  */
+    .ctx         = &g_ref,
+};
+ndfs_filesystem_t *fs;
+ndfs_error_t err = ndfs_open_block(&io, media_bytes / NDFS_PAGE_SIZE,
+                                   /*read_only=*/false, &fs);
+/* ... normal ndfs_* API ... */
+ndfs_close(fs);   /* final flush */
 ```
-- `fs` gains (under the ifdef) the `io` + a small **page cache** of N × 2048-byte slots. `read_page`
-  becomes "find id in cache, else load via `read_block` into a slot, return the slot pointer".
+
+**Contract (whole pages, `NDFS_PAGE_SIZE == 2048`):** `read_block` fills 2048 bytes → true (false
+aborts the op with `NDFS_ERR_IO`); `write_block` stores 2048 bytes → true, may be NULL for
+read-only media; `destroy == NULL` (we own `ctx`); `total_pages = media_bytes / 2048`.
+
+**Build:** do NOT define `NDFS_WITH_STDIO_BACKEND` (that gates the PC-only `fopen` backend; its TU
+is empty without it). `snprintf` stays the core's only stdio symbol — freestanding-clean.
+
+### 3a. Media-API signature reconciliation  **[ACTION]**
+The upstream sample sketches `ndm_media_read(ndm_ctrl *ctrl, unit, uint64_t pos, …)`. OUR actual
+API (`src/fs/ndm_media.h`) is `ndm_media_read(ndm_ctrl ctrl, uint8_t unit, uint32_t pos, uint8_t
+*buf, uint32_t len)` — enum BY VALUE, **`uint32_t` position**. The glue above adapts to it.
+Consequence: `page_id * 2048` must fit `uint32_t` → images are capped at **4 GiB** (floppy 1.26 MB,
+SMD ~75 MB, SCSI/WD all well under). **[DECISION]** widen `ndm_media` `pos` to `uint64_t` only if a
+>4 GiB unit ever appears; not now.
+
+### 3b. Durability model (CHANGED in a0f2dc4 — align our side)
+Writes are cached within an op but **committed to `write_block` at the END of every public mutation**
+(`ndfs_write_file`, delete, rename, user/friend/access ops, patch), plus on eviction and at
+`ndfs_close`. A crash *between* ops keeps committed writes; a crash *mid*-op can leave a partial
+update (non-transactional, same as the RetroCore reference). A `write_block` returning false now
+**propagates out as `NDFS_ERR_IO`** from the mutating call. → **Our `ndm_media_write` already returns
+`bool` honestly** (false on `!open`/`ro`/`active`/short write — `src/fs/ndm_media.c`), so a
+write-locked or failed write surfaces to the caller as `NDFS_ERR_IO`. Good synergy with §4: a write
+attempted on an `active` (live) unit is refused by `ndm_media_write` → the ndfs mutation returns
+`NDFS_ERR_IO`, no silent corruption. Keep it that way; never make `ndm_media_write` swallow errors.
+
+### 3c. Concurrency rule (NEW — matters for the core-0/core-1 split)
+A handle carries a **mutable** page cache — `read_page` updates LRU/pins **even on the read path** —
+so a handle is **NOT safe for concurrent use, not even concurrent readers**. The library adds no
+locking. **[DECISION]** the `ndfs` handle lives on **core 0 only** (FatFs + `ndm_media` are already
+core-0), driven from the console task; if a second user ever needs it, give it its OWN handle or
+serialise with our own mutex. The core-1 bus loop must NEVER touch an ndfs handle.
+
+### 3d. Cache / pinning (delivered, informational)
+`read_page`/`write_page_ptr` return a pinned cache slot; an explicit release at each holding
+function keeps ≥3 concurrent live pins safe in the 8-slot (16 KiB) pool; dirty slots write back via
+`write_block` on release/eviction/close. This is upstream's business now — we just supply the two
+block callbacks.
+
+### 3e. Original audit (history — why the seam was feasible)
 
 **AUDIT RESULT (agent, 2026-07-18 — filesystem.c, 2825 lines): the seam is clean and this works.**
 - `read_page` (fs c:96) and `write_page_ptr` (c:103) are the **ONLY** two block-id→pointer
@@ -125,14 +197,18 @@ for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 
 ---
 
-## 4. Write protection — the "controller is live" lock
+## 4. Write protection — the "controller is live" lock  **(DONE in ndm_media)**
 
-- `ndm_media` gains a per-unit **`active`** flag: set when the core-1 bus loop has bound that unit
-  to a running controller (a live SINTRAN could be caching its blocks).
+- `ndm_media` has a per-unit **`active`** flag: set when the bus loop has bound that unit to a
+  running controller (a live SINTRAN could be caching its blocks). **Implemented** (commit
+  `dcedc9f`, `src/fs/ndm_media.{h,c}`):
   ```c
   void ndm_media_set_active(ndm_ctrl ctrl, uint8_t unit, bool active);
+  bool ndm_media_active    (ndm_ctrl ctrl, uint8_t unit);
   bool ndm_media_writable  (ndm_ctrl ctrl, uint8_t unit);   /* attached && !ro && !active */
   ```
+  `ndm_media_write` already refuses when `active` (or `ro`), returning false → the ndfs mutation
+  surfaces `NDFS_ERR_IO` (§3b). No setter fires yet — the bus loop will drive `set_active`.
 - `ndm_media_write` and the NDFS `write_block`/copy-in path **refuse** when `!writable` (unit is
   live). Reads are always allowed.
 - **Now (no bus loop):** `active` is always false → writes allowed for bring-up/testing. When the
@@ -145,8 +221,10 @@ for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 
 ```
 ┌────┬───────────────────────────────────────────────────────────────────────┐
-│ A  │ Submodule + build the read subset + `ndfs_open_block` seam + a page     │
-│    │ cache. Validate: open a real /floppy image via block IO, no crash.      │
+│ A  │ Submodule (pin a0f2dc4) + build (NO NDFS_WITH_STDIO_BACKEND) + the      │
+│    │ ndm_ndfs glue (media_ref + read_block/write_block) + ndfs_open_block.    │
+│    │ Route ndfs malloc/free/realloc to a PSRAM arena. Validate: open the      │
+│    │ attached /floppy image via block IO on core 0, no crash. (Seam DONE.)    │
 │ B  │ `ndfs info <ctrl> <unit>` - master/boot block: valid? entered? CPU /    │
 │    │ system type, sizes, label. (The PRIMARY need.)                          │
 │ C  │ `ndfs dir <ctrl> <unit> [user]` - list users / files, with type + size. │
@@ -175,10 +253,20 @@ Console shape: a `ndfs` sub-shell (like `floppy`/`dos`) OR `ndfs <verb> …` roo
 ---
 
 ## 7. Open decisions
-1. ~~Page-cache size~~ — **RESOLVED by audit: N = 8 pinned pages (16 KiB), pin/handle model** (§3).
-   The seam is feasible with ~10 guarded holder-function edits; feature go/no-go is clear.
-2. Contribute the `NDFS_BLOCK_IO` seam upstream (PR) vs keep it in our submodule pin.
-3. Console UX: `ndfs` sub-shell vs `ndfs <verb>` root commands.
-4. `snprintf`: keep stdio (pulls in no file IO) vs shim it for a no-stdio build.
-5. Which `src/*.c` to compile per phase (read subset first; add write/create for phase E).
-6. The `active` bind/release signal source (future bus loop) — §4.
+1. ~~Page-cache size~~ — **RESOLVED: N = 8 pinned pages (16 KiB), delivered in the seam** (§3d).
+2. ~~Contribute the seam upstream vs fork~~ — **RESOLVED: it IS upstream on `origin/main`
+   (df58a71 + a0f2dc4). No fork — submodule-pin the upstream commit.**
+3. ~~`snprintf` shim~~ — **RESOLVED: keep it; it's the core's only stdio symbol, freestanding-clean.
+   Do NOT define `NDFS_WITH_STDIO_BACKEND`.**
+4. ~~Which `src/*.c` per phase~~ — **RESOLVED: it's one storage path now; build the whole library,
+   just leave the stdio-backend TU empty (no build flag).**
+5. ~~Concurrency of the handle~~ — **RESOLVED (§3c): ndfs handle is core-0-only, single-task; the
+   library has no locking and the cache mutates on reads.**
+6. **[OPEN] Allocator:** point ndfs `malloc/free/realloc` at a PSRAM arena (the RAM floor is the
+   mount metadata, not the 16 KiB cache — §3-RAM note). Floppy fits SRAM; SMD/Winchester need PSRAM.
+   Pick/confirm the PSRAM-aware allocator.
+7. **[OPEN] Console UX:** `ndfs` sub-shell vs `ndfs <verb>` root commands. **[LEAN]** sub-shell, to
+   match `floppy`/`dos`.
+8. **[OPEN] Media `pos` width:** widen `ndm_media` position to `uint64_t` only if a >4 GiB unit
+   appears (§3a). Not now.
+9. **[OPEN] `active` bind/release signal source** (future bus loop) — §4.
