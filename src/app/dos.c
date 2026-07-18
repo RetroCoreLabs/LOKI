@@ -273,6 +273,31 @@ static void dos_cd(const char *args)
         printf("%s\r\n", cwd);
 }
 
+/* Make a directory. FatFs f_mkdir needs FF_FS_READONLY==0 (it is), and takes a
+ * relative or absolute path - so `mkdir /floppy` or `mkdir sub` both work. */
+static void dos_mkdir(const char *args)
+{
+    FRESULT fr;
+
+    if (args == NULL || *args == '\0')
+    {
+        printf("usage: mkdir <path>\r\n");
+        return;
+    }
+
+    fr = f_mkdir(args);
+    if (fr != FR_OK)
+    {
+        print_err("mkdir", fr);
+        if (fr == FR_EXIST)
+            printf("(already exists)\r\n");
+    }
+    else
+    {
+        printf("created %s\r\n", args);
+    }
+}
+
 /** Split "a b" into two tokens in place. Returns false if the second is absent. */
 static bool split2(const char *args, char *a, size_t alen, char *b, size_t blen)
 {
@@ -630,7 +655,8 @@ static void dos_exit(const char *args)
 static const command DOS_COMMANDS[] = {
     { "help",   "this list",                          handle_help },
     { "dir",    "list directory [path]",              dos_dir     },
-    { "cd",     "change directory <path>",            dos_cd      },
+    { "cd",     "change directory <path> (cd .. = up)", dos_cd    },
+    { "mkdir",  "make directory <path>",              dos_mkdir   },
     { "copy",   "copy <source> <dest>",               dos_copy    },
     { "rename", "rename <oldname> <newname>",         dos_rename  },
     { "delete", "delete <file|dir>",                  dos_delete  },
