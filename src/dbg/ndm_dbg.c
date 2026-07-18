@@ -482,7 +482,7 @@ static void render_dash(void)
     }
 
     printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
-    printf(" events %u  dropped %u  filter:%s  %dx%d  [any key: back]\x1b[K",
+    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo | other: back]\x1b[K",
            (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off",
            g_dash_cols, g_dash_rows);
     fflush(stdout);
@@ -546,6 +546,119 @@ static void dbg_consumer_task(void *pv)
     }
 }
 
+/* --- canned demo scenarios (TEMPORARY) --------------------------------- *
+ * Keys 1-9 in the dashboard fire one of these: a short, delayed sequence of
+ * pin changes + log events that mimics a real bus operation, so the header
+ * pins animate and the log fills WITHOUT a real bus loop. This is scaffolding
+ * to exercise the monitor; it is emitted from core 0 (bypassing the gate) and
+ * goes away once the real core-1 bus loop drives NDM_DBG_EMIT for real. */
+#define PBIT(b) (1u << (b))
+
+static void scp(uint16_t state)   /* set absolute pin state, then let it show */
+{
+    ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, state);
+    vTaskDelay(pdMS_TO_TICKS(120));
+}
+
+static void dbg_scenario(int n)
+{
+    switch (n)
+    {
+    case 1: {   /* IOX READ (SMD) */
+        uint16_t p = 0;
+        scp(p |= PBIT(PIN_BAPR));
+        ndm_dbg_emit(NDM_MSG_ADDR_LATCH, NDM_DEV_SMD, 0, 0, 0154000u);
+        scp(p |= PBIT(PIN_BIOXE) | PBIT(PIN_BINPUT));
+        scp(p |= PBIT(PIN_BINACK));
+        ndm_dbg_emit(NDM_MSG_DATA_READ, NDM_DEV_SMD, 0, 0, 0123u);
+        scp(p |= PBIT(PIN_BDRY));
+        scp(0);
+        break; }
+    case 2: {   /* IOX WRITE (floppy) */
+        uint16_t p = 0;
+        scp(p |= PBIT(PIN_BAPR));
+        ndm_dbg_emit(NDM_MSG_ADDR_LATCH, NDM_DEV_FLOPPY, 0, NDM_F_WRITE, 01560u);
+        scp(p |= PBIT(PIN_BIOXE));
+        ndm_dbg_emit(NDM_MSG_DATA_WRITE, NDM_DEV_FLOPPY, 0, NDM_F_WRITE, 0200u);
+        scp(p |= PBIT(PIN_BDRY));
+        scp(0);
+        break; }
+    case 3: {   /* INTERRUPT + IDENT read (SMD, level 11) */
+        scp(PBIT(PIN_BINT11));
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, (1u << 1) | (11u << 8));
+        scp(PBIT(PIN_BINT11) | PBIT(PIN_OUTIDENT));
+        ndm_dbg_emit(NDM_MSG_IDENT, NDM_DEV_SMD, 0, 0, 021u | (11u << 16));
+        scp(0);
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        break; }
+    case 4: {   /* DMA READ (SMD): BREQ/INGRANT, then words to memory */
+        uint16_t p = 0; int i;
+        scp(p |= PBIT(PIN_BREQ));
+        scp(p |= PBIT(PIN_INGRANT));
+        scp(p |= PBIT(PIN_BMEM) | PBIT(PIN_BAPR));
+        for (i = 0; i < 3; i++)
+            ndm_dbg_emit(NDM_MSG_DATA_READ, NDM_DEV_SMD, 0, 0, 01000u + (uint32_t)i);
+        scp(p |= PBIT(PIN_BDRY));
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_SMD, 0, 0, 1u);   /* dma done */
+        scp(0);
+        break; }
+    case 5: {   /* DMA WRITE (SMD) */
+        uint16_t p = 0; int i;
+        scp(p |= PBIT(PIN_BREQ));
+        scp(p |= PBIT(PIN_INGRANT));
+        scp(p |= PBIT(PIN_BMEM) | PBIT(PIN_BAPR));
+        for (i = 0; i < 3; i++)
+            ndm_dbg_emit(NDM_MSG_DATA_WRITE, NDM_DEV_SMD, 0, NDM_F_WRITE, 02000u + (uint32_t)i);
+        scp(p |= PBIT(PIN_BDRY));
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_SMD, 0, 0, 2u);
+        scp(0);
+        break; }
+    case 6: {   /* TERMINAL rx (level 12) then tx (level 10) */
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_TERMINAL, 0, 0, 'A');
+        scp(PBIT(PIN_BINT12));
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, (1u << 2) | (12u << 8));
+        scp(PBIT(PIN_BINT12) | PBIT(PIN_OUTIDENT));
+        ndm_dbg_emit(NDM_MSG_IDENT, NDM_DEV_TERMINAL, 0, 0, 01u | (12u << 16));
+        scp(0);
+        ndm_dbg_emit(NDM_MSG_DATA_WRITE, NDM_DEV_TERMINAL, 0, NDM_F_WRITE, 'A');
+        scp(PBIT(PIN_BINT10));
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, (1u << 0) | (10u << 8));
+        scp(0);
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        break; }
+    case 7: {   /* SMD seek then interrupt (level 11) */
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_SMD, 0, 0, 0300u);   /* seek cyl */
+        scp(PBIT(PIN_BINT11));
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, (1u << 1) | (11u << 8));
+        scp(PBIT(PIN_BINT11) | PBIT(PIN_OUTIDENT));
+        ndm_dbg_emit(NDM_MSG_IDENT, NDM_DEV_SMD, 0, 0, 021u | (11u << 16));
+        scp(0);
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        break; }
+    case 8: {   /* LINE PRINTER output (level 10) */
+        ndm_dbg_emit(NDM_MSG_DATA_WRITE, NDM_DEV_LINEPRINTER, 0, NDM_F_WRITE, 'H');
+        ndm_dbg_emit(NDM_MSG_DATA_WRITE, NDM_DEV_LINEPRINTER, 0, NDM_F_WRITE, 'I');
+        scp(PBIT(PIN_BINT10));
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, (1u << 0) | (10u << 8));
+        scp(PBIT(PIN_BINT10) | PBIT(PIN_OUTIDENT));
+        ndm_dbg_emit(NDM_MSG_IDENT, NDM_DEV_LINEPRINTER, 0, 0, 03u | (10u << 16));
+        scp(0);
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        break; }
+    case 9: {   /* ERROR: SCSI read that faults */
+        uint16_t p = 0;
+        scp(p |= PBIT(PIN_BAPR));
+        ndm_dbg_emit(NDM_MSG_ADDR_LATCH, NDM_DEV_SCSI, 0, 0, 01540u);
+        scp(p |= PBIT(PIN_BIOXE) | PBIT(PIN_BINPUT));
+        ndm_dbg_emit(NDM_MSG_DATA_READ, NDM_DEV_SCSI, 0, NDM_F_ERROR, 0177777u);
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_SCSI, 0, NDM_F_ERROR, 077u);
+        scp(0);
+        break; }
+    default:
+        break;
+    }
+}
+
 /* --- the reusable "run a view until a key" loop ------------------------ */
 static void dbg_run_view(dbg_sink sink)
 {
@@ -581,9 +694,19 @@ static void dbg_run_view(dbg_sink sink)
     for (;;)
     {
         int c = getchar_timeout_us(0);
-        if (c != PICO_ERROR_TIMEOUT)
-            break;
-        vTaskDelay(pdMS_TO_TICKS(20));
+        if (c == PICO_ERROR_TIMEOUT)
+        {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        /* In the dashboard, keys 1-9 fire a demo scenario; any other key
+         * exits. In the plain stream dump, any key exits. */
+        if (sink == SINK_DASH && c >= '1' && c <= '9')
+        {
+            dbg_scenario(c - '0');
+            continue;
+        }
+        break;
     }
 
     g_dbg_active = 0;
