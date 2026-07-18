@@ -33,6 +33,7 @@
 
 #include "commands.h"           /* Command table + console_enter/exit_mode */
 #include "timekeep.h"           /* tk_get_unix_us - wall clock */
+#include "ndm_settings.h"       /* persist filter + colour across reboot */
 #include "ndm_dbg.h"
 
 #ifndef NDM_DBG_RING_LEN
@@ -508,6 +509,32 @@ static void dbg_selftest(uint32_t n)
     }
 }
 
+/* --- persistence (flash) ----------------------------------------------- *
+ * Filter + colour survive reboot via the last flash sector (no SD needed). */
+
+static void dbg_settings_save(void)
+{
+    ndm_settings s;
+    s.dbg_colour      = g_colour ? 1u : 0u;
+    s.dbg_filter_on   = g_filter.on ? 1u : 0u;
+    s.dbg_filter_dev  = g_filter.dev_type;
+    s.dbg_filter_unit = g_filter.dev_unit;
+    s.dbg_filter_msg  = g_filter.msg_type;
+    ndm_settings_save(&s);   /* brief interrupt-disable; see ndm_settings.c */
+}
+
+static void dbg_settings_load(void)
+{
+    ndm_settings s;
+    if (!ndm_settings_load(&s))
+        return;   /* blank/old/corrupt sector - keep defaults */
+    g_colour          = (s.dbg_colour != 0);
+    g_filter.on       = (s.dbg_filter_on != 0);
+    g_filter.dev_type = s.dbg_filter_dev;
+    g_filter.dev_unit = s.dbg_filter_unit;
+    g_filter.msg_type = s.dbg_filter_msg;
+}
+
 /* ====================================================================== *
  *  DEBUG MODE (console sub-shell)                                         *
  * ====================================================================== */
@@ -545,6 +572,7 @@ static void dbgFilter(const char *args)
     {
         g_filter.on = false;
         g_filter.dev_type = g_filter.dev_unit = g_filter.msg_type = -1;
+        dbg_settings_save();
         printf("filter cleared (all events)\r\n");
         return;
     }
@@ -570,6 +598,7 @@ static void dbgFilter(const char *args)
 
     f.on = (f.dev_type >= 0 || f.dev_unit >= 0 || f.msg_type >= 0);
     g_filter = f;
+    dbg_settings_save();
     dbgFilters(NULL);
 }
 
@@ -631,6 +660,7 @@ static void dbgColour(const char *args)
         g_colour = false;
     else if (args != NULL && strcasecmp(args, "on") == 0)
         g_colour = true;
+    dbg_settings_save();
     printf("colour %s\r\n", g_colour ? "on" : "off");
 }
 
@@ -672,6 +702,7 @@ void ndm_dbg_init(void)
 
     memset(&g_state, 0, sizeof(g_state));
     memset(&g_last, 0, sizeof(g_last));
+    dbg_settings_load();   /* restore persisted filter + colour, if any */
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
     g_inited = true;
 
