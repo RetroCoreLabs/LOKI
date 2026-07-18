@@ -47,6 +47,7 @@ typedef struct
     FIL      fil;
     bool     open;
     bool     ro;                   /* opened read-only                      */
+    bool     active;               /* bound to a live controller (write-lock) */
     uint32_t size;
 } media_unit;
 
@@ -175,9 +176,10 @@ bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit)
     if (m == NULL || !m->open)
         return false;
     f_close(&m->fil);
-    m->open = false;
-    m->ro   = false;
-    m->size = 0;
+    m->open   = false;
+    m->ro     = false;
+    m->active = false;
+    m->size   = 0;
     m->name[0] = '\0';
     ndm_fs_unmount();                         /* release this image's ref */
     ndm_media_config_save();
@@ -211,7 +213,9 @@ bool ndm_media_write(ndm_ctrl ctrl, uint8_t unit, uint32_t pos,
 {
     media_unit *m = unit_at(ctrl, unit);
     UINT bw;
-    if (m == NULL || !m->open || m->ro || buf == NULL)
+    /* Refuse when read-only OR live: a bus-bound unit is being served to a
+     * running OS whose cache we must not undercut (see ndm_media.h). */
+    if (m == NULL || !m->open || m->ro || m->active || buf == NULL)
         return false;
     if (f_lseek(&m->fil, pos) != FR_OK)
         return false;
@@ -237,6 +241,27 @@ bool ndm_media_readonly(ndm_ctrl ctrl, uint8_t unit)
 {
     media_unit *m = unit_at(ctrl, unit);
     return (m != NULL && m->open && m->ro);
+}
+
+/* --- live / write lock -------------------------------------------------- */
+
+void ndm_media_set_active(ndm_ctrl ctrl, uint8_t unit, bool active)
+{
+    media_unit *m = unit_at(ctrl, unit);
+    if (m != NULL)
+        m->active = active;
+}
+
+bool ndm_media_active(ndm_ctrl ctrl, uint8_t unit)
+{
+    media_unit *m = unit_at(ctrl, unit);
+    return (m != NULL && m->open && m->active);
+}
+
+bool ndm_media_writable(ndm_ctrl ctrl, uint8_t unit)
+{
+    media_unit *m = unit_at(ctrl, unit);
+    return (m != NULL && m->open && !m->ro && !m->active);
 }
 
 /* --- config ------------------------------------------------------------ */

@@ -77,6 +77,24 @@ uint32_t ndm_media_size (ndm_ctrl ctrl, uint8_t unit);   /* 0 if empty       */
 bool     ndm_media_present (ndm_ctrl ctrl, uint8_t unit);
 bool     ndm_media_readonly(ndm_ctrl ctrl, uint8_t unit);
 
+/* --- live / write lock -------------------------------------------------- *
+ * A unit is "active" while the core-1 bus loop has bound it to a controller
+ * that is serving a running SINTRAN. That OS may hold cached copies of the
+ * image's blocks in ND memory, so writing the file underneath it (from NDFS,
+ * a host copy-in, or a stray diagnostic) would silently corrupt its cache.
+ * While active, ndm_media_write() and every FAT/NDFS writer must refuse.
+ * Reads are always allowed. Today (no bus loop yet) `active` is never set, so
+ * writes stay enabled for bring-up; the bus loop will drive set_active(). */
+
+/** Mark/clear a unit as bound to a live controller. */
+void ndm_media_set_active(ndm_ctrl ctrl, uint8_t unit, bool active);
+
+/** True when a unit is currently live (bus-bound). */
+bool ndm_media_active(ndm_ctrl ctrl, uint8_t unit);
+
+/** True when a unit may be written: attached AND not read-only AND not live. */
+bool ndm_media_writable(ndm_ctrl ctrl, uint8_t unit);
+
 /* --- config (/ndm.cfg) ------------------------------------------------- */
 
 /** Read /ndm.cfg and open the listed images; empty units fall back to their

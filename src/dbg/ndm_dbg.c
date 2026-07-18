@@ -35,6 +35,11 @@
 #include "timekeep.h"           /* tk_get_unix_us - wall clock */
 #include "ndm_settings.h"       /* persist filter + colour across reboot */
 #include "ndm_buscmd.h"         /* reverse channel: force pins / DMA */
+#include "ndm_dbglog.h"         /* /log.txt file sink (PSRAM-cached) */
+#if NDM_ENABLE_FAT
+#include "ff.h"                 /* /debug.cfg colour-theme loader */
+#include "ndm_fs.h"
+#endif
 #include "ndm_dbg.h"
 
 #ifndef NDM_DBG_RING_LEN
@@ -128,8 +133,12 @@ static const char *DEV_NAMES[NDM_DEV_COUNT] = {
     "BUS", "FLPY", "SMD", "SCSI", "TERM", "LP", "TAPE", "HDLC", "ETH", "RTC"
 };
 
-/* Per-device SGR colour (used for both stream lines and dashboard rows). */
-static const char *DEV_COLOR[NDM_DEV_COUNT] = {
+/* Per-device SGR colour (used for both stream lines and dashboard rows).
+ * MUTABLE (not const): the defaults below are the built-in "termcap", and a
+ * /debug.cfg file on the SD card can override any of them at boot or via the
+ * `theme` command (see dbg_theme_load). Each entry is a full SGR escape
+ * ("\x1b[<params>m"); 12 bytes holds up to "\x1b[<7chars>m". */
+static char g_dev_color[NDM_DEV_COUNT][12] = {
     "\x1b[37m",  /* BUS  white   */
     "\x1b[33m",  /* FLPY yellow  */
     "\x1b[36m",  /* SMD  cyan    */
@@ -184,7 +193,7 @@ static const char *dev_name(uint8_t t)
 
 static const char *dev_color(uint8_t t)
 {
-    return (g_colour && t < NDM_DEV_COUNT) ? DEV_COLOR[t] : "";
+    return (g_colour && t < NDM_DEV_COUNT) ? g_dev_color[t] : "";
 }
 
 /* Parse a device-class token (case-insensitive). Returns -1 if not a device. */
@@ -311,6 +320,32 @@ static void fmt_event(const ndm_msg *m, char *buf, size_t n)
     fmt_body(m, body, sizeof body);
     snprintf(buf, n, "%-15s %-4s/%u  %s%s", ts, dev_name(m->dev_type),
              m->dev_unit, body, (m->flags & NDM_F_ERROR) ? " ERR" : "");
+}
+
+/* One event as a FULLY-DATED line for the /log.txt file sink: prefix the
+ * calendar date (the on-screen views only show the time-of-day) so a saved log
+ * is self-describing across midnight. Falls back to the plain line when the
+ * wall clock is unset (fmt_event then carries a "+boot" relative stamp). The
+ * device class + unit are already in fmt_event ("SMD /2"), so the file lines
+ * are tagged by device + thumbwheel id as requested. */
+static void fmt_event_log(const ndm_msg *m, char *buf, size_t n)
+{
+    char ev[96];
+    fmt_event(m, ev, sizeof ev);
+
+    if (g_clock_ok)
+    {
+        int64_t   w    = (int64_t)m->ts_us + g_wall_offset_us;
+        time_t    secs = (time_t)(w / 1000000);
+        struct tm tmv;
+        gmtime_r(&secs, &tmv);
+        snprintf(buf, n, "%04d-%02d-%02d %s",
+                 tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, ev);
+    }
+    else
+    {
+        snprintf(buf, n, "%s", ev);
+    }
 }
 
 /* --- producer ---------------------------------------------------------- */
@@ -637,6 +672,16 @@ static void dbg_consumer_task(void *pv)
                               m.msg_type == NDM_MSG_IRQ_CHANGE);
                 bool show  = g_log_pins || !noisy;
 
+                /* File sink is INDEPENDENT of the interactive view: it captures
+                 * whenever `log on`, whether or not dump/dash is up. Same
+                 * show-filter as the screen so /log.txt matches what you'd see. */
+                if (show && ndm_dbglog_active())
+                {
+                    char line[128];
+                    fmt_event_log(&m, line, sizeof line);
+                    ndm_dbglog_write(line);
+                }
+
                 if (g_sink == SINK_STREAM)
                 {
                     if (show)
@@ -682,7 +727,10 @@ static void dbg_consumer_task(void *pv)
             }
         }
 
-        vTaskDelay(pdMS_TO_TICKS(g_sink != SINK_NONE ? 5 : 50));
+        /* Poll fast while a view OR the file log is consuming (keep the queue
+         * from backing up); idle slowly otherwise. */
+        vTaskDelay(pdMS_TO_TICKS(
+            (g_sink != SINK_NONE || ndm_dbglog_active()) ? 5 : 50));
     }
 }
 
@@ -863,6 +911,15 @@ static void dash_command_mode(void)
     g_dash_repaint = true;      /* full dashboard repaint on return */
 }
 
+/* The producer gate (g_dbg_active) must be ON whenever ANY consumer wants
+ * events: an interactive view (dump/dash) OR the /log.txt file sink. Recompute
+ * it from BOTH so starting/stopping one never starves the other - e.g. leaving
+ * the dash must not stop an active file log. */
+static void dbg_refresh_active(void)
+{
+    g_dbg_active = (g_sink != SINK_NONE || ndm_dbglog_active()) ? 1u : 0u;
+}
+
 /* --- the reusable "run a view until a key" loop ------------------------ *
  * initial_scenario > 0 fires that demo scenario once the view is armed (used by
  * the `scenario <n>` command so you drop straight into the dashboard). */
@@ -898,7 +955,7 @@ static void dbg_run_view(dbg_sink sink, int initial_scenario)
     }
 
     g_sink       = sink;
-    g_dbg_active = 1;                        /* let a real producer flow too */
+    dbg_refresh_active();                    /* let a real producer flow too */
 
     if (sink == SINK_DASH && initial_scenario > 0)
         dbg_scenario(initial_scenario);
@@ -948,8 +1005,8 @@ static void dbg_run_view(dbg_sink sink, int initial_scenario)
         /* ESC and any other key: ignored (only 'q' quits dash) */
     }
 
-    g_dbg_active = 0;
     g_sink       = SINK_NONE;
+    dbg_refresh_active();   /* keep events flowing if the file log is still on */
 
     if (sink == SINK_DASH)
         printf("\x1b[?25h\x1b[r\x1b[2J\x1b[H");  /* cursor, reset region, clear */
@@ -1018,6 +1075,79 @@ static void dbg_settings_load(void)
     g_filter.msg_type = s.dbg_filter_msg;
     g_log_pins        = (s.dbg_log_pins != 0);
 }
+
+/* --- colour theme (/debug.cfg) ----------------------------------------- *
+ * The built-in DEV colours (g_dev_color) are the default "termcap"; an
+ * optional /debug.cfg on the SD card overrides them without a rebuild. This
+ * is intentionally plain ANSI (no VT220 needed) and file-driven so a user can
+ * retune the palette for their own terminal. */
+
+#if NDM_ENABLE_FAT
+/* Apply one "dev.<class> = <SGR>" override, e.g. dev.smd = 1;36. */
+static void theme_set_dev(const char *name, const char *sgr)
+{
+    int d = dev_from_name(name);
+    if (d < 0 || sgr[0] == '\0')
+        return;
+    snprintf(g_dev_color[d], sizeof g_dev_color[d], "\x1b[%sm", sgr);
+}
+
+/* Read /debug.cfg (optional) and apply colour overrides. Lines:
+ *     colour = on|off              (also spelled "color")
+ *     dev.<class> = <SGR params>   e.g.  dev.smd = 1;36
+ * '#' comments and blanks are skipped; unknown keys/classes are ignored.
+ * @return number of overrides applied, or -1 if the card is unavailable. */
+static int dbg_theme_load(void)
+{
+    FIL  f;
+    char line[96];
+    int  applied = 0;
+
+    if (ndm_fs_mount() != FR_OK)
+        return -1;
+
+    if (f_open(&f, "/debug.cfg", FA_READ) == FR_OK)
+    {
+        while (f_gets(line, sizeof line, &f) != NULL)
+        {
+            char *p = line, *eq, *key, *val, *k, *v;
+
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#' || *p == '\0' || *p == '\r' || *p == '\n')
+                continue;
+            eq = strchr(p, '=');
+            if (eq == NULL)
+                continue;
+            *eq = '\0';
+            key = p;
+            val = eq + 1;
+
+            /* trim: key trailing ws; value leading ws + trailing ws/EOL */
+            k = key + strlen(key);
+            while (k > key && (k[-1] == ' ' || k[-1] == '\t')) *--k = '\0';
+            while (*val == ' ' || *val == '\t') val++;
+            v = val + strlen(val);
+            while (v > val && (v[-1] == ' ' || v[-1] == '\t' ||
+                               v[-1] == '\r' || v[-1] == '\n')) *--v = '\0';
+
+            if (strcasecmp(key, "colour") == 0 || strcasecmp(key, "color") == 0)
+            {
+                g_colour = (strcasecmp(val, "on") == 0 || strcmp(val, "1") == 0);
+                applied++;
+            }
+            else if (strncasecmp(key, "dev.", 4) == 0)
+            {
+                theme_set_dev(key + 4, val);
+                applied++;
+            }
+        }
+        f_close(&f);
+    }
+
+    ndm_fs_unmount();
+    return applied;
+}
+#endif /* NDM_ENABLE_FAT */
 
 /* ====================================================================== *
  *  DEBUG MODE (console sub-shell)                                         *
@@ -1104,9 +1234,10 @@ static void dbg_state(const char *args)
            dev_name(s.last_dev_type), s.last_dev_unit,
            (unsigned)s.last_addr, s.last_rw ? 'W' : 'R',
            (unsigned)s.last_data, (unsigned)s.last_ident);
-    printf("  events %u   dropped %u   (ring %u)   logpins:%s\r\n\r\n",
+    printf("  events %u   dropped %u   (ring %u)   logpins:%s   file-log:%s\r\n\r\n",
            (unsigned)s.events, (unsigned)s.dropped, (unsigned)NDM_DBG_RING_LEN,
-           g_log_pins ? "on" : "off");
+           g_log_pins ? "on" : "off",
+           ndm_dbglog_active() ? "ON" : "off");
 }
 
 static void dbg_dump(const char *args)
@@ -1311,11 +1442,83 @@ static void dbg_clear_cmd(const char *args)
     printf("bus: forced pins/irq cleared  [sim]\r\n");
 }
 
+/* `log on|off` toggles the /log.txt file sink; bare `log` shows its status.
+ * The file sink is independent of dump/dash - `log on` alone starts capturing
+ * (it turns the producer gate on via dbg_refresh_active). */
+static void dbg_logfile(const char *args)
+{
+#if NDM_ENABLE_FAT
+    if (args != NULL && strcasecmp(args, "on") == 0)
+    {
+        if (ndm_dbglog_start())
+        {
+            dbg_sync_clock();     /* wall-clock stamps even with no view open */
+            dbg_refresh_active();
+            printf("log: capturing to /log.txt\r\n");
+        }
+        else
+        {
+            printf("log: could not open /log.txt (is a card inserted?)\r\n");
+        }
+    }
+    else if (args != NULL && strcasecmp(args, "off") == 0)
+    {
+        ndm_dbglog_stop();
+        dbg_refresh_active();
+        printf("log: stopped\r\n");
+    }
+    else
+    {
+        uint32_t b = 0, d = 0, u = 0, sz = 0;
+        bool     ps = false;
+        ndm_dbglog_stats(&b, &d, &u, &sz, &ps);
+        printf("log: %s  ->  /log.txt\r\n", ndm_dbglog_active() ? "ON" : "off");
+        printf("  ring %u/%u KB in %s   written %u KB   dropped %u line(s)\r\n",
+               (unsigned)(u / 1024), (unsigned)(sz / 1024), ps ? "PSRAM" : "SRAM",
+               (unsigned)(b / 1024), (unsigned)d);
+    }
+#else
+    (void)args;
+    printf("log: unavailable (build without NDM_ENABLE_FAT)\r\n");
+#endif
+}
+
+/* `theme` / `theme reload` re-reads /debug.cfg; `theme show` prints the palette. */
+static void dbg_theme(const char *args)
+{
+#if NDM_ENABLE_FAT
+    if (args != NULL && strcasecmp(args, "show") == 0)
+    {
+        int i;
+        printf("colour %s\r\n", g_colour ? "on" : "off");
+        for (i = 0; i < NDM_DEV_COUNT; i++)
+            printf("  dev.%-4s  %s%s\x1b[0m\r\n", DEV_NAMES[i],
+                   g_colour ? g_dev_color[i] : "", DEV_NAMES[i]);
+    }
+    else if (args == NULL || args[0] == '\0' || strcasecmp(args, "reload") == 0)
+    {
+        int n = dbg_theme_load();
+        if (n < 0)
+            printf("theme: no card / /debug.cfg unreadable (defaults kept)\r\n");
+        else
+            printf("theme: %d override(s) from /debug.cfg applied\r\n", n);
+        dbg_settings_save();   /* keep the colour on/off part across reboot */
+    }
+    else
+    {
+        printf("theme: 'theme' | 'theme reload' | 'theme show'\r\n");
+    }
+#else
+    (void)args;
+    printf("theme: unavailable (build without NDM_ENABLE_FAT)\r\n");
+#endif
+}
+
 static void dbg_exit(const char *args)
 {
     (void)args;
-    g_dbg_active = 0;
     g_sink = SINK_NONE;
+    dbg_refresh_active();   /* an active `log` keeps capturing after exit */
     console_exit_mode();
 }
 
@@ -1352,8 +1555,11 @@ static void dash_exec(char *line)
     else if (strcasecmp(name, "filter") == 0)   dbg_filter(args);
     else if (strcasecmp(name, "colour") == 0)   dbg_colour(args);
     else if (strcasecmp(name, "logpins") == 0)  dbg_log_pins(args);
+    else if (strcasecmp(name, "log") == 0)      dbg_logfile(args);
+    else if (strcasecmp(name, "theme") == 0)    dbg_theme(args);
     else
-        printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins)\r\n", name);
+        printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins/log/theme)\r\n",
+               name);
 }
 
 static const command DEBUG_COMMANDS[] = {
@@ -1367,6 +1573,8 @@ static const command DEBUG_COMMANDS[] = {
     { "test",    "inject synthetic events then dump [n]",         dbg_test    },
     { "colour",  "colour on|off",                                 dbg_colour  },
     { "logpins", "on|off - log pin/irq changes (default off)",    dbg_log_pins },
+    { "log",     "file log: log on|off | status (-> /log.txt)",   dbg_logfile },
+    { "theme",   "colours from /debug.cfg: theme [reload|show]",  dbg_theme   },
     { "set",     "force a bus pin: set <name> <0|1>",             dbg_set     },
     { "int",     "force interrupt: int <10-13> [on|off]",         dbg_int_cmd  },
     { "dma",     "force DMA: dma read|write <addr8> [words]",     dbg_dma     },
@@ -1395,6 +1603,10 @@ void ndm_dbg_init(void)
     memset(DASH_DASHES, '-', DASH_MAX_COLS);   /* dashboard separator source */
     DASH_DASHES[DASH_MAX_COLS] = '\0';
     dbg_settings_load();   /* restore persisted filter + colour, if any */
+#if NDM_ENABLE_FAT
+    dbg_theme_load();      /* apply /debug.cfg colour overrides, if present */
+#endif
+    ndm_dbglog_init();     /* /log.txt file sink: alloc ring + start flush task */
     ndm_buscmd_init();     /* reverse command channel (set/int/dma) */
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
     g_inited = true;

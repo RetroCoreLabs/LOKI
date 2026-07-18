@@ -223,7 +223,12 @@ if(NDM_ENABLE_DOS)
 endif()
 
 if(NDM_ENABLE_DEBUG)
-    target_sources(ndmodule_core PRIVATE src/dbg/ndm_dbg.c)
+    # ndm_dbglog.c compiles to nothing unless NDM_ENABLE_FAT too (it needs the
+    # SD card); it is always listed so the source set is stable either way.
+    target_sources(ndmodule_core PRIVATE
+        src/dbg/ndm_dbg.c
+        src/dbg/ndm_dbglog.c        # /log.txt file sink (PSRAM-cached ring)
+    )
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)
 endif()
 
@@ -277,5 +282,12 @@ target_link_libraries(ndmodule PRIVATE ndmodule_core)
 # INT lines on the card, so stdio must not claim them.
 pico_enable_stdio_usb(ndmodule 1)
 pico_enable_stdio_uart(ndmodule 0)
+
+# Size the linker's PSRAM region to the board's 8 MB. The size is a board-header
+# #define (PICO_PSRAM_SIZE_BYTES) which the C code and psram_get_size() see, but
+# the linker region length comes from a CMake variable that the header does NOT
+# feed - without this override it stays 0 and any __in_psram/__uninitialised_psram
+# data (e.g. the debug-log ring) fails to link ("region PSRAM overflowed").
+pico_override_psram_size(ndmodule 8388608)   # 8 * 1024 * 1024
 
 pico_add_extra_outputs(ndmodule)
