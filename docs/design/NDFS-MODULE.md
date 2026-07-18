@@ -55,8 +55,9 @@ Inputs:
         │   ndfs_block_io { read_block, write_block, destroy, ctx }  (the one storage path)
   ┌─────┴───────────────────────────────────────────────┐
   │ src/ndfs/ndm_ndfs.{c,h}  (firmware glue, NDM_ENABLE_NDFS)                  │
-  │   - implements read_block/write_block via ndm_media_read/write            │
-  │   - `ndfs` console command(s): info / dir / type / copy                   │
+  │   - read_block/write_block via FatFs on the image FIL (write-through)      │
+  │   - malloc/free/realloc -> PSRAM arena                                     │
+  │   - `ndfs <file>` DOS sub-command -> per-file sub-shell: info/dir/type/copy│
   └───────────────────────────────────────────────────────────────────────────┘
 ```
 - **Submodule** `lib/norskdata-ndfs`, pinned at **`a0f2dc4`** (like `lib/NDDeviceCore`).
@@ -72,72 +73,73 @@ Inputs:
 ## 3. Integration contract (AS DELIVERED — df58a71 + a0f2dc4)
 
 The seam is the library's ONE storage path now (not an `#ifdef` fork): every page goes through an
-`ndfs_block_io` vtable behind an 8-slot (16 KiB) pinned LRU page cache. We bind `ndm_media` to it
-and call `ndfs_open_block`. One call:
+`ndfs_block_io` vtable behind an 8-slot (16 KiB) pinned LRU page cache. **[DECISION 2026-07-18]**
+ndfs binds directly to a **FAT file** (its own `FIL`) — NOT to `ndm_media(ctrl,unit)` — because it
+is entered as `ndfs <file>` from DOS mode (§7.7) and must stay a separate, single writer of the
+image (§4 interlock). One call:
 
 ```c
 #include <ndfs/ndfs.h>
+#include "ff.h"
 
-/* Our binding context. NOTE the signature reconciliation below: our ndm_media
- * takes the controller enum BY VALUE and a uint32_t byte position - NOT the
- * `ndm_ctrl *` / uint64_t the upstream sample sketched. */
-typedef struct { ndm_ctrl ctrl; uint8_t unit; } media_ref;
+/* Binding context = the open FAT image file. Lives in the ndfs sub-shell for
+ * the duration of the session; ctx + the fn pointers MUST outlive the handle. */
+typedef struct { FIL fil; } ndfs_file_ctx;
 
 static bool ndfs_read_block(void *ctx, uint32_t page_id, uint8_t *out)
 {
-    media_ref *m = ctx;
-    return ndm_media_read (m->ctrl, m->unit,
-                           (uint32_t)((uint64_t)page_id * NDFS_PAGE_SIZE),
-                           out, NDFS_PAGE_SIZE);
+    ndfs_file_ctx *f = ctx;  UINT br;
+    if (f_lseek(&f->fil, (FSIZE_t)page_id * NDFS_PAGE_SIZE) != FR_OK) return false;
+    return f_read(&f->fil, out, NDFS_PAGE_SIZE, &br) == FR_OK && br == NDFS_PAGE_SIZE;
 }
 static bool ndfs_write_block(void *ctx, uint32_t page_id, const uint8_t *in)
 {
-    media_ref *m = ctx;
-    return ndm_media_write(m->ctrl, m->unit,
-                           (uint32_t)((uint64_t)page_id * NDFS_PAGE_SIZE),
-                           in, NDFS_PAGE_SIZE);
+    ndfs_file_ctx *f = ctx;  UINT bw;
+    if (f_lseek(&f->fil, (FSIZE_t)page_id * NDFS_PAGE_SIZE) != FR_OK) return false;
+    if (f_write(&f->fil, in, NDFS_PAGE_SIZE, &bw) != FR_OK || bw != NDFS_PAGE_SIZE) return false;
+    return f_sync(&f->fil) == FR_OK;   /* WRITE-THROUGH: the card is hit now (§3b) */
 }
 
-/* media_ref + the fn pointers MUST outlive the handle. */
-static media_ref g_ref = { NDM_CTRL_FLOPPY, 0 };
+/* Open the FAT file FIRST (fails -> no ndfs session), then: */
 ndfs_block_io io = {
     .read_block  = ndfs_read_block,
-    .write_block = ndfs_write_block,   /* pass-through; NULL forces read-only  */
-    .destroy     = NULL,               /* WE own g_ref; the library won't free  */
-    .ctx         = &g_ref,
+    .write_block = ndfs_write_block,   /* NULL forces read-only                 */
+    .destroy     = NULL,               /* WE own ndfs_file_ctx; lib won't free   */
+    .ctx         = &g_ndfs,            /* the FIL wrapper                        */
 };
 ndfs_filesystem_t *fs;
-ndfs_error_t err = ndfs_open_block(&io, media_bytes / NDFS_PAGE_SIZE,
+ndfs_error_t err = ndfs_open_block(&io, (uint32_t)(f_size(&g_ndfs.fil) / NDFS_PAGE_SIZE),
                                    /*read_only=*/false, &fs);
-/* ... normal ndfs_* API ... */
-ndfs_close(fs);   /* final flush */
+/* ... ndfs_* API in the sub-shell ... */
+ndfs_close(fs);  f_close(&g_ndfs.fil);   /* final flush, then release the file */
 ```
 
 **Contract (whole pages, `NDFS_PAGE_SIZE == 2048`):** `read_block` fills 2048 bytes → true (false
 aborts the op with `NDFS_ERR_IO`); `write_block` stores 2048 bytes → true, may be NULL for
-read-only media; `destroy == NULL` (we own `ctx`); `total_pages = media_bytes / 2048`.
+read-only; `destroy == NULL` (we own `ctx`); `total_pages = file_bytes / 2048` (uint32, ≤ 4 GiB).
 
 **Build:** do NOT define `NDFS_WITH_STDIO_BACKEND` (that gates the PC-only `fopen` backend; its TU
 is empty without it). `snprintf` stays the core's only stdio symbol — freestanding-clean.
 
-### 3a. Media-API signature reconciliation  **[ACTION]**
-The upstream sample sketches `ndm_media_read(ndm_ctrl *ctrl, unit, uint64_t pos, …)`. OUR actual
-API (`src/fs/ndm_media.h`) is `ndm_media_read(ndm_ctrl ctrl, uint8_t unit, uint32_t pos, uint8_t
-*buf, uint32_t len)` — enum BY VALUE, **`uint32_t` position**. The glue above adapts to it.
-Consequence: `page_id * 2048` must fit `uint32_t` → images are capped at **4 GiB** (floppy 1.26 MB,
-SMD ~75 MB, SCSI/WD all well under). **[DECISION]** widen `ndm_media` `pos` to `uint64_t` only if a
->4 GiB unit ever appears; not now.
+### 3a. Controller interlock — "eject from the controller first"  **[DECISION 2026-07-18]**
+Because ndfs opens its OWN `FIL` on the image, it must be the ONLY writer. Before `ndfs <file>`
+opens anything, scan the media manager: if the resolved FAT path is currently attached to ANY
+controller unit (`ndm_media_attached` across all ctrl/unit), **REFUSE** with "eject from the
+controller first". This is stronger than the §4 live-lock (which only blocks writes while `active`):
+ndfs will not even OPEN a controller-attached image, so a second `FIL`/page-cache never races the
+controller's copy. Position uses FatFs `FSIZE_t` (FF_FS_EXFAT → 64-bit), but `page_id` stays uint32
+→ **4 GiB cap** (§7.8); every real unit fits (floppy 1.26 MB, SMD ~75 MB, SCSI/WD well under).
 
-### 3b. Durability model (CHANGED in a0f2dc4 — align our side)
-Writes are cached within an op but **committed to `write_block` at the END of every public mutation**
-(`ndfs_write_file`, delete, rename, user/friend/access ops, patch), plus on eviction and at
-`ndfs_close`. A crash *between* ops keeps committed writes; a crash *mid*-op can leave a partial
-update (non-transactional, same as the RetroCore reference). A `write_block` returning false now
-**propagates out as `NDFS_ERR_IO`** from the mutating call. → **Our `ndm_media_write` already returns
-`bool` honestly** (false on `!open`/`ro`/`active`/short write — `src/fs/ndm_media.c`), so a
-write-locked or failed write surfaces to the caller as `NDFS_ERR_IO`. Good synergy with §4: a write
-attempted on an `active` (live) unit is refused by `ndm_media_write` → the ndfs mutation returns
-`NDFS_ERR_IO`, no silent corruption. Keep it that way; never make `ndm_media_write` swallow errors.
+### 3b. Durability model — WRITE-THROUGH  **[DECISION 2026-07-18 + a0f2dc4]**
+Upstream commits dirty pages to `write_block` at the END of every public mutation (`ndfs_write_file`,
+delete, rename, user/friend/access ops, patch), plus on eviction and `ndfs_close`. Our `write_block`
+is **write-through**: `f_write` + **`f_sync`** on every block, so each committed page reaches the SD
+card immediately (the in-memory page and the FAT file move in step — no dirty data stranded in the
+cache). A crash *between* ops keeps committed writes; a crash *mid*-op can leave a partial update
+(non-transactional, like the RetroCore reference). A `write_block` false **propagates out as
+`NDFS_ERR_IO`** — so honour `f_write`/`f_sync` failures, never swallow them. The live-image guard is
+the §3a interlock (refuse to open a controller-attached image), NOT `ndm_media_write` — ndfs bypasses
+the media manager entirely.
 
 ### 3c. Concurrency rule (NEW — matters for the core-0/core-1 split)
 A handle carries a **mutable** page cache — `read_page` updates LRU/pins **even on the read path** —
@@ -151,6 +153,15 @@ serialise with our own mutex. The core-1 bus loop must NEVER touch an ndfs handl
 function keeps ≥3 concurrent live pins safe in the 8-slot (16 KiB) pool; dirty slots write back via
 `write_block` on release/eviction/close. This is upstream's business now — we just supply the two
 block callbacks.
+
+### 3f. Allocator — dedicated PSRAM arena  **[DECISION 2026-07-18]**
+ndfs's mount metadata (allocation bitmap + `objects[]`, cap `MAX_INTERNAL_OBJECTS = 16384`, + users)
+is `malloc`'d and is the real RAM floor (NOT the 16 KiB cache). Route ndfs `malloc/free/realloc` to a
+dedicated **PSRAM arena from the start**, so an SMD/Winchester mount's ~MB of metadata never
+pressures SRAM. Binding: **[VERIFY]** whether norskdata-ndfs exposes an allocator-injection hook; if
+so point it at the arena, else wrap `malloc`/`realloc`/`free` for the ndfs translation units. The
+same PSRAM budget also enables **bigger per-device DMA block buffers** than the one-page `block_buf`
+(a future device-side optimisation, separate from ndfs).
 
 ### 3e. Original audit (history — why the seam was feasible)
 
@@ -219,10 +230,10 @@ for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 
 ```
 ┌────┬───────────────────────────────────────────────────────────────────────┐
-│ A  │ Submodule (pin a0f2dc4) + build (NO NDFS_WITH_STDIO_BACKEND) + the      │
-│    │ ndm_ndfs glue (media_ref + read_block/write_block) + ndfs_open_block.    │
-│    │ Route ndfs malloc/free/realloc to a PSRAM arena. Validate: open the      │
-│    │ attached /floppy image via block IO on core 0, no crash. (Seam DONE.)    │
+│ A  │ Submodule (pin a0f2dc4) + build (NO NDFS_WITH_STDIO_BACKEND) + PSRAM     │
+│    │ arena for ndfs malloc. `ndfs <file>` from DOS: interlock (refuse if      │
+│    │ controller-attached), f_open the image, ndfs_open_block over its FIL.    │
+│    │ Validate on core 0: open a /floppy image, print nothing yet, no crash.   │
 │ B  │ `ndfs info <ctrl> <unit>` - master/boot block: valid? entered? CPU /    │
 │    │ system type, sizes, label. (The PRIMARY need.)                          │
 │ C  │ `ndfs dir <ctrl> <unit> [user]` - list users / files, with type + size. │
@@ -234,8 +245,9 @@ for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 Phases A–C are read-only and verifiable now against a real ND floppy image (block IO on the FAT
 file). D/E add the FAT<->NDFS bridge and writes.
 
-Console shape: a `ndfs` sub-shell (like `floppy`/`dos`) OR `ndfs <verb> …` root verbs. **[DECISION]**
-— a sub-shell keeps the root table clean and matches `floppy`.
+Console shape **[DECIDED 2026-07-18]**: from DOS mode, `ndfs <file>` opens THAT FAT image and enters
+a per-file ndfs sub-shell (info/dir/type/copy). It refuses a controller-attached file — eject it
+first (§3a). Not a root command; it lives under `dos`, where you're already navigating the card.
 
 ---
 
@@ -259,11 +271,11 @@ Console shape: a `ndfs` sub-shell (like `floppy`/`dos`) OR `ndfs <verb> …` roo
    just leave the stdio-backend TU empty (no build flag).**
 5. ~~Concurrency of the handle~~ — **RESOLVED (§3c): ndfs handle is core-0-only, single-task; the
    library has no locking and the cache mutates on reads.**
-6. **[OPEN] Allocator:** point ndfs `malloc/free/realloc` at a PSRAM arena (the RAM floor is the
-   mount metadata, not the 16 KiB cache — §3-RAM note). Floppy fits SRAM; SMD/Winchester need PSRAM.
-   Pick/confirm the PSRAM-aware allocator.
-7. **[OPEN] Console UX:** `ndfs` sub-shell vs `ndfs <verb>` root commands. **[LEAN]** sub-shell, to
-   match `floppy`/`dos`.
-8. **[OPEN] Media `pos` width:** widen `ndm_media` position to `uint64_t` only if a >4 GiB unit
-   appears (§3a). Not now.
-9. **[OPEN] `active` bind/release signal source** (future bus loop) — §4.
+6. ~~Allocator~~ — **RESOLVED: dedicated PSRAM arena for ndfs from the start (§3f); writes are
+   WRITE-THROUGH `f_write`+`f_sync` (§3b). Same PSRAM budget also enables bigger per-device DMA
+   block buffers later.**
+7. ~~Console UX~~ — **RESOLVED: `ndfs <file>` from DOS mode enters a per-file sub-shell; REFUSE a
+   controller-attached file (eject first) — §3a. Not a root command.**
+8. ~~Media `pos` width~~ — **RESOLVED: keep uint32 / 4 GiB (`page_id` uint32); every real unit fits.
+   ndfs uses its own `FIL` (FatFs `FSIZE_t`), so `ndm_media`'s signature is unaffected.**
+9. **[OPEN] `active` bind/release signal source** (future bus loop) — §4. Parked (needs the bus loop).
