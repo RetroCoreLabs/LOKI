@@ -23,7 +23,7 @@
 #endif
 
 #define NDM_SETTINGS_MAGIC   0x314D444Eu   /* 'N''D''M''1' */
-#define NDM_SETTINGS_VERSION 1u
+#define NDM_SETTINGS_VERSION 2u             /* bumped: added dbg_log_pins */
 
 /* Offset of the reserved sector = the very last sector of flash (past the
  * firmware image). XIP_BASE + offset is its read-only memory-mapped address. */

@@ -35,6 +35,7 @@ typedef struct
     int16_t dbg_filter_dev;  /* debug: dev_type filter  (-1 = any) */
     int16_t dbg_filter_unit; /* debug: dev_unit filter  (-1 = any) */
     int16_t dbg_filter_msg;  /* debug: msg_type filter  (-1 = any) */
+    uint8_t dbg_log_pins;    /* debug: log pin/irq change events    */
 } ndm_settings;
 
 /**

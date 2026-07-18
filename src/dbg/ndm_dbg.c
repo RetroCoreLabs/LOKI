@@ -63,6 +63,11 @@ typedef enum { SINK_NONE = 0, SINK_STREAM, SINK_DASH } dbg_sink;
 
 /* Colour on/off (default on). SGR helpers collapse to "" when off. */
 static bool g_colour = true;
+
+/* Log pin/interrupt CHANGE events (default OFF - they fire constantly and would
+ * drown the meaningful ops). When off they still update the header/state; when
+ * on they also appear in the log/stream, for detailed analysis. */
+static bool g_log_pins = false;
 #define CC(code) (g_colour ? "\x1b[" code "m" : "")
 #define CRST     (g_colour ? "\x1b[0m" : "")
 
@@ -509,9 +514,9 @@ static void render_dash(void)
     }
 
     printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
-    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo  : cmd  h help  q quit]\x1b[K",
+    printf(" ev %u drop %u  filter:%s pinlog:%s  %dx%d  [1-9 : h q]\x1b[K",
            (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off",
-           g_dash_cols, g_dash_rows);
+           g_log_pins ? "on" : "off", g_dash_cols, g_dash_rows);
     fflush(stdout);
 }
 
@@ -625,12 +630,23 @@ static void dbg_consumer_task(void *pv)
             dbg_fold(&m);
             if (filter_match(&m))
             {
+                /* Pin/interrupt CHANGE events are high-frequency noise: unless
+                 * logpins is on, keep them OUT of the log/stream. They still
+                 * updated the header/state via dbg_fold() above. */
+                bool noisy = (m.msg_type == NDM_MSG_PIN_CHANGE ||
+                              m.msg_type == NDM_MSG_IRQ_CHANGE);
+                bool show  = g_log_pins || !noisy;
+
                 if (g_sink == SINK_STREAM)
-                    dbg_print(&m);
+                {
+                    if (show)
+                        dbg_print(&m);
+                }
                 else if (g_sink == SINK_DASH)
                 {
-                    dbg_log_push(&m);
-                    dirty = true;
+                    if (show)
+                        dbg_log_push(&m);
+                    dirty = true;   /* header always reflects pin/irq changes */
                 }
             }
             if (++n >= NDM_DBG_DRAIN_BATCH)
@@ -956,6 +972,7 @@ static void dbg_settings_save(void)
     s.dbg_filter_dev  = g_filter.dev_type;
     s.dbg_filter_unit = g_filter.dev_unit;
     s.dbg_filter_msg  = g_filter.msg_type;
+    s.dbg_log_pins    = g_log_pins ? 1u : 0u;
     ndm_settings_save(&s);   /* brief interrupt-disable; see ndm_settings.c */
 }
 
@@ -969,6 +986,7 @@ static void dbg_settings_load(void)
     g_filter.dev_type = s.dbg_filter_dev;
     g_filter.dev_unit = s.dbg_filter_unit;
     g_filter.msg_type = s.dbg_filter_msg;
+    g_log_pins        = (s.dbg_log_pins != 0);
 }
 
 /* ====================================================================== *
@@ -1056,8 +1074,9 @@ static void dbgState(const char *args)
            dev_name(s.last_dev_type), s.last_dev_unit,
            (unsigned)s.last_addr, s.last_rw ? 'W' : 'R',
            (unsigned)s.last_data, (unsigned)s.last_ident);
-    printf("  events %u   dropped %u   (ring %u)\r\n\r\n",
-           (unsigned)s.events, (unsigned)s.dropped, (unsigned)NDM_DBG_RING_LEN);
+    printf("  events %u   dropped %u   (ring %u)   logpins:%s\r\n\r\n",
+           (unsigned)s.events, (unsigned)s.dropped, (unsigned)NDM_DBG_RING_LEN,
+           g_log_pins ? "on" : "off");
 }
 
 static void dbgDump(const char *args)
@@ -1124,6 +1143,18 @@ static void dbgColour(const char *args)
         g_colour = true;
     dbg_settings_save();
     printf("colour %s\r\n", g_colour ? "on" : "off");
+}
+
+static void dbgLogPins(const char *args)
+{
+    if (args != NULL && strcasecmp(args, "on") == 0)
+        g_log_pins = true;
+    else if (args != NULL && strcasecmp(args, "off") == 0)
+        g_log_pins = false;
+    dbg_settings_save();
+    printf("logpins %s  (pin/irq change events %s the log)\r\n",
+           g_log_pins ? "on" : "off",
+           g_log_pins ? "shown in" : "hidden from");
 }
 
 /* --- reverse channel: force pins / interrupts / DMA -------------------- *
@@ -1290,8 +1321,9 @@ static void dash_exec(char *line)
                                                   if (n >= 1 && n <= 9) dbg_scenario(n); }
     else if (strcasecmp(name, "filter") == 0)   dbgFilter(args);
     else if (strcasecmp(name, "colour") == 0)   dbgColour(args);
+    else if (strcasecmp(name, "logpins") == 0)  dbgLogPins(args);
     else
-        printf("? '%s'  (set/int/dma/clear/scenario/filter/colour)\r\n", name);
+        printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins)\r\n", name);
 }
 
 static const Command DEBUG_COMMANDS[] = {
@@ -1304,6 +1336,7 @@ static const Command DEBUG_COMMANDS[] = {
     { "scenario","list demo scenarios | scenario <1-9> to run",   dbgScenario},
     { "test",    "inject synthetic events then dump [n]",         dbgTest    },
     { "colour",  "colour on|off",                                 dbgColour  },
+    { "logpins", "on|off - log pin/irq changes (default off)",    dbgLogPins },
     { "set",     "force a bus pin: set <name> <0|1>",             dbgSet     },
     { "int",     "force interrupt: int <10-13> [on|off]",         dbgIntCmd  },
     { "dma",     "force DMA: dma read|write <addr8> [words]",     dbgDma     },
