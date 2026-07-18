@@ -156,6 +156,11 @@ option(NDM_ENABLE_FAT "FAT filesystem on the on-board microSD (FatFs + SPI1)" ON
 option(NDM_ENABLE_DOS "'dos' console mode: dir/cd/copy/rename/delete/type"    ON)
 option(NDM_ENABLE_DEBUG "Bus debug logger: 'debug' command + core1→core0 event queue" ON)
 set(NDM_DBG_RING_LEN 512 CACHE STRING "debug event queue depth (messages)")
+# Virtual bus harness: a core-0 bus loop over an injected (virtual) transport
+# that drives the REAL NDDeviceCore cores with NO physical pins, so the whole
+# decode->device->response path can be validated from the console. Pin-free, so
+# ON by default (see docs/design/VIRTUAL-BUS-HARNESS.md).
+option(NDM_ENABLE_BUSSIM "Virtual bus harness: 'iox'/'ident' inject + device dispatch" ON)
 
 if(NDM_ENABLE_DOS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_DOS=ON requires NDM_ENABLE_FAT=ON (dos IS the FAT shell)")
@@ -232,6 +237,17 @@ if(NDM_ENABLE_DEBUG)
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)
 endif()
 
+if(NDM_ENABLE_BUSSIM)
+    # The virtual transport, device registry (constructs NDDeviceCore cores),
+    # and the bus loop. Dispatch uses the real nd_device vtable; observability
+    # rides the debug logger, so this pairs with NDM_ENABLE_DEBUG.
+    target_sources(ndmodule_core PRIVATE
+        src/bus/nd_bus_virtual.c
+        src/bus/nd_devices.c
+        src/bus/nd_busloop.c
+    )
+endif()
+
 target_include_directories(ndmodule_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
     ${CMAKE_CURRENT_LIST_DIR}/src/app
@@ -250,6 +266,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_DOS=$<BOOL:${NDM_ENABLE_DOS}>
     NDM_ENABLE_DEBUG=$<BOOL:${NDM_ENABLE_DEBUG}>
     NDM_DBG_RING_LEN=${NDM_DBG_RING_LEN}
+    NDM_ENABLE_BUSSIM=$<BOOL:${NDM_ENABLE_BUSSIM}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC

@@ -40,6 +40,10 @@
 #include "ff.h"                 /* /debug.cfg colour-theme loader */
 #include "ndm_fs.h"
 #endif
+#if NDM_ENABLE_BUSSIM
+#include "nd_bus_transport.h"   /* virtual-bus harness: inject IOX/IDENT cycles */
+#include "nd_bus_virtual.h"
+#endif
 #include "ndm_dbg.h"
 
 #ifndef NDM_DBG_RING_LEN
@@ -1514,6 +1518,80 @@ static void dbg_theme(const char *args)
 #endif
 }
 
+#if NDM_ENABLE_BUSSIM
+/* `iox read <addr>` / `iox write <addr> <val>` - inject a decoded IOX cycle
+ * into the virtual bus. ADDRESSES AND VALUES ARE OCTAL (ND convention). The
+ * device's response is asynchronous: watch the dash / `log` for it. */
+static void dbg_iox(const char *args)
+{
+    char          verb[8];
+    unsigned long addr = 0, val = 0;
+    int           n;
+    bus_cycle     c;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("iox read <addr> | iox write <addr> <val>   (octal)\r\n");
+        return;
+    }
+
+    memset(&c, 0, sizeof c);
+    n = sscanf(args, "%7s %lo %lo", verb, &addr, &val);
+
+    if (n >= 2 && strcasecmp(verb, "read") == 0)
+    {
+        c.op      = BUS_IOX_READ;
+        c.address = (uint32_t)addr;
+    }
+    else if (n >= 3 && strcasecmp(verb, "write") == 0)
+    {
+        c.op       = BUS_IOX_WRITE;
+        c.address  = (uint32_t)addr;
+        c.wdata    = (uint16_t)val;
+        c.is_write = true;
+    }
+    else
+    {
+        printf("iox read <addr> | iox write <addr> <val>   (octal)\r\n");
+        return;
+    }
+
+    if (nd_bus_virtual_inject(&c))
+        printf("iox %s %06lo%s injected - watch dash/log\r\n",
+               (c.op == BUS_IOX_WRITE) ? "write" : "read", addr,
+               (c.op == BUS_IOX_WRITE) ? "" : "");
+    else
+        printf("iox: inject queue full\r\n");
+}
+
+/* `ident <10-13>` - inject an IDENT cycle so a device with a pending interrupt
+ * answers with its ident code (visible in the log). */
+static void dbg_ident_cmd(const char *args)
+{
+    int       lvl;
+    bus_cycle c;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("ident <10-13>\r\n");
+        return;
+    }
+    lvl = atoi(args);
+    if (lvl < 10 || lvl > 13)
+    {
+        printf("ident: level must be 10-13\r\n");
+        return;
+    }
+    memset(&c, 0, sizeof c);
+    c.op    = BUS_IDENT;
+    c.level = (uint16_t)lvl;
+    if (nd_bus_virtual_inject(&c))
+        printf("ident level %d injected - watch dash/log\r\n", lvl);
+    else
+        printf("ident: inject queue full\r\n");
+}
+#endif /* NDM_ENABLE_BUSSIM */
+
 static void dbg_exit(const char *args)
 {
     (void)args;
@@ -1557,6 +1635,10 @@ static void dash_exec(char *line)
     else if (strcasecmp(name, "logpins") == 0)  dbg_log_pins(args);
     else if (strcasecmp(name, "log") == 0)      dbg_logfile(args);
     else if (strcasecmp(name, "theme") == 0)    dbg_theme(args);
+#if NDM_ENABLE_BUSSIM
+    else if (strcasecmp(name, "iox") == 0)      dbg_iox(args);
+    else if (strcasecmp(name, "ident") == 0)    dbg_ident_cmd(args);
+#endif
     else
         printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins/log/theme)\r\n",
                name);
@@ -1575,6 +1657,10 @@ static const command DEBUG_COMMANDS[] = {
     { "logpins", "on|off - log pin/irq changes (default off)",    dbg_log_pins },
     { "log",     "file log: log on|off | status (-> /log.txt)",   dbg_logfile },
     { "theme",   "colours from /debug.cfg: theme [reload|show]",  dbg_theme   },
+#if NDM_ENABLE_BUSSIM
+    { "iox",     "inject IOX: iox read|write <addr> [val] (octal)", dbg_iox   },
+    { "ident",   "inject IDENT: ident <10-13>",                   dbg_ident_cmd },
+#endif
     { "set",     "force a bus pin: set <name> <0|1>",             dbg_set     },
     { "int",     "force interrupt: int <10-13> [on|off]",         dbg_int_cmd  },
     { "dma",     "force DMA: dma read|write <addr8> [words]",     dbg_dma     },

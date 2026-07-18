@@ -1,0 +1,115 @@
+/**************************************************************************
+** ND BUS VIRTUAL BACKEND - see nd_bus_virtual.h.                         **
+**                                                                        **
+** A pico-sdk queue_t of bus_cycle carries injected cycles from the        **
+** console (core 0) to the bus loop. drive() emits the matching debug       **
+** events (address latch + data / ident) tagged with the answering device, **
+** so the existing logger/dashboard is the harness's scope.                **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+
+#include <string.h>
+
+#include "pico/util/queue.h"
+
+#include "nd_bus_virtual.h"
+
+#if NDM_ENABLE_DEBUG
+#include "ndm_dbg.h"   /* ndm_dbg_emit + NDM_MSG_* / NDM_F_* / dev classes */
+#endif
+
+#define ND_BUS_VIRTUAL_QDEPTH 32   /* injected cycles buffered before drop */
+
+static queue_t g_inject;
+static bool    g_inited = false;
+
+/* --- transport: sample -------------------------------------------------- */
+
+static bool virt_sample(void *ctx, bus_cycle *out)
+{
+    (void)ctx;
+    if (!g_inited || out == NULL)
+        return false;
+    return queue_try_remove(&g_inject, out);   /* false = bus idle */
+}
+
+/* --- transport: drive (log the response) -------------------------------- */
+
+static void virt_drive(void *ctx, const bus_cycle *c, const bus_response *r)
+{
+    (void)ctx;
+    if (c == NULL || r == NULL)
+        return;
+
+#if NDM_ENABLE_DEBUG
+    {
+        uint8_t err = r->error ? NDM_F_ERROR : 0u;
+
+        switch (c->op)
+        {
+        case BUS_IOX_READ:
+            /* latch (read) then the data the device returned */
+            ndm_dbg_emit(NDM_MSG_ADDR_LATCH, r->dev_type, r->dev_unit, err,
+                         c->address & 0xFFFFFFu);
+            if (r->drove_data)
+                ndm_dbg_emit(NDM_MSG_DATA_READ, r->dev_type, r->dev_unit, err,
+                             r->rdata);
+            break;
+
+        case BUS_IOX_WRITE:
+            ndm_dbg_emit(NDM_MSG_ADDR_LATCH, r->dev_type, r->dev_unit,
+                         (uint8_t)(NDM_F_WRITE | err), c->address & 0xFFFFFFu);
+            ndm_dbg_emit(NDM_MSG_DATA_WRITE, r->dev_type, r->dev_unit,
+                         (uint8_t)(NDM_F_WRITE | err), c->wdata);
+            break;
+
+        case BUS_IDENT:
+            /* IDENT payload: code (low 16) | level (bits 16-23) */
+            ndm_dbg_emit(NDM_MSG_IDENT, r->dev_type, r->dev_unit, err,
+                         (uint32_t)r->ident_code | ((uint32_t)(c->level & 0xFFu) << 16));
+            break;
+
+        case BUS_DMA:
+            /* Phase A has no DMA device; log the request so it is visible. */
+            ndm_dbg_emit(NDM_MSG_DEV_EVENT, r->dev_type, r->dev_unit, err,
+                         (uint32_t)(c->is_write ? 2u : 1u));
+            break;
+
+        default:
+            break;
+        }
+    }
+#else
+    (void)c;
+    (void)r;
+#endif
+}
+
+static const nd_bus_transport g_virt = {
+    virt_sample,
+    virt_drive,
+    NULL
+};
+
+/* --- public ------------------------------------------------------------- */
+
+void nd_bus_virtual_init(void)
+{
+    if (g_inited)
+        return;
+    queue_init(&g_inject, sizeof(bus_cycle), ND_BUS_VIRTUAL_QDEPTH);
+    g_inited = true;
+}
+
+bool nd_bus_virtual_inject(const bus_cycle *c)
+{
+    if (!g_inited || c == NULL)
+        return false;
+    return queue_try_add(&g_inject, c);   /* false = queue full */
+}
+
+const nd_bus_transport *nd_bus_virtual_get(void)
+{
+    return &g_virt;
+}

@@ -29,6 +29,9 @@
 #if NDM_ENABLE_FAT
 #include "ndm_media.h"
 #endif
+#if NDM_ENABLE_BUSSIM
+#include "nd_busloop.h"
+#endif
 
 #define BLINK_TASK_PRIORITY  (tskIDLE_PRIORITY + 1)
 #define BLINK_TASK_STACK     512
@@ -78,6 +81,13 @@ int main(void)
      * producer stays gated off until `debug on`/`debug test`, so this is inert
      * until asked for. */
     ndm_dbg_init();
+#endif
+
+#if NDM_ENABLE_BUSSIM
+    /* Virtual bus harness: device registry + core-0 bus loop over the virtual
+     * transport. Injected IOX/IDENT cycles drive the REAL device cores with NO
+     * pins (docs/design/VIRTUAL-BUS-HARNESS.md). Pin-free, so safe by default. */
+    nd_busloop_start();
 #endif
 
     xTaskCreate(blinkTask, "blink",
