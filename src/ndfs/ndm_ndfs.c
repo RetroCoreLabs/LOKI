@@ -391,6 +391,151 @@ static void ndfs_rename_cmd(const char *arg)
                (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
 }
 
+/* --- user management --------------------------------------------------- */
+
+/* `users` - list all users with quota/usage. */
+static void ndfs_users_cmd(void)
+{
+    ndfs_user_entry_t *u = NULL;
+    size_t             n = 0, i;
+    ndfs_error_t       e = ndfs_get_users(g_fs, &u, &n);
+    if (e != NDFS_OK)
+    {
+        printf(" users: error %d\r\n", e);
+        return;
+    }
+    printf("\r\n users: %u\r\n", (unsigned)n);
+    for (i = 0; i < n; i++)
+        printf("   [%3u] %-16s  %lu/%lu pages%s\r\n",
+               (unsigned)u[i].user_index, u[i].user_name,
+               (unsigned long)u[i].pages_used, (unsigned long)u[i].pages_reserved,
+               u[i].password ? "  (pw)" : "");
+    ndfs_free_users(u);
+    printf("\r\n");
+}
+
+/* `useradd <name> [reserved-pages]` */
+static void ndfs_useradd_cmd(const char *arg)
+{
+    char          name[40];
+    unsigned long pages = 0;
+    ndfs_error_t  e;
+    if (arg == NULL || sscanf(arg, "%39s %lu", name, &pages) < 1)
+    {
+        printf(" usage: useradd <name> [reserved-pages]\r\n");
+        return;
+    }
+    e = ndfs_add_user(g_fs, name, (uint32_t)pages);
+    if (e == NDFS_OK)
+        printf(" added user %s (%lu pages)\r\n", name, pages);
+    else
+        printf(" useradd: error %d%s\r\n", e,
+               (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
+}
+
+/* `userdel <index>` */
+static void ndfs_userdel_cmd(const char *arg)
+{
+    int          idx;
+    ndfs_error_t e;
+    if (arg == NULL || arg[0] == '\0')
+    {
+        printf(" usage: userdel <index>\r\n");
+        return;
+    }
+    idx = atoi(arg);
+    if (idx < 0 || idx > 255)
+    {
+        printf(" userdel: index must be 0-255\r\n");
+        return;
+    }
+    e = ndfs_remove_user(g_fs, (uint8_t)idx);
+    if (e == NDFS_OK)
+        printf(" removed user %d\r\n", idx);
+    else
+        printf(" userdel: error %d%s\r\n", e,
+               (e == NDFS_ERR_HAS_FILES) ? " (user still has files)" : "");
+}
+
+/* `quota <user-index> <pages>` */
+static void ndfs_quota_cmd(const char *arg)
+{
+    unsigned long ix = 0, pages = 0;
+    ndfs_error_t  e;
+    if (arg == NULL || sscanf(arg, "%lu %lu", &ix, &pages) < 2 || ix > 255)
+    {
+        printf(" usage: quota <user-index> <pages>\r\n");
+        return;
+    }
+    e = ndfs_update_user_quota(g_fs, (uint8_t)ix, (uint32_t)pages);
+    if (e == NDFS_OK)
+        printf(" user %lu quota -> %lu pages\r\n", ix, pages);
+    else
+        printf(" quota: error %d\r\n", e);
+}
+
+/* --- friends ----------------------------------------------------------- */
+
+/* `friends <user>` - list a user's friends. */
+static void ndfs_friends_cmd(const char *arg)
+{
+    ndfs_friend_info_t *f = NULL;
+    size_t              n = 0, i;
+    ndfs_error_t        e;
+    if (arg == NULL || arg[0] == '\0')
+    {
+        printf(" usage: friends <user>\r\n");
+        return;
+    }
+    e = ndfs_list_friends(g_fs, arg, &f, &n);
+    if (e != NDFS_OK)
+    {
+        printf(" friends: error %d\r\n", e);
+        return;
+    }
+    printf("\r\n %s has %u friend(s)\r\n", arg, (unsigned)n);
+    for (i = 0; i < n; i++)
+        printf("   [%3u] %-16s  %s\r\n", (unsigned)f[i].index,
+               f[i].name[0] ? f[i].name : "?", f[i].perms);
+    ndfs_free_friends(f);
+    printf("\r\n");
+}
+
+/* `friendadd <user> <friend> [perms]` */
+static void ndfs_friendadd_cmd(const char *arg)
+{
+    char         user[40], frnd[40], perms[8];
+    ndfs_error_t e;
+    perms[0] = '\0';
+    if (arg == NULL || sscanf(arg, "%39s %39s %7s", user, frnd, perms) < 2)
+    {
+        printf(" usage: friendadd <user> <friend> [RWACD]\r\n");
+        return;
+    }
+    e = ndfs_add_friend(g_fs, user, frnd, perms[0] ? perms : NULL);
+    if (e == NDFS_OK)
+        printf(" %s <- friend %s (%s)\r\n", user, frnd, perms[0] ? perms : "RWA");
+    else
+        printf(" friendadd: error %d\r\n", e);
+}
+
+/* `frienddel <user> <friend>` */
+static void ndfs_frienddel_cmd(const char *arg)
+{
+    char         user[40], frnd[40];
+    ndfs_error_t e;
+    if (!split2(arg, user, sizeof user, frnd, sizeof frnd))
+    {
+        printf(" usage: frienddel <user> <friend>\r\n");
+        return;
+    }
+    e = ndfs_remove_friend(g_fs, user, frnd);
+    if (e == NDFS_OK)
+        printf(" %s -/- friend %s\r\n", user, frnd);
+    else
+        printf(" frienddel: error %d\r\n", e);
+}
+
 /* --- entry: open + nested sub-shell ------------------------------------ */
 
 void handle_ndfs(const char *args)
@@ -496,11 +641,33 @@ void handle_ndfs(const char *args)
             ndfs_delete_cmd(rest);
         else if (strcasecmp(cmd, "rename") == 0 || strcasecmp(cmd, "ren") == 0)
             ndfs_rename_cmd(rest);
+        else if (strcasecmp(cmd, "users") == 0)
+            ndfs_users_cmd();
+        else if (strcasecmp(cmd, "useradd") == 0)
+            ndfs_useradd_cmd(rest);
+        else if (strcasecmp(cmd, "userdel") == 0)
+            ndfs_userdel_cmd(rest);
+        else if (strcasecmp(cmd, "quota") == 0)
+            ndfs_quota_cmd(rest);
+        else if (strcasecmp(cmd, "friends") == 0)
+            ndfs_friends_cmd(rest);
+        else if (strcasecmp(cmd, "friendadd") == 0)
+            ndfs_friendadd_cmd(rest);
+        else if (strcasecmp(cmd, "frienddel") == 0)
+            ndfs_frienddel_cmd(rest);
         else if (strcasecmp(cmd, "help") == 0)
-            printf(" info | dir [user] | type <path> | copyout <ndfs> <fat> |"
-                   " copyin <fat> <ndfs> | delete <path> | rename <old> <new> | exit\r\n");
+        {
+            printf(" files : info | dir [user] | type <path> |"
+                   " copyout <ndfs> <fat> | copyin <fat> <ndfs> |"
+                   " delete <path> | rename <old> <new>\r\n");
+            printf(" users : users | useradd <name> [pages] | userdel <index> |"
+                   " quota <index> <pages>\r\n");
+            printf(" perms : friends <user> | friendadd <user> <friend> [RWACD] |"
+                   " frienddel <user> <friend>\r\n");
+            printf(" exit\r\n");
+        }
         else
-            printf(" ? '%s'  (info/dir/type/copyout/copyin/delete/rename/exit)\r\n", cmd);
+            printf(" ? '%s'  ('help' lists commands)\r\n", cmd);
     }
 
     ndfs_close(g_fs);          /* final flush */

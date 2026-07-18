@@ -3,8 +3,10 @@
 **Status: ALL PHASES A–E DONE + HARDWARE-VALIDATED (2026-07-19).**
 Integration complete in NDModulE: submodule `lib/norskdata-ndfs` @ `a0f2dc4`, ndfs-c compiled into
 `ndmodule_core` (no stdio backend), and `src/ndfs/ndm_ndfs.c` — the FAT-file write-through backend,
-the controller interlock, and the `ndfs <file>` DOS sub-shell (info / dir / type / copyout / copyin
-/ delete). Validated on a real 1.26 MB floppy AND a **75 MB SMD image** (both open via the block
+the controller interlock, and the `ndfs <file>` DOS sub-shell exposing the WHOLE library: files
+(info / dir / type / copyout / copyin / delete / rename), users (users / useradd / userdel / quota),
+and permissions (friends / friendadd / frienddel). Validated on a real 1.26 MB floppy AND a **75 MB
+SMD image** (both open via the block
 seam; SMD `PACK-ONE`, 38400 pages, entered by system 100). The block-IO seam's promise holds: a
 disk far larger than RAM mounts with only a few pages resident. **The PSRAM arena (decision 6) is
 IMPLEMENTED** (`src/ndfs/ndm_psram_heap.c`, first-fit + coalesce, SRAM fallback) — ndfs metadata
