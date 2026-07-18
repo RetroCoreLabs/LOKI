@@ -259,20 +259,22 @@ Both commands render the **one** `ndm_dbg_state` (§7) + the shared event feed �
 event as a line and lets the struct back its summaries; `debugw` paints the struct in the top pane
 and the events in the scroll region. Neither owns its own copy of the truth.
 
-### `debug` — serial stream (MVP)
-- New root command. Turns on the USB-stream sink, sets `g_dbg_active`, and prints one line per event.
-  Each line carries the **device tag** (`dev_type`+`unit`) so it reads and filters at a glance:
+### `debug` — a console sub-shell (mode), like `dos` (IMPLEMENTED)
+`debug` ENTERS a `debug>` mode (via `console_enter_mode`); `exit` leaves it (like `dos`). Inside:
+- `filter [dev] [unit] [msg] | clear` — set/replace the filter (e.g. `filter smd 0 irq`); `filters`
+  shows it. A match on the top-level `dev_type`/`dev_unit`/`msg_type` fields — no union decode.
+- `state` — the current bus state from the shared `ndm_dbg_state` (phase, irq sum, last addr/data/ident).
+- `dump` — stream matching events; **any key** returns to `debug>`. Each line carries the device tag:
   ```
-  12:04:31.442197  SMD/0    LATCH  addr=0154000 R
-  12:04:31.442210  SMD/0    READ   addr=0154000 data=0000123
-  12:04:31.443001  BUS      IRQ    sum={11}
-  12:04:31.443655  SMD/0    IDENT  lvl=11 ident=021
-  12:04:31.501090  LP/0     DEV    char='A'
+  +3.142197  SMD/0   LATCH  0154000 R
+  +3.142210  SMD/0   READ   = 000123
+  +3.143001  BUS     IRQ    sum=01 lvl=11
+  +3.143655  SMD/0   IDENT  lvl=11 ident=21
   ```
-- **Filtering** (all optional args): `debug smd` (one class), `debug smd 0` (class+unit),
-  `debug irq` (one msg type), `debug off`. The consumer applies the filter before printing; the
-  filter is just a match on the top-level `dev_type`/`dev_unit`/`msg_type` fields — no union decode.
-- A keypress (`q` / Ctrl-C) stops it and clears the gate.
+- `test [n]` — inject synthetic events then dump (proves the pipe with no bus pins).
+- `dash` — the `debugw` colour view (Phase 4; declines cleanly for now).
+- **Reuse:** the filter, the shared `ndm_dbg_state`, and `dbg_run_view(sink)` (the run-until-key loop)
+  are factored so `debugw` is just `dbg_run_view(SINK_DASH)` — a second render sink, same machinery.
 
 ### `debugw` — colour dashboard (ANSI, not VT220-specific)
 - Enters a **console mode** (reuses `console_enter_mode`, like `dos`) so it owns the screen until

@@ -132,16 +132,12 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
             ndm_dbg_emit((mt), (dt), (du), (fl), (pl));                     \
     } while (0)
 
-/** Turn the USB stream sink on/off (also drives g_dbg_active). */
-void ndm_dbg_stream_enable(bool on);
-
-/** Inject N synthetic events (bypasses the gate) to exercise the pipe. */
-void ndm_dbg_selftest(uint32_t n);
-
-/** Best-effort copy of the shared live state (for `debug status`/`debugw`). */
-void ndm_dbg_state_snapshot(ndm_dbg_state *out);
-
-/** `debug` console command handler. */
+/**
+ * `debug` root command: ENTERS debug mode (a console sub-shell, like `dos`)
+ * whose commands set/show filters, show the live bus state, and launch a trace
+ * dump. Leave the mode with `exit`. The filter/state/dump internals are shared
+ * so the future `debugw` dashboard is just another render sink.
+ */
 void handleDebug(const char *args);
 
 #else  /* !NDM_ENABLE_DEBUG - the whole feature compiles out */

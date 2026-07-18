@@ -40,7 +40,7 @@ static const Command ROOT_COMMANDS[] = {
     { "time",    "show current time (set with settime)",         handleTime    },
     { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handleSetTime },
 #if NDM_ENABLE_DEBUG
-    { "debug",   "bus debug logger: debug on|off|test [n]|status", handleDebug },
+    { "debug",   "enter bus debug mode (filter/state/dump)",     handleDebug },
 #endif
 #if NDM_ENABLE_DOS
     /* The ONE place a build option touches the table. This is the "small
