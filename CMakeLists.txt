@@ -58,6 +58,7 @@ endif()
 include(pico_sdk_import.cmake)
 
 project(NDModulE
+    VERSION 0.1.0
     LANGUAGES C CXX ASM
     DESCRIPTION "ND Controller card Emulator - RP2350 on the ND-100 bus"
 )
@@ -168,8 +169,28 @@ add_library(ndmodule_core STATIC
     src/app/console.c
     src/app/commands.c
     src/app/timekeep.c
+    src/app/buildinfo.c
     ${NDM_HAL_DIR}/bus_hal.c
 )
+
+# --- Build-info header (git rev + timestamp), regenerated every build -------
+# A custom target runs cmake/gen_build_info.cmake at BUILD time (not configure
+# time) so `build` always reports the true revision and compile time without a
+# reconfigure. buildinfo.c includes the generated header from here.
+set(NDM_BUILD_INFO_DIR ${CMAKE_BINARY_DIR}/generated)
+set(NDM_BUILD_INFO_HDR ${NDM_BUILD_INFO_DIR}/ndm_build_info.h)
+add_custom_target(ndm_build_info_gen
+    BYPRODUCTS ${NDM_BUILD_INFO_HDR}
+    COMMAND ${CMAKE_COMMAND}
+            -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DOUT_FILE=${NDM_BUILD_INFO_HDR}
+            -DNDM_VERSION=${PROJECT_VERSION}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_build_info.cmake
+    COMMENT "Generating build info (git rev + timestamp)"
+    VERBATIM
+)
+add_dependencies(ndmodule_core ndm_build_info_gen)
+target_include_directories(ndmodule_core PUBLIC ${NDM_BUILD_INFO_DIR})
 
 if(NDM_ENABLE_FAT)
     # FatFs R0.15b, vendored from elm-chan.org (it has no git repo to submodule

@@ -18,6 +18,7 @@
 #include "commands.h"
 #include "chipinfo.h"
 #include "timekeep.h"
+#include "buildinfo.h"
 
 #if NDM_ENABLE_DOS
 #include "dos.h"
@@ -28,6 +29,7 @@
 static const Command ROOT_COMMANDS[] = {
     { "help",  "this list",                                      handleHelp  },
     { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handleChip  },
+    { "build", "build number, modules, compile time",           handleBuild },
     { "info",  "firmware + FreeRTOS heap/version info",          handleInfo  },
     { "task",  "list FreeRTOS tasks (core 0 only)",              handleTask  },
     { "date",    "show current date (set with settime)",         handleDate    },
