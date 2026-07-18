@@ -536,7 +536,7 @@ static void render_help(void)
     printf("   8   line printer output     BINT10 > OUTIDENT           (level 10)\x1b[K\r\n");
     printf("   9   SCSI error              BAPR > BIOXE+BINPUT  (ERR)\x1b[K\r\n");
     printf("\r\n%s keys %s\x1b[K\r\n", CC("1;37"), CRST);
-    printf("   1-9  run a scenario     :   command line (set/int/dma/scenario/filter)\x1b[K\r\n");
+    printf("   1-9  run a scenario     :   command mode - bottom pane (ESC returns)\x1b[K\r\n");
     printf("   h    this help          q   quit dash    (any key here: back)\x1b[K\r\n");
     fflush(stdout);
 }
@@ -802,6 +802,67 @@ static void dbg_scenario(int n)
  * command handlers below). */
 static void dash_exec(char *line);
 
+/* In-dash command console (key ':'). Opens a bottom PANE - a separator plus a
+ * DECSTBM scroll region sized to a fraction of the screen - so several commands
+ * and their (possibly multi-line) responses have room and scroll there, while
+ * the dashboard header stays visible, frozen, above. ESC returns to the full
+ * dashboard. The repaint is paused throughout so the consumer never fights the
+ * pane (single writer). */
+static void dash_command_mode(void)
+{
+    char cmd[80];
+    int  cmd_rows = g_dash_rows / 3;
+    int  top, seplen;
+
+    if (cmd_rows < 4)  cmd_rows = 4;
+    if (cmd_rows > 10) cmd_rows = 10;
+    if (cmd_rows > g_dash_rows - 1) cmd_rows = g_dash_rows - 1;
+    top    = g_dash_rows - cmd_rows + 1;              /* first pane row        */
+    seplen = (g_dash_cols > 1) ? (g_dash_cols - 1) : 1;
+    if (seplen > DASH_MAX_COLS) seplen = DASH_MAX_COLS;
+
+    g_dash_paused = true;
+
+    printf("\x1b[%d;1H%.*s\x1b[K", top - 1, seplen, DASH_DASHES); /* separator  */
+    printf("\x1b[%d;%dr", top, g_dash_rows);          /* scroll region = pane   */
+    printf("\x1b[%d;1H\x1b[J", top);                  /* clear the pane         */
+    printf("%s command mode %s- ESC returns to dash\r\n", CC("1;37"), CRST);
+
+    for (;;)
+    {
+        int len = 0;
+        printf("%scmd>%s ", CC("36"), CRST);
+        fflush(stdout);
+        for (;;)
+        {
+            int k = getchar_timeout_us(0);
+            if (k == PICO_ERROR_TIMEOUT) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+            if (k == '\r' || k == '\n') { cmd[len] = '\0'; break; }
+            if (k == 0x1B)              { len = -1; break; }          /* ESC     */
+            if (k == 0x08 || k == 0x7F)
+            {
+                if (len > 0) { len--; printf("\b \b"); fflush(stdout); }
+                continue;
+            }
+            if (k >= 0x20 && k < 0x7F && len < (int)sizeof(cmd) - 1)
+            {
+                cmd[len++] = (char)k;
+                putchar(k);
+                fflush(stdout);
+            }
+        }
+        if (len < 0)            /* ESC -> leave command mode */
+            break;
+        printf("\r\n");
+        if (len > 0)
+            dash_exec(cmd);     /* response scrolls within the pane */
+    }
+
+    printf("\x1b[r");           /* reset scroll region to the whole screen */
+    g_dash_paused = false;
+    g_dash_repaint = true;      /* full dashboard repaint on return */
+}
+
 /* --- the reusable "run a view until a key" loop ------------------------ *
  * initial_scenario > 0 fires that demo scenario once the view is armed (used by
  * the `scenario <n>` command so you drop straight into the dashboard). */
@@ -879,43 +940,12 @@ static void dbg_run_view(dbg_sink sink, int initial_scenario)
         }
         if (c == ':')
         {
-            /* Freeze the repaint and run a tiny line editor on the bottom row,
-             * then execute the typed command and resume. */
-            char cmd[80];
-            int  len = 0;
-            g_dash_paused = true;
-            printf("\x1b[%d;1H\x1b[K cmd> ", g_dash_rows);
-            fflush(stdout);
-            for (;;)
-            {
-                int k = getchar_timeout_us(0);
-                if (k == PICO_ERROR_TIMEOUT) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
-                if (k == '\r' || k == '\n') { cmd[len] = '\0'; break; }
-                if (k == 0x1B) { len = 0; cmd[0] = '\0'; break; }   /* ESC cancels */
-                if (k == 0x08 || k == 0x7F)
-                {
-                    if (len > 0) { len--; printf("\b \b"); fflush(stdout); }
-                    continue;
-                }
-                if (k >= 0x20 && k < 0x7F && len < (int)sizeof(cmd) - 1)
-                {
-                    cmd[len++] = (char)k;
-                    putchar(k);
-                    fflush(stdout);
-                }
-            }
-            g_dash_paused = false;
-            if (len > 0)
-            {
-                printf("\r\n");
-                dash_exec(cmd);      /* effect shows live; text flashes then repaints */
-            }
-            g_dash_repaint = true;
+            dash_command_mode();   /* bottom console pane; ESC returns here */
             continue;
         }
-        if (c == 'q' || c == 'Q' || c == 0x1B)
+        if (c == 'q' || c == 'Q')
             break;
-        /* any other key: ignored */
+        /* ESC and any other key: ignored (only 'q' quits dash) */
     }
 
     g_dbg_active = 0;
