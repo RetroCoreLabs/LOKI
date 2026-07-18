@@ -101,9 +101,12 @@ static int  g_dash_cols = 80;
 static char DASH_DASHES[DASH_MAX_COLS + 1];       /* filled with '-' at init */
 
 /* Dashboard help overlay (key 'h') + a force-repaint request from the key loop
- * so a keypress reacts now instead of at the next throttle tick. */
+ * so a keypress reacts now instead of at the next throttle tick. g_dash_paused
+ * freezes the repaint while the in-dash command line (':') is being typed, so
+ * the consumer never overwrites what the user is entering (single writer). */
 static bool g_dash_help    = false;
 static bool g_dash_repaint = false;
+static bool g_dash_paused  = false;
 
 /* The filter: -1 in a field = "any". Shared by every sink. */
 typedef struct
@@ -506,7 +509,7 @@ static void render_dash(void)
     }
 
     printf("%.*s\x1b[K\r\n", seplen, DASH_DASHES);
-    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo  h help  other: back]\x1b[K",
+    printf(" events %u  dropped %u  filter:%s  %dx%d  [1-9 demo  : cmd  h help  q quit]\x1b[K",
            (unsigned)s.events, (unsigned)s.dropped, g_filter.on ? "on" : "off",
            g_dash_cols, g_dash_rows);
     fflush(stdout);
@@ -527,7 +530,9 @@ static void render_help(void)
     printf("   7   SMD seek + irq          BINT11 > OUTIDENT           (level 11)\x1b[K\r\n");
     printf("   8   line printer output     BINT10 > OUTIDENT           (level 10)\x1b[K\r\n");
     printf("   9   SCSI error              BAPR > BIOXE+BINPUT  (ERR)\x1b[K\r\n");
-    printf("\r\n   h   this help            any other key: back to dashboard\x1b[K\r\n");
+    printf("\r\n%s keys %s\x1b[K\r\n", CC("1;37"), CRST);
+    printf("   1-9  run a scenario     :   command line (set/int/dma/scenario/filter)\x1b[K\r\n");
+    printf("   h    this help          q   quit dash    (any key here: back)\x1b[K\r\n");
     fflush(stdout);
 }
 
@@ -645,7 +650,7 @@ static void dbg_consumer_task(void *pv)
 
         /* Dashboard repaint: throttle to ~10 Hz on change, plus a ~4 Hz clock
          * tick so the header time advances even when the bus is quiet. */
-        if (g_sink == SINK_DASH)
+        if (g_sink == SINK_DASH && !g_dash_paused)
         {
             uint64_t now = time_us_64();
             bool due = g_dash_repaint ||
@@ -777,8 +782,14 @@ static void dbg_scenario(int n)
     }
 }
 
-/* --- the reusable "run a view until a key" loop ------------------------ */
-static void dbg_run_view(dbg_sink sink)
+/* Runs one typed command from the in-dash command line (defined with the other
+ * command handlers below). */
+static void dash_exec(char *line);
+
+/* --- the reusable "run a view until a key" loop ------------------------ *
+ * initial_scenario > 0 fires that demo scenario once the view is armed (used by
+ * the `scenario <n>` command so you drop straight into the dashboard). */
+static void dbg_run_view(dbg_sink sink, int initial_scenario)
 {
     dbg_sync_clock();
     g_reported_drops = g_dropped;
@@ -801,6 +812,7 @@ static void dbg_run_view(dbg_sink sink)
         g_log_head  = 0;
         g_dash_help = false;
         g_dash_repaint = false;
+        g_dash_paused = false;
         printf("\x1b[2J\x1b[H\x1b[?25l");   /* clear, home, hide cursor */
     }
     else
@@ -811,6 +823,9 @@ static void dbg_run_view(dbg_sink sink)
     g_sink       = sink;
     g_dbg_active = 1;                        /* let a real producer flow too */
 
+    if (sink == SINK_DASH && initial_scenario > 0)
+        dbg_scenario(initial_scenario);
+
     for (;;)
     {
         int c = getchar_timeout_us(0);
@@ -819,30 +834,72 @@ static void dbg_run_view(dbg_sink sink)
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        /* In the dashboard: 'h' shows the scenario help (any key returns from
-         * it); keys 1-9 fire a demo scenario; any other key exits. In the plain
-         * stream dump, any key exits. */
-        if (sink == SINK_DASH)
+
+        if (sink != SINK_DASH)
+            break;               /* plain stream dump: any key exits */
+
+        /* Dashboard keys:
+         *   help up -> any key dismisses it
+         *   1-9     -> fire a demo scenario (live)
+         *   h       -> scenario/command help
+         *   :       -> in-dash command line (type set/int/dma/scenario/filter)
+         *   q / ESC -> exit dash; other keys are ignored (no accidental exit) */
+        if (g_dash_help)
         {
-            if (g_dash_help)   /* help is up: any key dismisses it, back to frame */
-            {
-                g_dash_help = false;
-                g_dash_repaint = true;
-                continue;
-            }
-            if (c >= '1' && c <= '9')
-            {
-                dbg_scenario(c - '0');
-                continue;
-            }
-            if (c == 'h' || c == 'H')
-            {
-                g_dash_help = true;
-                g_dash_repaint = true;
-                continue;
-            }
+            g_dash_help = false;
+            g_dash_repaint = true;
+            continue;
         }
-        break;
+        if (c >= '1' && c <= '9')
+        {
+            dbg_scenario(c - '0');
+            continue;
+        }
+        if (c == 'h' || c == 'H')
+        {
+            g_dash_help = true;
+            g_dash_repaint = true;
+            continue;
+        }
+        if (c == ':')
+        {
+            /* Freeze the repaint and run a tiny line editor on the bottom row,
+             * then execute the typed command and resume. */
+            char cmd[80];
+            int  len = 0;
+            g_dash_paused = true;
+            printf("\x1b[%d;1H\x1b[K cmd> ", g_dash_rows);
+            fflush(stdout);
+            for (;;)
+            {
+                int k = getchar_timeout_us(0);
+                if (k == PICO_ERROR_TIMEOUT) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+                if (k == '\r' || k == '\n') { cmd[len] = '\0'; break; }
+                if (k == 0x1B) { len = 0; cmd[0] = '\0'; break; }   /* ESC cancels */
+                if (k == 0x08 || k == 0x7F)
+                {
+                    if (len > 0) { len--; printf("\b \b"); fflush(stdout); }
+                    continue;
+                }
+                if (k >= 0x20 && k < 0x7F && len < (int)sizeof(cmd) - 1)
+                {
+                    cmd[len++] = (char)k;
+                    putchar(k);
+                    fflush(stdout);
+                }
+            }
+            g_dash_paused = false;
+            if (len > 0)
+            {
+                printf("\r\n");
+                dash_exec(cmd);      /* effect shows live; text flashes then repaints */
+            }
+            g_dash_repaint = true;
+            continue;
+        }
+        if (c == 'q' || c == 'Q' || c == 0x1B)
+            break;
+        /* any other key: ignored */
     }
 
     g_dbg_active = 0;
@@ -1006,13 +1063,35 @@ static void dbgState(const char *args)
 static void dbgDump(const char *args)
 {
     (void)args;
-    dbg_run_view(SINK_STREAM);
+    dbg_run_view(SINK_STREAM, 0);
 }
 
 static void dbgDash(const char *args)
 {
     (void)args;
-    dbg_run_view(SINK_DASH);
+    dbg_run_view(SINK_DASH, 0);
+}
+
+/* `scenario` - no arg lists the demo scenarios; `scenario <n>` drops into the
+ * dashboard and fires scenario n so you watch it live. */
+static void dbgScenario(const char *args)
+{
+    int n;
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("scenarios (run: scenario <1-9>, or press 1-9 in dash):\r\n");
+        printf("  1 IOX read     2 IOX write    3 int + IDENT   4 DMA read\r\n");
+        printf("  5 DMA write    6 term rx/tx   7 SMD seek      8 line printer\r\n");
+        printf("  9 SCSI error\r\n");
+        return;
+    }
+    n = atoi(args);
+    if (n < 1 || n > 9)
+    {
+        printf("scenario: n must be 1-9 (blank to list)\r\n");
+        return;
+    }
+    dbg_run_view(SINK_DASH, n);
 }
 
 static void dbgTest(const char *args)
@@ -1179,13 +1258,50 @@ static void dbgExit(const char *args)
     console_exit_mode();
 }
 
+/* Dispatch one line typed on the in-dash command line. Only the safe ACTION
+ * commands are allowed here (no dump/dash/exit re-entrancy). Splits name+args
+ * like the console does. */
+static void dash_exec(char *line)
+{
+    char *name, *args;
+
+    while (*line == ' ' || *line == '\t')
+        line++;
+    if (*line == '\0')
+        return;
+    name = line;
+    args = strpbrk(line, " \t");
+    if (args != NULL)
+    {
+        *args++ = '\0';
+        while (*args == ' ' || *args == '\t')
+            args++;
+    }
+    else
+    {
+        args = line + strlen(line);
+    }
+
+    if      (strcasecmp(name, "set") == 0)      dbgSet(args);
+    else if (strcasecmp(name, "int") == 0)      dbgIntCmd(args);
+    else if (strcasecmp(name, "dma") == 0)      dbgDma(args);
+    else if (strcasecmp(name, "clear") == 0)    dbgClearCmd(args);
+    else if (strcasecmp(name, "scenario") == 0) { int n = (args[0] ? atoi(args) : 0);
+                                                  if (n >= 1 && n <= 9) dbg_scenario(n); }
+    else if (strcasecmp(name, "filter") == 0)   dbgFilter(args);
+    else if (strcasecmp(name, "colour") == 0)   dbgColour(args);
+    else
+        printf("? '%s'  (set/int/dma/clear/scenario/filter/colour)\r\n", name);
+}
+
 static const Command DEBUG_COMMANDS[] = {
     { "help",    "this list",                                     handleHelp },
     { "filter",  "set filter: filter [dev] [unit] [msg] | clear", dbgFilter  },
     { "filters", "show the current filter",                       dbgFilters },
     { "state",   "show current bus state (last addr/data/irq)",   dbgState   },
     { "dump",    "stream matching events (any key stops)",        dbgDump    },
-    { "dash",    "colour dashboard view (any key stops)",         dbgDash    },
+    { "dash",    "colour dashboard (1-9 demo, : cmd, q quit)",    dbgDash    },
+    { "scenario","list demo scenarios | scenario <1-9> to run",   dbgScenario},
     { "test",    "inject synthetic events then dump [n]",         dbgTest    },
     { "colour",  "colour on|off",                                 dbgColour  },
     { "set",     "force a bus pin: set <name> <0|1>",             dbgSet     },
