@@ -58,14 +58,26 @@
 #endif
 
 /* --- PSRAM --------------------------------------------------------------
- * 8 MB QSPI PSRAM (U5, APS6404L-3SQR-SN) with chip select on GPIO8.
+ * 8 MB QSPI PSRAM (U5, APS6404L-3SQR-SN), chip select on GPIO8.
  *
- * NOTE: hardware_psram arrived in pico-sdk 2.3.0; SDK 2.0.0 (what is
- * currently installed here) has no PSRAM library, and the exact macro name
- * the 2.3.0 library expects has NOT been verified against 2.3.0 source.
- * Treat this define as provisional until built against 2.3.0.
+ * VERIFIED (schematic PICO2-BB48_Rev_A.kicad_sch, 18-JUL-2026): the RP2350
+ * pin GPIO8's alternate function is QMI_CS1n (the QSPI Memory Interface's
+ * second chip-select - flash is CS0, PSRAM is CS1). The board's Main-BUS
+ * alias lists "GPIO8\QMI_CS1n", and the PSRAM sheet (U5 = APS6404L) carries
+ * that net. So CS = GPIO8. This matches pico-sdk's identical Pimoroni Pico
+ * Plus 2 board (same RP2350B + 8 MB APS6404), which enables PSRAM by defining
+ * BOTH PICO_PSRAM_CS_PIN and PICO_PSRAM_SIZE_BYTES - done below.
  */
 #define OLIMEX_BB48R_PSRAM_CS_PIN 8
+
+/* Enable the SDK's PSRAM support (hardware_psram, pico-sdk >= 2.3.0). #ifndef
+ * so a build can still override from the command line. */
+#ifndef PICO_PSRAM_CS_PIN
+#define PICO_PSRAM_CS_PIN OLIMEX_BB48R_PSRAM_CS_PIN
+#endif
+#ifndef PICO_PSRAM_SIZE_BYTES
+#define PICO_PSRAM_SIZE_BYTES (8 * 1024 * 1024)
+#endif
 
 /* --- microSD (on-board slot, SPI1) --------------------------------------
  * From CONTROLLER-DESIGN.md's verified pin reservation table:
