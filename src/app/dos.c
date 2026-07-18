@@ -12,11 +12,9 @@
 
 #include "ff.h"
 #include "sd_spi.h"
+#include "ndm_fs.h"       /* shared, ref-counted FAT mount */
 #include "commands.h"
 #include "dos.h"
-
-static FATFS g_fs;
-static bool  g_mounted;
 
 /* One shared 512-byte staging buffer for copy/type. Static, not on the stack:
  * the console task has 2 KB and a 512-byte frame would eat a quarter of it. */
@@ -575,16 +573,17 @@ static void dosDbg(const char *args)
      * (FAT12/16 keep the root dir at a fixed sector = dirbase.) */
     uint32_t lba;
     static BYTE s1[512], s2[512];
+    FATFS *fs = ndm_fs_get();
 
     printf("\r\nFATFS  type=%d database=%lu dirbase=%lu csize=%u n_fatent=%lu\r\n",
-           (int)g_fs.fs_type, (unsigned long)g_fs.database,
-           (unsigned long)g_fs.dirbase, (unsigned)g_fs.csize,
-           (unsigned long)g_fs.n_fatent);
+           (int)fs->fs_type, (unsigned long)fs->database,
+           (unsigned long)fs->dirbase, (unsigned)fs->csize,
+           (unsigned long)fs->n_fatent);
 
-    if (g_fs.fs_type == FS_FAT32 || g_fs.fs_type == FS_EXFAT)
-        lba = (uint32_t)g_fs.database + ((uint32_t)g_fs.dirbase - 2) * g_fs.csize;
+    if (fs->fs_type == FS_FAT32 || fs->fs_type == FS_EXFAT)
+        lba = (uint32_t)fs->database + ((uint32_t)fs->dirbase - 2) * fs->csize;
     else
-        lba = (uint32_t)g_fs.dirbase;
+        lba = (uint32_t)fs->dirbase;
 
     printf("root dir LBA = %lu\r\n", (unsigned long)lba);
 
@@ -620,9 +619,8 @@ static void dosExit(const char *args)
 {
     (void)args;
 
-    /* Unmount so buffered writes are flushed before the card can be pulled. */
-    f_unmount("");
-    g_mounted = false;
+    /* Drop our mount reference (unmounts + flushes when no one else holds it). */
+    ndm_fs_unmount();
     console_exit_mode();
     printf("left dos mode\r\n");
 }
@@ -657,9 +655,9 @@ void handleDos(const char *args)
         return;
     }
 
-    /* Mount now (opt = 1), rather than deferring to the first access, so a
-     * bad card is reported HERE instead of inside an unrelated command. */
-    fr = f_mount(&g_fs, "", 1);
+    /* Mount via the shared ref-counted mount (so the debug log sink can hold
+     * the volume at the same time without a double f_mount). */
+    fr = ndm_fs_mount();
     if (fr != FR_OK)
     {
         print_err("mount", fr);
@@ -667,7 +665,6 @@ void handleDos(const char *args)
             printf("The card has no FAT/exFAT filesystem. Format it on a PC.\r\n");
         return;
     }
-    g_mounted = true;
 
     report_card();
     printf("dos mode - 'help' for commands, 'exit' to leave\r\n");

@@ -206,6 +206,7 @@ if(NDM_ENABLE_FAT)
         external/FatFs/ffsystem.c    # ff_memalloc/ff_memfree - FF_USE_LFN=3 heap-allocs the LFN buffer
         src/fs/ff_diskio.c
         src/fs/sd_spi.c
+        src/fs/ndm_fs.c              # shared ref-counted mount (dos + debug log)
     )
     target_include_directories(ndmodule_core PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/external/FatFs
