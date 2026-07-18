@@ -130,11 +130,14 @@ void handleInfo(const char *args)
     printf("FREERTOS  %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("CORES     FreeRTOS on %d core(s); core 1 is bare-metal (bus loop)\r\n",
            (int)configNUMBER_OF_CORES);
-    printf("RTOS HEAP %u free / %u total, min ever free %u\r\n",
-           (unsigned)xPortGetFreeHeapSize(),
-           (unsigned)configTOTAL_HEAP_SIZE,
-           (unsigned)xPortGetMinimumEverFreeHeapSize());
-    printf("RAM       %u KB free / %u KB (system heap, SRAM)\r\n",
+    /* All memory figures in KB, consistently, so pools compare at a glance.
+     * The FreeRTOS heap is a fixed 64 KB static array inside SRAM (.bss); the
+     * system C heap is the remaining SRAM; PSRAM is a separate address space. */
+    printf("RTOS HEAP %u / %u KB free  (FreeRTOS pool in SRAM; min ever %u KB)\r\n",
+           (unsigned)(xPortGetFreeHeapSize() / 1024),
+           (unsigned)(configTOTAL_HEAP_SIZE / 1024),
+           (unsigned)(xPortGetMinimumEverFreeHeapSize() / 1024));
+    printf("RAM       %u / %u KB free  (system C heap, SRAM)\r\n",
            (unsigned)(sram_heap_free() / 1024),
            (unsigned)(sram_heap_total() / 1024));
 
@@ -143,7 +146,8 @@ void handleInfo(const char *args)
     {
         size_t ps = psram_get_size();
         if (ps != 0 && psram_is_available())
-            printf("PSRAM     %u MB available\r\n", (unsigned)(ps / (1024 * 1024)));
+            printf("PSRAM     %u MB available  (separate address space, not SRAM)\r\n",
+                   (unsigned)(ps / (1024 * 1024)));
         else
             printf("PSRAM     not initialized (8 MB on GPIO8; enable PICO_PSRAM_CS_PIN)\r\n");
     }
