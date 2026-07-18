@@ -301,6 +301,14 @@ target_link_libraries(ndmodule PRIVATE ndmodule_core)
 pico_enable_stdio_usb(ndmodule 1)
 pico_enable_stdio_uart(ndmodule 0)
 
+# Bound USB-CDC stdout blocking. Default is 500 ms: if the host terminal stops
+# reading (a burst reader, or a human scrolling), each printf stalls up to that
+# long before discarding - and while the console task is stalled in printf it
+# stops servicing USB input, which deadlocks the CDC (a big `dump`/`mem` output
+# could wedge the console). 100 ms is ample for any real terminal to drain, but
+# short enough that an absent reader can never hang the console.
+target_compile_definitions(ndmodule PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=100000)
+
 # Size the linker's PSRAM region to the board's 8 MB. The size is a board-header
 # #define (PICO_PSRAM_SIZE_BYTES) which the C code and psram_get_size() see, but
 # the linker region length comes from a CMake variable that the header does NOT
