@@ -17,6 +17,7 @@
 
 #include "commands.h"
 #include "chipinfo.h"
+#include "timekeep.h"
 
 #if NDM_ENABLE_DOS
 #include "dos.h"
@@ -29,6 +30,9 @@ static const Command ROOT_COMMANDS[] = {
     { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handleChip  },
     { "info",  "firmware + FreeRTOS heap/version info",          handleInfo  },
     { "task",  "list FreeRTOS tasks (core 0 only)",              handleTask  },
+    { "date",    "show current date (set with settime)",         handleDate    },
+    { "time",    "show current time (set with settime)",         handleTime    },
+    { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handleSetTime },
 #if NDM_ENABLE_DOS
     /* The ONE place a build option touches the table. This is the "small
      * tweak" carve-out - selecting a ROW, not selecting a subsystem. The

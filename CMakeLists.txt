@@ -167,6 +167,7 @@ add_library(ndmodule_core STATIC
     src/app/chipinfo.c
     src/app/console.c
     src/app/commands.c
+    src/app/timekeep.c
     ${NDM_HAL_DIR}/bus_hal.c
 )
 
@@ -215,6 +216,7 @@ target_link_libraries(ndmodule_core PUBLIC
     pico_stdlib
     pico_multicore        # core 1 runs the bus loop bare-metal
     pico_unique_id        # board id in `chip`
+    pico_aon_timer        # wall clock (POWMAN AON timer) for log timestamps
     hardware_clocks
     hardware_pio
     hardware_dma
