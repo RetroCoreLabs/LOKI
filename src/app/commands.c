@@ -49,6 +49,10 @@ static uint32_t sram_heap_free(void)
 #include "dos.h"
 #endif
 
+#if NDM_ENABLE_FAT
+#include "floppy_cmd.h"       /* `floppy` image-swap sub-shell */
+#endif
+
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
 static const command ROOT_COMMANDS[] = {
@@ -68,6 +72,9 @@ static const command ROOT_COMMANDS[] = {
      * tweak" carve-out - selecting a ROW, not selecting a subsystem. The
      * subsystem itself (src/app/dos.c, src/fs/) is chosen by CMake. */
     { "dos",   "enter FAT filesystem mode (SD card)",            handle_dos   },
+#endif
+#if NDM_ENABLE_FAT
+    { "floppy","swap floppy images (list/attach/eject)",         handle_floppy },
 #endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };

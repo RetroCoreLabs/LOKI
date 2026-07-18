@@ -26,6 +26,9 @@
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
 #endif
+#if NDM_ENABLE_FAT
+#include "ndm_media.h"
+#endif
 
 #define BLINK_TASK_PRIORITY  (tskIDLE_PRIORITY + 1)
 #define BLINK_TASK_STACK     512
@@ -62,6 +65,13 @@ int main(void)
      * chance of a half-initialised HAL touching a bus pin. */
 
     initialize_console_task();
+
+#if NDM_ENABLE_FAT
+    /* Media: map controller units to SD-card images from /ndm.cfg (defaults
+     * applied for empty units). Safe with no card (all units stay empty). */
+    ndm_media_init();
+    ndm_media_config_load();
+#endif
 
 #if NDM_ENABLE_DEBUG
     /* Bring up the debug event pipe (queue + consumer task) on core 0. The

@@ -207,6 +207,8 @@ if(NDM_ENABLE_FAT)
         src/fs/ff_diskio.c
         src/fs/sd_spi.c
         src/fs/ndm_fs.c              # shared ref-counted mount (dos + debug log)
+        src/fs/ndm_media.c           # controller-unit <-> image-file backend
+        src/app/floppy_cmd.c         # `floppy` image-swap sub-shell
     )
     target_include_directories(ndmodule_core PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/external/FatFs

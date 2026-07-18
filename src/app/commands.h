@@ -18,6 +18,7 @@
 #define NDM_COMMANDS_H
 
 #include <stddef.h>
+#include <stdbool.h>   /* console_in_mode() returns bool - keep header self-contained */
 
 #ifdef __cplusplus
 extern "C" {
