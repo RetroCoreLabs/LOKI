@@ -6,9 +6,9 @@ Integration complete in NDModulE: submodule `lib/norskdata-ndfs` @ `a0f2dc4`, nd
 the controller interlock, and the `ndfs <file>` DOS sub-shell (info / dir / type / copyout / copyin
 / delete). Validated on a real 1.26 MB floppy AND a **75 MB SMD image** (both open via the block
 seam; SMD `PACK-ONE`, 38400 pages, entered by system 100). The block-IO seam's promise holds: a
-disk far larger than RAM mounts with only a few pages resident, and even the mount metadata fits the
-SRAM heap — so **the PSRAM arena (decision 6) is a safety valve for pathologically full object
-tables, NOT a blocker**; it is deferred until an image's metadata actually exceeds SRAM.
+disk far larger than RAM mounts with only a few pages resident. **The PSRAM arena (decision 6) is
+IMPLEMENTED** (`src/ndfs/ndm_psram_heap.c`, first-fit + coalesce, SRAM fallback) — ndfs metadata
+lands in the dedicated PSRAM heap (SMD 94 KB, floppy 58 KB resident), off the SRAM heap.
 
 Upstream seam: `df58a71` (seam) + `a0f2dc4` (durability) on `norskdata-ndfs` `origin/main`. The
 integration contract as delivered is §3; deltas from the original design (FAT-file backend,
@@ -159,14 +159,17 @@ function keeps ≥3 concurrent live pins safe in the 8-slot (16 KiB) pool; dirty
 `write_block` on release/eviction/close. This is upstream's business now — we just supply the two
 block callbacks.
 
-### 3f. Allocator — dedicated PSRAM arena  **[DECISION 2026-07-18]**
+### 3f. Allocator — dedicated PSRAM arena  **[DONE 2026-07-19]**
 ndfs's mount metadata (allocation bitmap + `objects[]`, cap `MAX_INTERNAL_OBJECTS = 16384`, + users)
-is `malloc`'d and is the real RAM floor (NOT the 16 KiB cache). Route ndfs `malloc/free/realloc` to a
-dedicated **PSRAM arena from the start**, so an SMD/Winchester mount's ~MB of metadata never
-pressures SRAM. Binding: **[VERIFY]** whether norskdata-ndfs exposes an allocator-injection hook; if
-so point it at the arena, else wrap `malloc`/`realloc`/`free` for the ndfs translation units. The
-same PSRAM budget also enables **bigger per-device DMA block buffers** than the one-page `block_buf`
-(a future device-side optimisation, separate from ndfs).
+is `malloc`'d and is the real RAM floor (NOT the 16 KiB cache). Implemented in
+`src/ndfs/ndm_psram_heap.c`: a first-fit + forward-coalesce heap over a 2 MB `__uninitialized_psram`
+arena, with a **system-heap fallback** when PSRAM is absent. ndfs has NO hidden libc allocators
+(verified: no strdup/asprintf), so the ndfs TUs are compiled with
+`-Dmalloc=ndm_psheap_malloc` (+ free/realloc/calloc) **per-file** (CMake `set_source_files_properties`
+on `NDFS_REDIRECTED`); `ndm_psram_heap.c` itself keeps the real system malloc. No locks — ndfs is
+core-0 single-task (§3c). **Validated:** SMD mount 94 KB, floppy 58 KB resident in PSRAM, surviving
+the realloc-heavy mount + create/delete without corruption. The same PSRAM budget also enables bigger
+per-device DMA block buffers later (separate from ndfs).
 
 ### 3e. Original audit (history — why the seam was feasible)
 
@@ -279,10 +282,9 @@ first (§3a). Not a root command; it lives under `dos`, where you're already nav
    just leave the stdio-backend TU empty (no build flag).**
 5. ~~Concurrency of the handle~~ — **RESOLVED (§3c): ndfs handle is core-0-only, single-task; the
    library has no locking and the cache mutates on reads.**
-6. ~~Allocator~~ — **RESOLVED + REVISED by measurement (2026-07-19): the 75 MB SMD image mounts on
-   the SRAM heap (metadata fits — bitmap ~4.8 KB + object table), so ndfs runs on the SRAM heap for
-   now and the dedicated PSRAM arena (§3f) is DEFERRED until an object table actually exceeds SRAM.
-   Writes are WRITE-THROUGH `f_write`+`f_sync` (§3b).**
+6. ~~Allocator~~ — **DONE (2026-07-19): dedicated 2 MB PSRAM heap (`ndm_psram_heap.c`, first-fit +
+   coalesce) with SRAM fallback; ndfs allocations redirected per-file. Validated in PSRAM (SMD
+   94 KB, floppy 58 KB). Writes are WRITE-THROUGH `f_write`+`f_sync` (§3b).**
 7. ~~Console UX~~ — **RESOLVED: `ndfs <file>` from DOS mode enters a per-file sub-shell; REFUSE a
    controller-attached file (eject first) — §3a. Not a root command.**
 8. ~~Media `pos` width~~ — **RESOLVED: keep uint32 / 4 GiB (`page_id` uint32); every real unit fits.

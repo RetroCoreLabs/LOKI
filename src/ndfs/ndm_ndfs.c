@@ -21,6 +21,7 @@
 #include "ndfs/ndfs.h"
 #include "ndm_media.h"
 #include "ndm_fs.h"
+#include "ndm_psram_heap.h"   /* ndfs allocations land here (decision 6) */
 
 /* --- one open image (single handle; core-0 only, never shared) --------- */
 static FIL                g_fil;
@@ -168,6 +169,14 @@ static void ndfs_show_info(void)
     else
     {
         printf("   entered      : (no extended info)\r\n");
+    }
+    {
+        size_t used = 0, total = 0;
+        bool   ps = false;
+        ndm_psheap_stats(&used, &total, &ps);
+        printf("   ndfs heap    : %lu KB used / %lu KB  (%s)\r\n",
+               (unsigned long)(used / 1024u), (unsigned long)(total / 1024u),
+               ps ? "PSRAM" : "SRAM-fallback");
     }
     printf("\r\n");
 }
@@ -364,6 +373,24 @@ static void ndfs_delete_cmd(const char *arg)
                (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
 }
 
+/* `rename <old-path> <new-path>` - rename a file within the NDFS image. */
+static void ndfs_rename_cmd(const char *arg)
+{
+    char a[80], b[80];
+    ndfs_error_t e;
+    if (!split2(arg, a, sizeof a, b, sizeof b))
+    {
+        printf(" usage: rename <old-path> <new-path>\r\n");
+        return;
+    }
+    e = ndfs_rename(g_fs, a, b);
+    if (e == NDFS_OK)
+        printf(" renamed %s -> %s\r\n", a, b);
+    else
+        printf(" rename: error %d%s\r\n", e,
+               (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
+}
+
 /* --- entry: open + nested sub-shell ------------------------------------ */
 
 void handle_ndfs(const char *args)
@@ -467,11 +494,13 @@ void handle_ndfs(const char *args)
             ndfs_copyin(rest);
         else if (strcasecmp(cmd, "delete") == 0 || strcasecmp(cmd, "del") == 0)
             ndfs_delete_cmd(rest);
+        else if (strcasecmp(cmd, "rename") == 0 || strcasecmp(cmd, "ren") == 0)
+            ndfs_rename_cmd(rest);
         else if (strcasecmp(cmd, "help") == 0)
             printf(" info | dir [user] | type <path> | copyout <ndfs> <fat> |"
-                   " copyin <fat> <ndfs> | delete <path> | exit\r\n");
+                   " copyin <fat> <ndfs> | delete <path> | rename <old> <new> | exit\r\n");
         else
-            printf(" ? '%s'  (info/dir/type/copyout/copyin/delete/exit)\r\n", cmd);
+            printf(" ? '%s'  (info/dir/type/copyout/copyin/delete/rename/exit)\r\n", cmd);
     }
 
     ndfs_close(g_fs);          /* final flush */

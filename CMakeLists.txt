@@ -265,7 +265,10 @@ if(NDM_ENABLE_NDFS)
     # its own CMake (which pulls in host test targets). Do NOT define
     # NDFS_WITH_STDIO_BACKEND - backend_stdio.c then compiles to an empty TU and
     # snprintf stays the core's only stdio symbol (freestanding-clean).
-    target_sources(ndmodule_core PRIVATE
+    # NDFS_REDIRECTED = the library + glue whose malloc/free/realloc/calloc are
+    # routed to the dedicated PSRAM heap (decision 6). ndm_psram_heap.c is NOT in
+    # this list - it IS the heap and must keep the real system malloc.
+    set(NDFS_REDIRECTED
         ${NDFS_DIR}/src/endian_util.c
         ${NDFS_DIR}/src/nd_time.c
         ${NDFS_DIR}/src/ndfs_name.c
@@ -283,8 +286,16 @@ if(NDM_ENABLE_NDFS)
         ${NDFS_DIR}/src/xat.c
         ${NDFS_DIR}/src/parity.c
         ${NDFS_DIR}/src/wildmatch.c
-        src/ndfs/ndm_ndfs.c               # our glue + `ndfs` sub-shell
+        ${CMAKE_CURRENT_LIST_DIR}/src/ndfs/ndm_ndfs.c   # our glue + `ndfs` sub-shell
     )
+    target_sources(ndmodule_core PRIVATE
+        ${NDFS_REDIRECTED}
+        src/ndfs/ndm_psram_heap.c         # the heap itself - NOT redirected
+    )
+    # Redirect only the ndfs TUs' allocators to the PSRAM heap (ndfs has no
+    # hidden libc allocators - verified strdup/asprintf-free - so this is safe).
+    set_source_files_properties(${NDFS_REDIRECTED} PROPERTIES COMPILE_DEFINITIONS
+        "malloc=ndm_psheap_malloc;free=ndm_psheap_free;realloc=ndm_psheap_realloc;calloc=ndm_psheap_calloc")
     target_include_directories(ndmodule_core PUBLIC
         ${NDFS_DIR}/include
         ${CMAKE_CURRENT_LIST_DIR}/src/ndfs
