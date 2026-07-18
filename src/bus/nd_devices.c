@@ -1,10 +1,17 @@
 /**************************************************************************
 ** ND DEVICE REGISTRY - see nd_devices.h.                                 **
 **                                                                        **
-** Phase A: one line printer (thumbwheel 0 -> IOX base 0430, ident 03,     **
-** interrupt level 10) on the nd_char seam, backed by a "paper" sink that   **
-** records + logs each printed byte. Dispatch is a small LINQ-free switch   **
-** over a device table keyed by each core's claimed IOX address range.      **
+** Owns the NDDeviceCore instances and their backends, and dispatches      **
+** decoded bus cycles to whichever core claims the address. Registered:     **
+**   - line printer (thumbwheel 0, base 0430, ident 03, level 10) on the    **
+**     nd_char seam, backed by a "paper" sink that logs each printed byte.   **
+**   - floppy DMA controller (thumbwheel 0, base 01560, ident 021, level    **
+**     11), a real bus master: it drives the shared nd_dma_engine (over the  **
+**     virtual ND memory) and the shared nd_storage_queue (over ndm_media -  **
+**     the attached /floppy image). Present only in a FAT build.            **
+**                                                                        **
+** Dispatch is a LINQ-free scan of a small table; each entry carries the     **
+** device's logger class + unit so responses are tagged correctly.          **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -20,20 +27,39 @@
 #include "nd_lineprinter.h"
 #include "nd_devices.h"
 
+#if NDM_ENABLE_FAT
+#include "nd_dma.h"
+#include "nd_storage.h"
+#include "nd_floppy_dma.h"
+#include "nd_ndmem.h"
+#include "ndm_media.h"
+#endif
+
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
-#define LP_DEVCLASS  NDM_DEV_LINEPRINTER
+#define LP_DEVCLASS      NDM_DEV_LINEPRINTER
+#define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
 #else
-#define LP_DEVCLASS  5u            /* mirrors ndm_dev_class ordering */
+#define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
+#define FLOPPY_DEVCLASS  1u
 #endif
 
 #define ND_MAX_DEVICES 8
 
-/* --- the "paper" character backend ------------------------------------- *
- * The line printer's TX bytes land here. A real card would push them to a
- * parallel port; for validation we record the last byte + a count and log
- * each one (so a printed 'A' is visible in /log.txt and on the console).
- * Same-tick, non-blocking: start accepts, poll completes. */
+/* One registered device + how to tag its events. */
+typedef struct
+{
+    nd_device *dev;
+    uint8_t    dev_type;   /* ndm_dev_class for the logger */
+    uint8_t    unit;
+} dev_entry;
+
+static dev_entry g_devs[ND_MAX_DEVICES];
+static int       g_dev_count = 0;
+
+/* ====================================================================== *
+ *  Line printer + its "paper" character backend                          *
+ * ====================================================================== */
 
 typedef struct
 {
@@ -60,9 +86,8 @@ static bool paper_poll(void *ctx, nd_char_request *req)
 
     if (req->op == ND_CHAR_PUT)
     {
-        p->last  = req->value;
+        p->last = req->value;
         p->count++;
-        /* Observability: an event for the logger + a console echo. */
 #if NDM_ENABLE_DEBUG
         ndm_dbg_emit(NDM_MSG_DEV_EVENT, LP_DEVCLASS, req->channel, 0,
                      (uint32_t)req->value);
@@ -74,7 +99,6 @@ static bool paper_poll(void *ctx, nd_char_request *req)
     }
     else
     {
-        /* Line printer never GETs, but answer cleanly if asked. */
         req->have_byte = false;
         req->value_in  = -1;
     }
@@ -89,51 +113,122 @@ static bool paper_busy(void *ctx)
 }
 
 static const nd_char_dev g_paper_dev = {
-    paper_start,
-    paper_poll,
-    paper_busy,
-    NULL,          /* rx_ready - not a live input endpoint */
-    NULL,          /* reset    - no stream to rewind        */
-    &g_paper
+    paper_start, paper_poll, paper_busy, NULL, NULL, &g_paper
 };
 
-/* --- bus services the cores may call OUT to ---------------------------- */
-
+/* Bus services the cores may call OUT to (irq_set NULL: poll interrupt_bits). */
 static uint64_t hal_ticks(void *ctx)
 {
     (void)ctx;
     return time_us_64();
 }
 
-/* irq_set NULL: we poll interrupt_bits via tick() (nd_devices_int_bits).
- * dma_* NULL: the line printer is not a DMA device. */
 static const nd_bus_hal g_hal = {
-    NULL,          /* irq_set   */
-    NULL,          /* dma_start */
-    NULL,          /* dma_poll  */
-    NULL,          /* dma_busy  */
-    hal_ticks
+    NULL, NULL, NULL, NULL, hal_ticks
 };
 
-/* --- the registry ------------------------------------------------------- */
-
-static nd_char_queue g_paper_q;
+static nd_char_queue  g_paper_q;
 static nd_lineprinter g_lp;
 
-static nd_device *g_devs[ND_MAX_DEVICES];
-static int        g_dev_count = 0;
+/* ====================================================================== *
+ *  Floppy DMA controller + its storage backend (FAT only)                *
+ * ====================================================================== */
+
+#if NDM_ENABLE_FAT
+
+/* nd_storage backend over the media manager: block read/write hit the
+ * attached /floppy image; info reports attach/size/ro. Same-tick completion
+ * (the media manager's f_read/f_write is synchronous on core 0). */
+typedef struct { bool busy; } store_ctx;
+static store_ctx g_store;
+
+static bool store_start(void *ctx, nd_storage_request *req)
+{
+    store_ctx *s = (store_ctx *)ctx;
+    (void)req;
+    if (s->busy)
+        return false;
+    s->busy = true;
+    return true;
+}
+
+static bool store_poll(void *ctx, nd_storage_request *req)
+{
+    store_ctx *s = (store_ctx *)ctx;
+    bool ok;
+
+    if (req->op == ND_STORAGE_READ_BLOCK)
+        ok = ndm_media_read(NDM_CTRL_FLOPPY, req->unit,
+                            (uint32_t)req->position, req->buffer, req->byte_count);
+    else
+        ok = ndm_media_write(NDM_CTRL_FLOPPY, req->unit,
+                             (uint32_t)req->position, req->buffer, req->byte_count);
+
+    req->error  = !ok;
+    req->result = ok ? (int32_t)req->byte_count : 0;
+    req->done   = true;
+    s->busy     = false;
+    return true;
+}
+
+static bool store_busy(void *ctx)
+{
+    return ((store_ctx *)ctx)->busy;
+}
+
+static bool store_info(void *ctx, uint8_t unit,
+                       uint64_t *out_size, bool *out_ro, bool *out_attached)
+{
+    (void)ctx;
+    if (out_size)     *out_size     = (uint64_t)ndm_media_size(NDM_CTRL_FLOPPY, unit);
+    if (out_ro)       *out_ro       = ndm_media_readonly(NDM_CTRL_FLOPPY, unit);
+    if (out_attached) *out_attached = ndm_media_present(NDM_CTRL_FLOPPY, unit);
+    return true;   /* known unit (floppy 0-1) */
+}
+
+static const nd_storage_dev g_store_dev = {
+    store_start, store_poll, store_busy, store_info, &g_store
+};
+
+static nd_dma_engine    g_dma_engine;
+static nd_storage_queue g_store_q;
+static nd_floppy_dma    g_floppy;
+
+#endif /* NDM_ENABLE_FAT */
+
+/* ====================================================================== *
+ *  Registry                                                              *
+ * ====================================================================== */
 
 void nd_devices_init(void)
 {
     g_dev_count = 0;
     memset(&g_paper, 0, sizeof g_paper);
 
-    /* Byte seam: the printer PUTs onto this queue, the paper backend drains. */
+    /* Line printer on the char seam. */
     nd_char_queue_init(&g_paper_q, &g_paper_dev);
-
-    /* Line printer, thumbwheel 0 (base 0430, ident 03, level 10). */
     if (nd_lineprinter_init(&g_lp, 0, &g_hal, NULL, &g_paper_q))
-        g_devs[g_dev_count++] = nd_lineprinter_device(&g_lp);
+    {
+        g_devs[g_dev_count].dev      = nd_lineprinter_device(&g_lp);
+        g_devs[g_dev_count].dev_type = LP_DEVCLASS;
+        g_devs[g_dev_count].unit     = g_lp.channel;
+        g_dev_count++;
+    }
+
+#if NDM_ENABLE_FAT
+    /* Floppy DMA controller: virtual ND memory + media-backed storage. */
+    memset(&g_store, 0, sizeof g_store);
+    nd_ndmem_init();
+    nd_dma_engine_init(&g_dma_engine, nd_ndmem_dma_hal(), NULL);
+    nd_storage_queue_init(&g_store_q, &g_store_dev);
+    if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_store_q))
+    {
+        g_devs[g_dev_count].dev      = nd_floppy_dma_device(&g_floppy);
+        g_devs[g_dev_count].dev_type = FLOPPY_DEVCLASS;
+        g_devs[g_dev_count].unit     = 0;
+        g_dev_count++;
+    }
+#endif
 }
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
@@ -144,67 +239,79 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
     if (c == NULL)
         return;
 
-    switch (c->op)
+    for (i = 0; i < g_dev_count; i++)
     {
-    case BUS_IOX_READ:
-        for (i = 0; i < g_dev_count; i++)
+        nd_device *d = g_devs[i].dev;
+
+        switch (c->op)
         {
-            nd_device *d = g_devs[i];
+        case BUS_IOX_READ:
             if (nd_device_claims(d, c->address))
             {
                 r->rdata      = d->vt->read(d, c->address);
                 r->drove_data = true;
-                r->dev_type   = LP_DEVCLASS;   /* Phase A: only the LP        */
-                r->dev_unit   = g_lp.channel;
+                r->dev_type   = g_devs[i].dev_type;
+                r->dev_unit   = g_devs[i].unit;
                 return;
             }
-        }
-        break;
+            break;
 
-    case BUS_IOX_WRITE:
-        for (i = 0; i < g_dev_count; i++)
-        {
-            nd_device *d = g_devs[i];
+        case BUS_IOX_WRITE:
             if (nd_device_claims(d, c->address))
             {
                 d->vt->write(d, c->address, c->wdata);
-                r->dev_type = LP_DEVCLASS;
-                r->dev_unit = g_lp.channel;
+                r->dev_type = g_devs[i].dev_type;
+                r->dev_unit = g_devs[i].unit;
                 return;
             }
-        }
-        break;
+            break;
 
-    case BUS_IDENT:
-        for (i = 0; i < g_dev_count; i++)
+        case BUS_IDENT:
         {
-            nd_device *d = g_devs[i];
             uint16_t code = d->vt->ident(d, c->level);
-            if (code != 0)                     /* first answerer wins          */
+            if (code != 0)                     /* first answerer wins */
             {
                 r->ident_code = code;
-                r->dev_type   = LP_DEVCLASS;
-                r->dev_unit   = g_lp.channel;
+                r->dev_type   = g_devs[i].dev_type;
+                r->dev_unit   = g_devs[i].unit;
                 return;
             }
+            break;
         }
-        break;
 
-    default:
-        break;
+        default:
+            break;
+        }
     }
-    /* No claimant: response stays zeroed (no data, no ident). */
+    /* No claimant: response stays zeroed. */
 }
 
 void nd_devices_tick(void)
 {
     int i;
+
     for (i = 0; i < g_dev_count; i++)
     {
-        nd_device *d = g_devs[i];
-        (void)d->vt->tick(d);          /* updates interrupt_bits + submits TX  */
+        nd_device *d = g_devs[i].dev;
+        (void)d->vt->tick(d);          /* returns int bits; submits any TX */
     }
-    nd_char_queue_tick(&g_paper_q);    /* advance the byte backend one action  */
+    nd_char_queue_tick(&g_paper_q);    /* advance the byte backend one action */
+
+#if NDM_ENABLE_FAT
+    /* Drain the block engines to completion this pass. Every action is a
+     * non-blocking same-tick step, and completion callbacks chain the floppy's
+     * phase machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK), so
+     * we spin until both are idle (bounded against a runaway). */
+    {
+        int guard = 0;
+        while ((!nd_dma_engine_idle(&g_dma_engine) ||
+                !nd_storage_queue_idle(&g_store_q)) && ++guard < 20000)
+        {
+            nd_dma_engine_tick(&g_dma_engine);
+            nd_storage_queue_tick(&g_store_q);
+        }
+    }
+#endif
 }
 
 uint16_t nd_devices_int_bits(void)
@@ -212,6 +319,6 @@ uint16_t nd_devices_int_bits(void)
     uint16_t bits = 0;
     int i;
     for (i = 0; i < g_dev_count; i++)
-        bits |= g_devs[i]->interrupt_bits;
+        bits |= g_devs[i].dev->interrupt_bits;
     return bits;
 }

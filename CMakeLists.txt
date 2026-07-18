@@ -243,6 +243,7 @@ if(NDM_ENABLE_BUSSIM)
     # rides the debug logger, so this pairs with NDM_ENABLE_DEBUG.
     target_sources(ndmodule_core PRIVATE
         src/bus/nd_bus_virtual.c
+        src/bus/nd_ndmem.c
         src/bus/nd_devices.c
         src/bus/nd_busloop.c
     )

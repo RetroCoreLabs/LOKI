@@ -43,6 +43,7 @@
 #if NDM_ENABLE_BUSSIM
 #include "nd_bus_transport.h"   /* virtual-bus harness: inject IOX/IDENT cycles */
 #include "nd_bus_virtual.h"
+#include "nd_ndmem.h"           /* virtual ND memory: mem dump/write + floppytest */
 #endif
 #include "ndm_dbg.h"
 
@@ -1590,6 +1591,93 @@ static void dbg_ident_cmd(const char *args)
     else
         printf("ident: inject queue full\r\n");
 }
+
+/* `mem dump <waddr> [count]` / `mem write <waddr> <val>` - peek/poke the virtual
+ * ND memory (WORD addresses, OCTAL). Used to place a floppy command block and to
+ * verify DMA-transferred data. */
+static void dbg_mem(const char *args)
+{
+    char          verb[8];
+    unsigned long a = 0, v = 0;
+    int           n;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("mem dump <waddr> [count] | mem write <waddr> <val>   (octal)\r\n");
+        return;
+    }
+    n = sscanf(args, "%7s %lo %lo", verb, &a, &v);
+
+    if (n >= 2 && strcasecmp(verb, "dump") == 0)
+    {
+        unsigned long count = (n >= 3) ? v : 8;
+        unsigned long i;
+        for (i = 0; i < count; i++)
+        {
+            if ((i & 7u) == 0)
+                printf("\r\n %06lo:", a + i);
+            printf(" %06o", (unsigned)nd_ndmem_read((uint32_t)(a + i)));
+        }
+        printf("\r\n");
+    }
+    else if (n >= 3 && strcasecmp(verb, "write") == 0)
+    {
+        nd_ndmem_write((uint32_t)a, (uint16_t)v);
+        printf("mem[%06lo] = %06lo\r\n", a, v);
+    }
+    else
+    {
+        printf("mem dump <waddr> [count] | mem write <waddr> <val>   (octal)\r\n");
+    }
+}
+
+#if NDM_ENABLE_FAT
+/* `floppytest [words]` - program a real floppy DMA READ end to end: build a
+ * 12-word command block in ND memory, then inject the IOX writes (pointer +
+ * GO) that launch it. The floppy core fetches the CB by DMA, reads sector 0
+ * from the attached /floppy image via ndm_media, DMAs the data back into ND
+ * memory, writes status, and raises level 11. Verify with `mem dump` + `state`. */
+static void dbg_floppytest(const char *args)
+{
+    const uint32_t CB = 000100;   /* command-block word address (octal 100)  */
+    const uint32_t MT = 001000;   /* data target word address   (octal 1000) */
+    uint32_t       words = 16;
+    bus_cycle      c;
+    uint32_t       i;
+
+    if (args != NULL && args[0] != '\0')
+    {
+        int w = atoi(args);              /* DECIMAL word count (natural units) */
+        if (w >= 1 && w <= 256)
+            words = (uint32_t)w;
+    }
+
+    /* Build the command block (words 0..5 are the request; rest unused). */
+    nd_ndmem_write(CB + 0, 0x0000);          /* READ_DATA, drive 0, format 0  */
+    nd_ndmem_write(CB + 1, 0x0000);          /* LBA sector 0 -> byte pos 0     */
+    nd_ndmem_write(CB + 2, 0x0000);          /* mem addr hi                    */
+    nd_ndmem_write(CB + 3, (uint16_t)MT);    /* mem addr lo (DMA target)       */
+    nd_ndmem_write(CB + 4, 0x8000);          /* bit15 = word-count mode        */
+    nd_ndmem_write(CB + 5, (uint16_t)words); /* word count                     */
+
+    for (i = 0; i < words; i++)              /* clear target so the fill shows */
+        nd_ndmem_write(MT + i, 0);
+
+    /* Program the controller: pointer hi (+5), pointer lo (+7), then GO (+3
+     * = execute bit8 | int-enable bit1). Injected as real IOX write cycles. */
+    memset(&c, 0, sizeof c);
+    c.op = BUS_IOX_WRITE;
+    c.is_write = true;
+    c.address = 001565; c.wdata = (uint16_t)(CB >> 16);     nd_bus_virtual_inject(&c);
+    c.address = 001567; c.wdata = (uint16_t)(CB & 0xFFFF);  nd_bus_virtual_inject(&c);
+    c.address = 001563; c.wdata = 0x0102;                   nd_bus_virtual_inject(&c);
+
+    printf("floppytest: READ %u words, sector 0 -> ND mem %06lo (CB @ %06lo)\r\n",
+           (unsigned)words, (unsigned long)MT, (unsigned long)CB);
+    printf("  verify: 'mem dump %lo %u', 'state' (BINT11), 'ident 11' (-> 021)\r\n",
+           (unsigned long)MT, (unsigned)words);
+}
+#endif /* NDM_ENABLE_FAT */
 #endif /* NDM_ENABLE_BUSSIM */
 
 static void dbg_exit(const char *args)
@@ -1638,6 +1726,10 @@ static void dash_exec(char *line)
 #if NDM_ENABLE_BUSSIM
     else if (strcasecmp(name, "iox") == 0)      dbg_iox(args);
     else if (strcasecmp(name, "ident") == 0)    dbg_ident_cmd(args);
+    else if (strcasecmp(name, "mem") == 0)      dbg_mem(args);
+#if NDM_ENABLE_FAT
+    else if (strcasecmp(name, "floppytest") == 0) dbg_floppytest(args);
+#endif
 #endif
     else
         printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins/log/theme)\r\n",
@@ -1660,6 +1752,10 @@ static const command DEBUG_COMMANDS[] = {
 #if NDM_ENABLE_BUSSIM
     { "iox",     "inject IOX: iox read|write <addr> [val] (octal)", dbg_iox   },
     { "ident",   "inject IDENT: ident <10-13>",                   dbg_ident_cmd },
+    { "mem",     "ND memory: mem dump <waddr> [n] | mem write ...", dbg_mem    },
+#if NDM_ENABLE_FAT
+    { "floppytest", "DMA-read the attached floppy: floppytest [words]", dbg_floppytest },
+#endif
 #endif
     { "set",     "force a bus pin: set <name> <0|1>",             dbg_set     },
     { "int",     "force interrupt: int <10-13> [on|off]",         dbg_int_cmd  },
