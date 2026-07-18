@@ -1,13 +1,18 @@
 # NDModulE — NDFS module (embed norskdata-ndfs) design
 
-**Status: UPSTREAM SEAM DELIVERED — NDModulE glue NOT started (2026-07-18).**
-The block-IO seam this module depends on is DONE in `norskdata-ndfs` on `origin/main`:
-`df58a71` (seam) + `a0f2dc4` (durability/hardening). Pull before integrating. The library no
-longer holds the whole image in RAM — every page goes through a backend vtable behind an 8-slot
-(16 KiB) pinned page cache, so images far larger than PSRAM mount. What remains is the NDModulE
-side: the submodule, the `ndm_ndfs` glue that binds `ndm_media` to the seam, and the `ndfs`
-commands. The integration contract as delivered is §3; the deltas from the original design
-(durability model, concurrency rule, media-API signature) are called out there — READ THEM.
+**Status: ALL PHASES A–E DONE + HARDWARE-VALIDATED (2026-07-19).**
+Integration complete in NDModulE: submodule `lib/norskdata-ndfs` @ `a0f2dc4`, ndfs-c compiled into
+`ndmodule_core` (no stdio backend), and `src/ndfs/ndm_ndfs.c` — the FAT-file write-through backend,
+the controller interlock, and the `ndfs <file>` DOS sub-shell (info / dir / type / copyout / copyin
+/ delete). Validated on a real 1.26 MB floppy AND a **75 MB SMD image** (both open via the block
+seam; SMD `PACK-ONE`, 38400 pages, entered by system 100). The block-IO seam's promise holds: a
+disk far larger than RAM mounts with only a few pages resident, and even the mount metadata fits the
+SRAM heap — so **the PSRAM arena (decision 6) is a safety valve for pathologically full object
+tables, NOT a blocker**; it is deferred until an image's metadata actually exceeds SRAM.
+
+Upstream seam: `df58a71` (seam) + `a0f2dc4` (durability) on `norskdata-ndfs` `origin/main`. The
+integration contract as delivered is §3; deltas from the original design (FAT-file backend,
+write-through, interlock, concurrency) are called out there.
 
 Embed the Norsk Data filesystem library (`norskdata-ndfs`, C) as an OPTIONAL compiled-in module
 so the firmware can inspect and (eventually) fully manage the ND filesystem INSIDE an attached
@@ -242,8 +247,11 @@ for floppy the SRAM heap suffices, so phase A/B need no PSRAM.
 │ E  │ Write support (create/delete/write) - all gated by the §4 live-lock.    │
 └────┴───────────────────────────────────────────────────────────────────────┘
 ```
-Phases A–C are read-only and verifiable now against a real ND floppy image (block IO on the FAT
-file). D/E add the FAT<->NDFS bridge and writes.
+**ALL PHASES DONE + hardware-validated (2026-07-19).** A/B/C on a floppy AND a 75 MB SMD (open via
+block IO, master block VALID, entered/last-system, users, 34 files). D/E on the floppy: copyout
+10240 B -> FAT; copyin+create a 60 B file (dir 34->35, 1 page); delete (35->34) — all write-through
+and reversible. The SMD mount proving a >RAM disk opens with only a few pages resident is the seam's
+headline result.
 
 Console shape **[DECIDED 2026-07-18]**: from DOS mode, `ndfs <file>` opens THAT FAT image and enters
 a per-file ndfs sub-shell (info/dir/type/copy). It refuses a controller-attached file — eject it
@@ -271,9 +279,10 @@ first (§3a). Not a root command; it lives under `dos`, where you're already nav
    just leave the stdio-backend TU empty (no build flag).**
 5. ~~Concurrency of the handle~~ — **RESOLVED (§3c): ndfs handle is core-0-only, single-task; the
    library has no locking and the cache mutates on reads.**
-6. ~~Allocator~~ — **RESOLVED: dedicated PSRAM arena for ndfs from the start (§3f); writes are
-   WRITE-THROUGH `f_write`+`f_sync` (§3b). Same PSRAM budget also enables bigger per-device DMA
-   block buffers later.**
+6. ~~Allocator~~ — **RESOLVED + REVISED by measurement (2026-07-19): the 75 MB SMD image mounts on
+   the SRAM heap (metadata fits — bitmap ~4.8 KB + object table), so ndfs runs on the SRAM heap for
+   now and the dedicated PSRAM arena (§3f) is DEFERRED until an object table actually exceeds SRAM.
+   Writes are WRITE-THROUGH `f_write`+`f_sync` (§3b).**
 7. ~~Console UX~~ — **RESOLVED: `ndfs <file>` from DOS mode enters a per-file sub-shell; REFUSE a
    controller-attached file (eject first) — §3a. Not a root command.**
 8. ~~Media `pos` width~~ — **RESOLVED: keep uint32 / 4 GiB (`page_id` uint32); every real unit fits.
