@@ -34,6 +34,7 @@
 #include "commands.h"           /* Command table + console_enter/exit_mode */
 #include "timekeep.h"           /* tk_get_unix_us - wall clock */
 #include "ndm_settings.h"       /* persist filter + colour across reboot */
+#include "ndm_buscmd.h"         /* reverse channel: force pins / DMA */
 #include "ndm_dbg.h"
 
 #ifndef NDM_DBG_RING_LEN
@@ -81,6 +82,13 @@ static bool           g_inited = false;
 /* Wall-clock mapping, sampled when a view starts: wall_us = mono_us + offset. */
 static int64_t g_wall_offset_us = 0;
 static bool    g_clock_ok = false;
+
+/* Simulated bus state for the reverse command channel (forced pins/irq). While
+ * g_sim_bus is true (no real core-1 bus loop yet) the debug consumer executes
+ * bus commands by re-emitting them as events; the real loop will flip this. */
+static bool     g_sim_bus  = true;
+static uint16_t g_sim_pins = 0;
+static uint8_t  g_sim_irq  = 0;
 
 /* Dashboard log ring (most recent matching events, up to the tallest screen). */
 static ndm_msg g_log[DASH_MAX_LOG];
@@ -144,6 +152,17 @@ static const char *PIN_NAMES[PIN_COUNT] = {
     "BDAP", "OUTIDENT", "BREQ", "INGRANT",
     "BINT10", "BINT11", "BINT12", "BINT13"
 };
+#define PBIT(b) (1u << (b))
+
+/* Parse a pin name (case-insensitive). Returns -1 if unknown. */
+static int pin_from_name(const char *s)
+{
+    int i;
+    for (i = 0; i < PIN_COUNT; i++)
+        if (strcasecmp(s, PIN_NAMES[i]) == 0)
+            return i;
+    return -1;
+}
 
 static const char *dev_name(uint8_t t)
 {
@@ -488,6 +507,68 @@ static void render_dash(void)
     fflush(stdout);
 }
 
+/* SIMULATED bus-command executor. Until the real core-1 bus loop exists, the
+ * debug consumer runs this on each queued command: it maintains a simulated
+ * pin/irq state and re-emits the effect as events, so `set`/`int`/`dma` show up
+ * on the dashboard exactly as a real bus op would. The real loop will instead
+ * drive GPIO/PIO and this function is dropped (g_sim_bus -> false). */
+static void dbg_bus_sim_exec(const ndm_bus_cmd *c)
+{
+    switch (c->type)
+    {
+    case NDM_CMD_SET_PIN:
+    {
+        uint16_t bit = (c->arg8 < PIN_COUNT) ? (uint16_t)(1u << c->arg8) : 0u;
+        if (c->arg16 & 1u) g_sim_pins |= bit;
+        else               g_sim_pins &= (uint16_t)~bit;
+        ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, g_sim_pins);
+        break;
+    }
+    case NDM_CMD_PULSE_INT:
+    {
+        int lvl = c->arg8;
+        if (lvl < 10 || lvl > 13)
+            break;
+        {
+            uint16_t pbit = (uint16_t)(1u << (PIN_BINT10 + (lvl - 10)));
+            uint8_t  ibit = (uint8_t)(1u << (lvl - 10));
+            if (c->arg16 & 1u) { g_sim_pins |= pbit;  g_sim_irq |= ibit; }
+            else               { g_sim_pins &= (uint16_t)~pbit; g_sim_irq &= (uint8_t)~ibit; }
+            ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, g_sim_pins);
+            ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0,
+                         g_sim_irq | ((uint32_t)lvl << 8));
+        }
+        break;
+    }
+    case NDM_CMD_FORCE_DMA:
+    {
+        uint16_t dma = (uint16_t)(g_sim_pins | PBIT(PIN_BREQ) | PBIT(PIN_INGRANT) |
+                                  PBIT(PIN_BMEM) | PBIT(PIN_BAPR));
+        int  words = c->arg16;
+        bool wr    = (c->arg8 & 1u) != 0;
+        int  i;
+        if (words < 1)  words = 1;
+        if (words > 32) words = 32;
+        ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, dma);
+        for (i = 0; i < words; i++)
+            ndm_dbg_emit(wr ? NDM_MSG_DATA_WRITE : NDM_MSG_DATA_READ,
+                         NDM_DEV_SMD, 0, wr ? NDM_F_WRITE : 0,
+                         (c->addr + (uint32_t)i) & 0xFFFFu);
+        ndm_dbg_emit(NDM_MSG_DEV_EVENT, NDM_DEV_SMD, 0, 0, wr ? 2u : 1u);
+        ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, g_sim_pins); /* release */
+        break;
+    }
+    case NDM_CMD_CLEAR:
+        g_sim_pins = 0;
+        g_sim_irq  = 0;
+        ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0, 0);
+        break;
+    default:
+        break;
+    }
+}
+
 static void dbg_consumer_task(void *pv)
 {
     ndm_msg  m;
@@ -498,6 +579,15 @@ static void dbg_consumer_task(void *pv)
     for (;;)
     {
         int n = 0;
+
+        /* Execute any pending reverse-channel bus commands (sim stand-in for
+         * the core-1 bus loop). Real loop: move this drain to core 1. */
+        if (g_sim_bus)
+        {
+            ndm_bus_cmd cmd;
+            while (ndm_buscmd_try_get(&cmd))
+                dbg_bus_sim_exec(&cmd);
+        }
 
         /* Drain even with no sink so the shared state stays current for
          * `state` and the queue never backs up. */
@@ -552,7 +642,6 @@ static void dbg_consumer_task(void *pv)
  * pins animate and the log fills WITHOUT a real bus loop. This is scaffolding
  * to exercise the monitor; it is emitted from core 0 (bypassing the gate) and
  * goes away once the real core-1 bus loop drives NDM_DBG_EMIT for real. */
-#define PBIT(b) (1u << (b))
 
 static void scp(uint16_t state)   /* set absolute pin state, then let it show */
 {
@@ -911,6 +1000,130 @@ static void dbgColour(const char *args)
     printf("colour %s\r\n", g_colour ? "on" : "off");
 }
 
+/* --- reverse channel: force pins / interrupts / DMA -------------------- *
+ * These submit to the bus command queue (ndm_buscmd). While no real bus loop
+ * exists they are executed by the SIM (dbg_bus_sim_exec) and show on the
+ * dashboard; when the core-1 loop lands the SAME commands drive real GPIO. */
+
+static void dbgSet(const char *args)
+{
+    char  buf[48];
+    char *pin, *val;
+    int   p, lvl;
+    ndm_bus_cmd c;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("usage: set <pin> <0|1>   (pins: run 'state' to see names)\r\n");
+        return;
+    }
+    strncpy(buf, args, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    pin = strtok(buf, " \t");
+    val = strtok(NULL, " \t");
+
+    p = (pin != NULL) ? pin_from_name(pin) : -1;
+    if (p < 0)
+    {
+        printf("set: unknown pin '%s'\r\n", (pin != NULL) ? pin : "");
+        return;
+    }
+    lvl = (val != NULL && (val[0] == '1' || strcasecmp(val, "on") == 0)) ? 1 : 0;
+
+    c.type = NDM_CMD_SET_PIN;
+    c.arg8 = (uint8_t)p;
+    c.arg16 = (uint16_t)lvl;
+    c.addr = 0;
+    ndm_buscmd_submit(&c);
+    printf("set %s=%d  [sim]\r\n", PIN_NAMES[p], lvl);
+}
+
+static void dbgIntCmd(const char *args)
+{
+    char  buf[32];
+    char *t1, *t2;
+    int   lvl, on = 1;
+    ndm_bus_cmd c;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("usage: int <10-13> [on|off]\r\n");
+        return;
+    }
+    strncpy(buf, args, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    t1 = strtok(buf, " \t");
+    t2 = strtok(NULL, " \t");
+
+    lvl = (t1 != NULL) ? atoi(t1) : 0;
+    if (lvl < 10 || lvl > 13)
+    {
+        printf("int: level must be 10-13\r\n");
+        return;
+    }
+    if (t2 != NULL && (strcasecmp(t2, "off") == 0 || t2[0] == '0'))
+        on = 0;
+
+    c.type = NDM_CMD_PULSE_INT;
+    c.arg8 = (uint8_t)lvl;
+    c.arg16 = (uint16_t)on;
+    c.addr = 0;
+    ndm_buscmd_submit(&c);
+    printf("int %d %s  [sim]\r\n", lvl, on ? "on" : "off");
+}
+
+static void dbgDma(const char *args)
+{
+    char  buf[48];
+    char *rw, *ad, *wd;
+    bool  wr;
+    uint32_t addr;
+    int   words;
+    ndm_bus_cmd c;
+
+    if (args == NULL || args[0] == '\0')
+    {
+        printf("usage: dma read|write <addr-octal> [words]\r\n");
+        return;
+    }
+    strncpy(buf, args, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    rw = strtok(buf, " \t");
+    ad = strtok(NULL, " \t");
+    wd = strtok(NULL, " \t");
+
+    if (rw == NULL || ad == NULL)
+    {
+        printf("usage: dma read|write <addr-octal> [words]\r\n");
+        return;
+    }
+    wr    = (strcasecmp(rw, "write") == 0);
+    addr  = (uint32_t)strtoul(ad, NULL, 8);
+    words = (wd != NULL) ? atoi(wd) : 4;
+    if (words < 1)  words = 1;
+    if (words > 32) words = 32;
+
+    c.type = NDM_CMD_FORCE_DMA;
+    c.arg8 = wr ? 1u : 0u;
+    c.arg16 = (uint16_t)words;
+    c.addr = addr;
+    ndm_buscmd_submit(&c);
+    printf("dma %s addr %06o words %d  [sim]\r\n", wr ? "write" : "read",
+           (unsigned)addr, words);
+}
+
+static void dbgClearCmd(const char *args)
+{
+    ndm_bus_cmd c;
+    (void)args;
+    c.type = NDM_CMD_CLEAR;
+    c.arg8 = 0;
+    c.arg16 = 0;
+    c.addr = 0;
+    ndm_buscmd_submit(&c);
+    printf("bus: forced pins/irq cleared  [sim]\r\n");
+}
+
 static void dbgExit(const char *args)
 {
     (void)args;
@@ -928,6 +1141,10 @@ static const Command DEBUG_COMMANDS[] = {
     { "dash",    "colour dashboard view (any key stops)",         dbgDash    },
     { "test",    "inject synthetic events then dump [n]",         dbgTest    },
     { "colour",  "colour on|off",                                 dbgColour  },
+    { "set",     "force a bus pin: set <name> <0|1>",             dbgSet     },
+    { "int",     "force interrupt: int <10-13> [on|off]",         dbgIntCmd  },
+    { "dma",     "force DMA: dma read|write <addr8> [words]",     dbgDma     },
+    { "clear",   "clear all forced pins/irq",                     dbgClearCmd},
     { "exit",    "leave debug mode",                              dbgExit    },
 };
 #define DEBUG_COUNT (sizeof(DEBUG_COMMANDS) / sizeof(DEBUG_COMMANDS[0]))
@@ -952,6 +1169,7 @@ void ndm_dbg_init(void)
     memset(DASH_DASHES, '-', DASH_MAX_COLS);   /* dashboard separator source */
     DASH_DASHES[DASH_MAX_COLS] = '\0';
     dbg_settings_load();   /* restore persisted filter + colour, if any */
+    ndm_buscmd_init();     /* reverse command channel (set/int/dma) */
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
     g_inited = true;
 

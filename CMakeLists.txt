@@ -173,6 +173,7 @@ add_library(ndmodule_core STATIC
     src/app/timekeep.c
     src/app/buildinfo.c
     src/app/ndm_settings.c
+    src/bus/ndm_buscmd.c
     ${NDM_HAL_DIR}/bus_hal.c
 )
 
