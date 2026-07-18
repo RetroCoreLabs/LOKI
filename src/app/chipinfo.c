@@ -152,8 +152,8 @@ void chipinfo_print(void)
     printf("\r\n");
 }
 
-/* Console command handler - signature matches the Command table. */
-void handleChip(const char *args)
+/* Console command handler - signature matches the command table. */
+void handle_chip(const char *args)
 {
     (void)args;
     chipinfo_print();

@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 /** Root console command: mount the card and enter DOS mode. */
-void handleDos(const char *args);
+void handle_dos(const char *args);
 
 #ifdef __cplusplus
 }

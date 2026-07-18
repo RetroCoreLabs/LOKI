@@ -157,7 +157,7 @@ static void report_card(void)
 
 /* --- commands ----------------------------------------------------------- */
 
-static void dosDir(const char *args)
+static void dos_dir(const char *args)
 {
     /*
      * STATIC, not on the stack. FILINFO with LFN is ~280 bytes and DIR is not
@@ -249,7 +249,7 @@ static void dosDir(const char *args)
     printf("\r\n  %lu dir(s)\r\n\r\n", dirs);
 }
 
-static void dosCd(const char *args)
+static void dos_cd(const char *args)
 {
     FRESULT fr;
     char cwd[256];
@@ -304,7 +304,7 @@ static bool split2(const char *args, char *a, size_t alen, char *b, size_t blen)
     return true;
 }
 
-static void dosCopy(const char *args)
+static void dos_copy(const char *args)
 {
     char src[128], dst[128];
     FIL fs_in, fs_out;
@@ -367,7 +367,7 @@ static void dosCopy(const char *args)
     }
 }
 
-static void dosRename(const char *args)
+static void dos_rename(const char *args)
 {
     char from[128], to[128];
     FRESULT fr;
@@ -385,7 +385,7 @@ static void dosRename(const char *args)
         printf("%s -> %s\r\n", from, to);
 }
 
-static void dosDelete(const char *args)
+static void dos_delete(const char *args)
 {
     FRESULT fr;
 
@@ -406,7 +406,7 @@ static void dosDelete(const char *args)
     printf("deleted %s\r\n", args);
 }
 
-static void dosType(const char *args)
+static void dos_type(const char *args)
 {
     FIL f;
     FRESULT fr;
@@ -458,7 +458,7 @@ static void dosType(const char *args)
  * first exercised here. A wrong byte count, a hang, or a readback mismatch all
  * point at sd_write_blocks / write_data.
  */
-static void dosSpeed(const char *args)
+static void dos_speed(const char *args)
 {
     const char *name = "IO.DAT";
     FIL f;
@@ -566,7 +566,7 @@ static void dosSpeed(const char *args)
  * sector boundary" from "FatFs directory traversal is broken" - the two
  * candidates for the `dir` runaway.
  */
-static void dosDbg(const char *args)
+static void dos_dbg(const char *args)
 {
     (void)args;
     /* FAT32 root dir physical LBA = database + (dirbase-2)*csize.
@@ -615,7 +615,7 @@ static void dosDbg(const char *args)
     printf("\r\n");
 }
 
-static void dosExit(const char *args)
+static void dos_exit(const char *args)
 {
     (void)args;
 
@@ -627,22 +627,22 @@ static void dosExit(const char *args)
 
 /* The DOS mode table. `help` in commands.c walks whatever table is active,
  * so this needs no help implementation of its own. */
-static const Command DOS_COMMANDS[] = {
-    { "help",   "this list",                          handleHelp },
-    { "dir",    "list directory [path]",              dosDir     },
-    { "cd",     "change directory <path>",            dosCd      },
-    { "copy",   "copy <source> <dest>",               dosCopy    },
-    { "rename", "rename <oldname> <newname>",         dosRename  },
-    { "delete", "delete <file|dir>",                  dosDelete  },
-    { "type",   "print a text file <file>",           dosType    },
-    { "speed",  "throughput test: write+read IO.DAT [MB]", dosSpeed },
-    { "dbg",    "raw dump of root dir sectors (diagnostic)", dosDbg },
-    { "exit",   "unmount and leave dos mode",         dosExit    },
+static const command DOS_COMMANDS[] = {
+    { "help",   "this list",                          handle_help },
+    { "dir",    "list directory [path]",              dos_dir     },
+    { "cd",     "change directory <path>",            dos_cd      },
+    { "copy",   "copy <source> <dest>",               dos_copy    },
+    { "rename", "rename <oldname> <newname>",         dos_rename  },
+    { "delete", "delete <file|dir>",                  dos_delete  },
+    { "type",   "print a text file <file>",           dos_type    },
+    { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed },
+    { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg },
+    { "exit",   "unmount and leave dos mode",         dos_exit    },
 };
 
 #define DOS_COUNT (sizeof(DOS_COMMANDS) / sizeof(DOS_COMMANDS[0]))
 
-void handleDos(const char *args)
+void handle_dos(const char *args)
 {
     FRESULT fr;
 

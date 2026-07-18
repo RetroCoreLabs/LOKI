@@ -66,9 +66,9 @@ bool tk_get_tm(struct tm *out);
 bool tk_get_unix_us(int64_t *out);
 
 /* --- console command handlers (registered in commands.c) --------------- */
-void handleDate(const char *args);     /**< print the date (display only)   */
-void handleTime(const char *args);     /**< print the time (display only)   */
-void handleSetTime(const char *args);  /**< settime YYYY-MM-DD HH:MM:SS      */
+void handle_date(const char *args);     /**< print the date (display only)   */
+void handle_time(const char *args);     /**< print the time (display only)   */
+void handle_set_time(const char *args);  /**< settime YYYY-MM-DD HH:MM:SS      */
 
 #ifdef __cplusplus
 }

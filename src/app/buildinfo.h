@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 /** `build` console command handler. */
-void handleBuild(const char *args);
+void handle_build(const char *args);
 
 #ifdef __cplusplus
 }

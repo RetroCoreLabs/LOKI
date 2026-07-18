@@ -138,7 +138,7 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
  * dump. Leave the mode with `exit`. The filter/state/dump internals are shared
  * so the future `debugw` dashboard is just another render sink.
  */
-void handleDebug(const char *args);
+void handle_debug(const char *args);
 
 #else  /* !NDM_ENABLE_DEBUG - the whole feature compiles out */
 

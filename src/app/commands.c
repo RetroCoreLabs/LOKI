@@ -51,35 +51,35 @@ static uint32_t sram_heap_free(void)
 
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
-static const Command ROOT_COMMANDS[] = {
-    { "help",  "this list",                                      handleHelp  },
-    { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handleChip  },
-    { "build", "build number, modules, compile time",           handleBuild },
-    { "info",  "firmware + FreeRTOS heap/version info",          handleInfo  },
-    { "task",  "list FreeRTOS tasks (core 0 only)",              handleTask  },
-    { "date",    "show current date (set with settime)",         handleDate    },
-    { "time",    "show current time (set with settime)",         handleTime    },
-    { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handleSetTime },
+static const command ROOT_COMMANDS[] = {
+    { "help",  "this list",                                      handle_help  },
+    { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handle_chip  },
+    { "build", "build number, modules, compile time",           handle_build },
+    { "info",  "firmware + FreeRTOS heap/version info",          handle_info  },
+    { "task",  "list FreeRTOS tasks (core 0 only)",              handle_task  },
+    { "date",    "show current date (set with settime)",         handle_date    },
+    { "time",    "show current time (set with settime)",         handle_time    },
+    { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handle_set_time },
 #if NDM_ENABLE_DEBUG
-    { "debug",   "enter bus debug mode (filter/state/dump)",     handleDebug },
+    { "debug",   "enter bus debug mode (filter/state/dump)",     handle_debug },
 #endif
 #if NDM_ENABLE_DOS
     /* The ONE place a build option touches the table. This is the "small
      * tweak" carve-out - selecting a ROW, not selecting a subsystem. The
      * subsystem itself (src/app/dos.c, src/fs/) is chosen by CMake. */
-    { "dos",   "enter FAT filesystem mode (SD card)",            handleDos   },
+    { "dos",   "enter FAT filesystem mode (SD card)",            handle_dos   },
 #endif
-    { "reset", "reboot into BOOTSEL (USB mass storage)",         handleReset },
+    { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };
 
 #define ROOT_COUNT (sizeof(ROOT_COMMANDS) / sizeof(ROOT_COMMANDS[0]))
 
 /* The ACTIVE table. Starts at root; `dos` points it elsewhere. */
-static const Command *g_tbl    = ROOT_COMMANDS;
+static const command *g_tbl    = ROOT_COMMANDS;
 static size_t         g_count  = ROOT_COUNT;
 static const char    *g_prompt = "ndm> ";
 
-void console_enter_mode(const Command *tbl, size_t count, const char *prompt)
+void console_enter_mode(const command *tbl, size_t count, const char *prompt)
 {
     if (tbl == NULL || count == 0)
         return;
@@ -105,7 +105,7 @@ bool console_in_mode(void)
     return (g_tbl != ROOT_COMMANDS);
 }
 
-void handleHelp(const char *args)
+void handle_help(const char *args)
 {
     (void)args;
 
@@ -121,7 +121,7 @@ void handleHelp(const char *args)
     printf("\r\n");
 }
 
-void handleInfo(const char *args)
+void handle_info(const char *args)
 {
     (void)args;
 
@@ -177,7 +177,7 @@ void handleInfo(const char *args)
     printf("\r\n");
 }
 
-void handleTask(const char *args)
+void handle_task(const char *args)
 {
     (void)args;
 
@@ -196,7 +196,7 @@ void handleTask(const char *args)
     printf("core 1: bare-metal bus loop (not scheduled)\r\n\r\n");
 }
 
-void handleReset(const char *args)
+void handle_reset(const char *args)
 {
     (void)args;
     printf("\r\nRebooting into BOOTSEL...\r\n");
@@ -204,7 +204,7 @@ void handleReset(const char *args)
     reset_usb_boot(0, 0);
 }
 
-void processCommand(char *input)
+void process_command(char *input)
 {
     char *name;
     char *args;

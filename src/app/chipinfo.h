@@ -17,8 +17,8 @@ extern "C" {
 /** Print chip / build / clock info to stdout (USB CDC console). */
 void chipinfo_print(void);
 
-/** Console command handler ("chip"). Signature matches the Command table. */
-void handleChip(const char *args);
+/** Console command handler ("chip"). Signature matches the command table. */
+void handle_chip(const char *args);
 
 #ifdef __cplusplus
 }

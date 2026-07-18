@@ -66,7 +66,7 @@ static void consoleTask(void *pvParameters)
             printf("\r\n");
             line[len] = '\0';
             if (len > 0)
-                processCommand(line);
+                process_command(line);
             len = 0;
             showPrompt();
             continue;

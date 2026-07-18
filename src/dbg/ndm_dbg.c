@@ -31,7 +31,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include "commands.h"           /* Command table + console_enter/exit_mode */
+#include "commands.h"           /* command table + console_enter/exit_mode */
 #include "timekeep.h"           /* tk_get_unix_us - wall clock */
 #include "ndm_settings.h"       /* persist filter + colour across reboot */
 #include "ndm_buscmd.h"         /* reverse channel: force pins / DMA */
@@ -120,8 +120,8 @@ typedef struct
     int16_t dev_type;   /* ndm_dev_class or -1 */
     int16_t dev_unit;   /* unit or -1          */
     int16_t msg_type;   /* ndm_msg_type or -1  */
-} dbg_filter;
-static dbg_filter g_filter = { false, -1, -1, -1 };
+} dbg_filter_cfg;
+static dbg_filter_cfg g_filter = { false, -1, -1, -1 };
 
 /* Device-class → short name. Keep in lockstep with ndm_dev_class (ndm_dbg.h). */
 static const char *DEV_NAMES[NDM_DEV_COUNT] = {
@@ -1023,7 +1023,7 @@ static void dbg_settings_load(void)
  *  DEBUG MODE (console sub-shell)                                         *
  * ====================================================================== */
 
-static void dbgFilters(const char *args)
+static void dbg_filters(const char *args)
 {
     (void)args;
     if (!g_filter.on)
@@ -1040,15 +1040,15 @@ static void dbgFilters(const char *args)
 
 /* `filter` - REPLACES the filter. Tokens (any order): device name, message
  * name, or a number = unit. `filter` shows; `filter clear` removes it. */
-static void dbgFilter(const char *args)
+static void dbg_filter(const char *args)
 {
     char buf[80];
     char *tok;
-    dbg_filter f = { false, -1, -1, -1 };
+    dbg_filter_cfg f = { false, -1, -1, -1 };
 
     if (args == NULL || args[0] == '\0' || strcasecmp(args, "show") == 0)
     {
-        dbgFilters(NULL);
+        dbg_filters(NULL);
         return;
     }
     if (strcasecmp(args, "clear") == 0 || strcasecmp(args, "none") == 0 ||
@@ -1083,10 +1083,10 @@ static void dbgFilter(const char *args)
     f.on = (f.dev_type >= 0 || f.dev_unit >= 0 || f.msg_type >= 0);
     g_filter = f;
     dbg_settings_save();
-    dbgFilters(NULL);
+    dbg_filters(NULL);
 }
 
-static void dbgState(const char *args)
+static void dbg_state(const char *args)
 {
     ndm_dbg_state s;
     (void)args;
@@ -1109,13 +1109,13 @@ static void dbgState(const char *args)
            g_log_pins ? "on" : "off");
 }
 
-static void dbgDump(const char *args)
+static void dbg_dump(const char *args)
 {
     (void)args;
     dbg_run_view(SINK_STREAM, 0);
 }
 
-static void dbgDash(const char *args)
+static void dbg_dash(const char *args)
 {
     (void)args;
     dbg_run_view(SINK_DASH, 0);
@@ -1123,7 +1123,7 @@ static void dbgDash(const char *args)
 
 /* `scenario` - no arg lists the demo scenarios; `scenario <n>` drops into the
  * dashboard and fires scenario n so you watch it live. */
-static void dbgScenario(const char *args)
+static void dbg_scenario_cmd(const char *args)
 {
     int n;
     if (args == NULL || args[0] == '\0')
@@ -1143,7 +1143,7 @@ static void dbgScenario(const char *args)
     dbg_run_view(SINK_DASH, n);
 }
 
-static void dbgTest(const char *args)
+static void dbg_test(const char *args)
 {
     uint32_t nn = 12;
     if (args != NULL && args[0] != '\0')
@@ -1165,7 +1165,7 @@ static void dbgTest(const char *args)
     printf("\r\n--- stopped ---\r\n");
 }
 
-static void dbgColour(const char *args)
+static void dbg_colour(const char *args)
 {
     if (args != NULL && strcasecmp(args, "off") == 0)
         g_colour = false;
@@ -1175,7 +1175,7 @@ static void dbgColour(const char *args)
     printf("colour %s\r\n", g_colour ? "on" : "off");
 }
 
-static void dbgLogPins(const char *args)
+static void dbg_log_pins(const char *args)
 {
     if (args != NULL && strcasecmp(args, "on") == 0)
         g_log_pins = true;
@@ -1192,7 +1192,7 @@ static void dbgLogPins(const char *args)
  * exists they are executed by the SIM (dbg_bus_sim_exec) and show on the
  * dashboard; when the core-1 loop lands the SAME commands drive real GPIO. */
 
-static void dbgSet(const char *args)
+static void dbg_set(const char *args)
 {
     char  buf[48];
     char *pin, *val;
@@ -1225,7 +1225,7 @@ static void dbgSet(const char *args)
     printf("set %s=%d  [sim]\r\n", PIN_NAMES[p], lvl);
 }
 
-static void dbgIntCmd(const char *args)
+static void dbg_int_cmd(const char *args)
 {
     char  buf[32];
     char *t1, *t2;
@@ -1259,7 +1259,7 @@ static void dbgIntCmd(const char *args)
     printf("int %d %s  [sim]\r\n", lvl, on ? "on" : "off");
 }
 
-static void dbgDma(const char *args)
+static void dbg_dma(const char *args)
 {
     char  buf[48];
     char *rw, *ad, *wd;
@@ -1299,7 +1299,7 @@ static void dbgDma(const char *args)
            (unsigned)addr, words);
 }
 
-static void dbgClearCmd(const char *args)
+static void dbg_clear_cmd(const char *args)
 {
     ndm_bus_cmd c;
     (void)args;
@@ -1311,7 +1311,7 @@ static void dbgClearCmd(const char *args)
     printf("bus: forced pins/irq cleared  [sim]\r\n");
 }
 
-static void dbgExit(const char *args)
+static void dbg_exit(const char *args)
 {
     (void)args;
     g_dbg_active = 0;
@@ -1343,39 +1343,39 @@ static void dash_exec(char *line)
         args = line + strlen(line);
     }
 
-    if      (strcasecmp(name, "set") == 0)      dbgSet(args);
-    else if (strcasecmp(name, "int") == 0)      dbgIntCmd(args);
-    else if (strcasecmp(name, "dma") == 0)      dbgDma(args);
-    else if (strcasecmp(name, "clear") == 0)    dbgClearCmd(args);
+    if      (strcasecmp(name, "set") == 0)      dbg_set(args);
+    else if (strcasecmp(name, "int") == 0)      dbg_int_cmd(args);
+    else if (strcasecmp(name, "dma") == 0)      dbg_dma(args);
+    else if (strcasecmp(name, "clear") == 0)    dbg_clear_cmd(args);
     else if (strcasecmp(name, "scenario") == 0) { int n = (args[0] ? atoi(args) : 0);
                                                   if (n >= 1 && n <= 9) dbg_scenario(n); }
-    else if (strcasecmp(name, "filter") == 0)   dbgFilter(args);
-    else if (strcasecmp(name, "colour") == 0)   dbgColour(args);
-    else if (strcasecmp(name, "logpins") == 0)  dbgLogPins(args);
+    else if (strcasecmp(name, "filter") == 0)   dbg_filter(args);
+    else if (strcasecmp(name, "colour") == 0)   dbg_colour(args);
+    else if (strcasecmp(name, "logpins") == 0)  dbg_log_pins(args);
     else
         printf("? '%s'  (set/int/dma/clear/scenario/filter/colour/logpins)\r\n", name);
 }
 
-static const Command DEBUG_COMMANDS[] = {
-    { "help",    "this list",                                     handleHelp },
-    { "filter",  "set filter: filter [dev] [unit] [msg] | clear", dbgFilter  },
-    { "filters", "show the current filter",                       dbgFilters },
-    { "state",   "show current bus state (last addr/data/irq)",   dbgState   },
-    { "dump",    "stream matching events (any key stops)",        dbgDump    },
-    { "dash",    "colour dashboard (1-9 demo, : cmd, q quit)",    dbgDash    },
-    { "scenario","list demo scenarios | scenario <1-9> to run",   dbgScenario},
-    { "test",    "inject synthetic events then dump [n]",         dbgTest    },
-    { "colour",  "colour on|off",                                 dbgColour  },
-    { "logpins", "on|off - log pin/irq changes (default off)",    dbgLogPins },
-    { "set",     "force a bus pin: set <name> <0|1>",             dbgSet     },
-    { "int",     "force interrupt: int <10-13> [on|off]",         dbgIntCmd  },
-    { "dma",     "force DMA: dma read|write <addr8> [words]",     dbgDma     },
-    { "clear",   "clear all forced pins/irq",                     dbgClearCmd},
-    { "exit",    "leave debug mode",                              dbgExit    },
+static const command DEBUG_COMMANDS[] = {
+    { "help",    "this list",                                     handle_help },
+    { "filter",  "set filter: filter [dev] [unit] [msg] | clear", dbg_filter  },
+    { "filters", "show the current filter",                       dbg_filters },
+    { "state",   "show current bus state (last addr/data/irq)",   dbg_state   },
+    { "dump",    "stream matching events (any key stops)",        dbg_dump    },
+    { "dash",    "colour dashboard (1-9 demo, : cmd, q quit)",    dbg_dash    },
+    { "scenario","list demo scenarios | scenario <1-9> to run",   dbg_scenario_cmd},
+    { "test",    "inject synthetic events then dump [n]",         dbg_test    },
+    { "colour",  "colour on|off",                                 dbg_colour  },
+    { "logpins", "on|off - log pin/irq changes (default off)",    dbg_log_pins },
+    { "set",     "force a bus pin: set <name> <0|1>",             dbg_set     },
+    { "int",     "force interrupt: int <10-13> [on|off]",         dbg_int_cmd  },
+    { "dma",     "force DMA: dma read|write <addr8> [words]",     dbg_dma     },
+    { "clear",   "clear all forced pins/irq",                     dbg_clear_cmd},
+    { "exit",    "leave debug mode",                              dbg_exit    },
 };
 #define DEBUG_COUNT (sizeof(DEBUG_COMMANDS) / sizeof(DEBUG_COMMANDS[0]))
 
-void handleDebug(const char *args)
+void handle_debug(const char *args)
 {
     (void)args;
     console_enter_mode(DEBUG_COMMANDS, DEBUG_COUNT, "debug> ");

@@ -1,7 +1,7 @@
 /**************************************************************************
 ** CONSOLE COMMAND TABLE + MODES                                         **
 **                                                                       **
-** The Command/CommandHandler pattern is taken verbatim from the working **
+** The command/command_handler pattern is taken verbatim from the working **
 ** RC422Dev HDLC bridge (src/commands.h) - clean, extensible, already    **
 ** proven on hardware. Reused, not reinvented.                           **
 **                                                                       **
@@ -24,18 +24,18 @@ extern "C" {
 #endif
 
 /** Handler for one console command. `args` is everything after the name. */
-typedef void (*CommandHandler)(const char *args);
+typedef void (*command_handler)(const char *args);
 
 /** One row of a command table. */
-typedef struct Command
+typedef struct command
 {
     const char    *name;      /**< what the user types                      */
     const char    *helpText;  /**< one line, shown by `help`                */
-    CommandHandler handler;   /**< invoked with the argument tail           */
-} Command;
+    command_handler handler;   /**< invoked with the argument tail           */
+} command;
 
 /** Parse one input line and dispatch against the ACTIVE table. */
-void processCommand(char *input);
+void process_command(char *input);
 
 /**
  * Switch the console to a different command table (enter a mode).
@@ -43,7 +43,7 @@ void processCommand(char *input);
  * @param count  rows in tbl
  * @param prompt prompt to show, e.g. "dos> "
  */
-void console_enter_mode(const Command *tbl, size_t count, const char *prompt);
+void console_enter_mode(const command *tbl, size_t count, const char *prompt);
 
 /** Return to the root command table. */
 void console_exit_mode(void);
@@ -55,10 +55,10 @@ const char *console_prompt(void);
 bool console_in_mode(void);
 
 /* Root handlers. `chip` is in chipinfo.c, `dos` in dos.c. */
-void handleHelp(const char *args);
-void handleInfo(const char *args);
-void handleTask(const char *args);
-void handleReset(const char *args);
+void handle_help(const char *args);
+void handle_info(const char *args);
+void handle_task(const char *args);
+void handle_reset(const char *args);
 
 #ifdef __cplusplus
 }

@@ -15,7 +15,7 @@
 #include "ndm_build_info.h"    /* generated: NDM_VERSION_STR / GIT_REV / BUILD_TS */
 #include "buildinfo.h"
 
-void handleBuild(const char *args)
+void handle_build(const char *args)
 {
     (void)args;
 

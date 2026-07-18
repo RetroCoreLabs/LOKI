@@ -73,7 +73,7 @@ bool tk_get_unix_us(int64_t *out)
 
 /* --- console commands -------------------------------------------------- */
 
-void handleDate(const char *args)
+void handle_date(const char *args)
 {
     struct tm tm;
 
@@ -96,7 +96,7 @@ void handleDate(const char *args)
            tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
 }
 
-void handleTime(const char *args)
+void handle_time(const char *args)
 {
     struct tm tm;
 
@@ -115,7 +115,7 @@ void handleTime(const char *args)
     printf("%02d:%02d:%02d\r\n", tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
-void handleSetTime(const char *args)
+void handle_set_time(const char *args)
 {
     int year, mon, mday, hour, min, sec;
     struct tm tm;
