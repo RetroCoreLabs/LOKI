@@ -33,6 +33,9 @@ bool nd_bus_virtual_inject(const bus_cycle *c);
 /** The transport vtable (sample/drive) for the bus loop to run. */
 const nd_bus_transport *nd_bus_virtual_get(void);
 
+/** Diagnostic: number of injected cycles still pending in the queue. */
+unsigned nd_bus_virtual_level(void);
+
 #ifdef __cplusplus
 }
 #endif

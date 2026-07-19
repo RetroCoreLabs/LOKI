@@ -261,6 +261,44 @@ No new observability work - the debug logger is the scope.
 
 Phases A-C need no hardware beyond the board and are fully checkable now.
 
+### Phase D status: DONE (validated on hardware, 2026-07-19)
+
+The sample->dispatch->drive->tick loop runs bare-metal on core 1
+(`multicore_launch_core1_with_stack`), launched from the core-0 service task
+AFTER the scheduler is up (launching before it races the FreeRTOS SMP core
+bring-up and core 1 never runs). Cross-core plumbing:
+
+- **All core0<->core1 channels are lock-free SPSC rings (`nd_spsc.h`), NOT pico
+  `queue_t`.** This is mandated by `include/FreeRTOSConfig.h`. `queue_t` takes a
+  hardware spinlock + `save_and_disable_interrupts()` on every add/remove; on
+  the core-1 hot path that both blows the 100 ns IDENT budget AND deadlocks
+  against core 0's queue/FreeRTOS spinlocks. The deadlock was observed live:
+  the first Phase-D build (queue_t inject ring) never delivered a single cycle
+  to core 1 (`sampled` stuck at 0); switching to `nd_spsc` fixed it instantly.
+  Channels: inject (0->1), char-out + storage-req (1->0), storage-rsp (0->1),
+  and the `ndm_dbg` event pipe for CORE-1 emits (1->0, branched on
+  `get_core_num()`; core-0 emits keep the local `queue_t`, which is now
+  single-core and safe).
+- **Core 1 NEVER calls FreeRTOS, FatFs/SD, printf/newlib, or malloc.** Storage
+  (`ndm_media_read/write`) and printed characters marshal to core 0 via
+  `nd_core1_bridge`; the core-0 service task does the actual I/O.
+
+Validated: `iox write` injects reach core 1 (`sampled` advances), the LP char
+bridge prints `[LP]`, IDENT/IRQ round-trips log, and `floppytest` DMA pulls real
+sector data across the storage bridge - all with the loop on core 1.
+
+**OPEN (tracked): a core-1 wedge whose root cause is not yet identified.** With
+`g_core1_stack` at 4 KB, core 1 would lock up (heartbeat frozen) mid-session,
+faulting on a trivial vtable call (`floppy_tick`, which is just
+`return interrupt_bits`) - the signature of a corrupted `.bss`/vtable, i.e.
+memory corruption, NOT a hang. Enlarging the stack to 16 KB + relocating it made
+core 1 rock-solid under heavy stress (115+ injects, DMA, IRQ path). BUT the
+stack canary shows only ~208 bytes of core-1 stack are ever used, so this was
+NOT stack-depth overflow - the enlargement merely moved core 1's stack away from
+whatever writes out of bounds near the old address. A canary at the stack bottom
+(`nd_busloop_core1_stack_free_words()`, shown in `info`) is the live tripwire.
+Finding the real out-of-bounds writer is a follow-up.
+
 ---
 
 ## 9. RTL-equivalence tie-in

@@ -20,6 +20,21 @@ extern "C" {
 /** Construct the virtual transport + device registry and start the loop task. */
 void nd_busloop_start(void);
 
+/** Core-1 loop-iteration counter (diagnostic): read from core 0 to confirm the
+ *  bare-metal bus loop is actually running. A value that never changes means
+ *  core 1 did not launch. */
+uint32_t nd_busloop_core1_heartbeat(void);
+
+/** Count of cycles core 1 has pulled from the inject queue (diagnostic). */
+uint32_t nd_busloop_core1_sampled(void);
+
+/** Coarse stage code of the core-1 loop (wedge locator). See nd_busloop.c. */
+uint32_t nd_busloop_core1_stage(void);
+
+/** Free (canary-intact) words at the bottom of the core-1 stack. 0 == the stack
+ *  overflowed. Compare against the stack size to get high-water usage. */
+uint32_t nd_busloop_core1_stack_free_words(void);
+
 #ifdef __cplusplus
 }
 #endif

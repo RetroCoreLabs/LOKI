@@ -18,6 +18,11 @@
 #include "commands.h"
 #include "chipinfo.h"
 
+#if NDM_ENABLE_BUSSIM
+#include "nd_terminal_backend.h"   /* connect-mode: route keys to a terminal line */
+#define TERM_DETACH_KEY 0x1C       /* Ctrl-\ (FS) - returns from a connected line  */
+#endif
+
 #define LINE_MAX 128
 
 static void showPrompt(void)
@@ -74,6 +79,39 @@ static void consoleTask(void *pvParameters)
     {
         /* Non-blocking: this task must not hog core 0 waiting on a key. */
         int c = getchar_timeout_us(0);
+
+#if NDM_ENABLE_BUSSIM
+        /* CONNECT MODE: while the console is attached to a terminal line, the
+         * line editor is bypassed entirely. Each key is delivered to that line's
+         * receiver (the bus service task prints the line's transmit separately),
+         * and Ctrl-\ detaches. Local echo is on so the operator sees their
+         * typing - there is no ND CPU to echo it back yet. */
+        {
+            int line = nd_terminal_backend_connected();
+            if (line >= 0)
+            {
+                if (c == PICO_ERROR_TIMEOUT)
+                {
+                    /* Idle: shorter nap than the command loop - the connected
+                     * line's transmit should feel responsive. */
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                    continue;
+                }
+                if (c == TERM_DETACH_KEY)
+                {
+                    nd_terminal_backend_connect(-1);
+                    printf("\r\n-- detached from terminal %d --\r\n", line + 1);
+                    len = 0;                 /* drop any half-typed command line */
+                    showPrompt();
+                    continue;
+                }
+                nd_terminal_backend_rx_push((uint8_t)line, (uint8_t)c);
+                putchar(c);                  /* local echo */
+                fflush(stdout);
+                continue;
+            }
+        }
+#endif
 
         if (c == PICO_ERROR_TIMEOUT)
         {

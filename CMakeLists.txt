@@ -250,6 +250,8 @@ if(NDM_ENABLE_BUSSIM)
     target_sources(ndmodule_core PRIVATE
         src/bus/nd_bus_virtual.c
         src/bus/nd_ndmem.c
+        src/bus/nd_core1_bridge.c        # Phase D: core-1<->core-0 storage+char bridge
+        src/bus/nd_terminal_backend.c    # console-multiplexed terminal rx/tx bridge
         src/bus/nd_devices.c
         src/bus/nd_busloop.c
     )

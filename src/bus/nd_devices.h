@@ -35,6 +35,9 @@ void nd_devices_tick(void);
 /** Aggregated interrupt state: bit N set = level N asserted across all devices. */
 uint16_t nd_devices_int_bits(void);
 
+/** Sub-stage code of nd_devices_tick() (wedge locator). See nd_devices.c. */
+uint32_t nd_devices_tick_stage(void);
+
 #ifdef __cplusplus
 }
 #endif

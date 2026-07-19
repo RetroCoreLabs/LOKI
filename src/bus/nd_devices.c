@@ -25,7 +25,10 @@
 #include "nd_char.h"
 #include "nd_bus_hal.h"
 #include "nd_lineprinter.h"
+#include "nd_terminal.h"             /* async terminal core (rx L12 / tx L10) */
+#include "nd_terminal_backend.h"     /* console-multiplexed rx/tx bridge (core 0) */
 #include "nd_devices.h"
+#include "nd_core1_bridge.h"   /* char-out + storage marshalled to core 0 (Phase D) */
 
 #if NDM_ENABLE_FAT
 #include "nd_dma.h"
@@ -39,9 +42,11 @@
 #include "ndm_dbg.h"
 #define LP_DEVCLASS      NDM_DEV_LINEPRINTER
 #define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
+#define TERM_DEVCLASS    NDM_DEV_TERMINAL
 #else
 #define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
 #define FLOPPY_DEVCLASS  1u
+#define TERM_DEVCLASS    4u
 #endif
 
 #define ND_MAX_DEVICES 8
@@ -56,6 +61,19 @@ typedef struct
 
 static dev_entry g_devs[ND_MAX_DEVICES];
 static int       g_dev_count = 0;
+
+/* WEDGE LOCATOR sub-stage for nd_devices_tick(): which step core 1 is in.
+ * Read via nd_devices_tick_stage() when the heartbeat freezes. Encoded:
+ *   1000+i = ticking device i's vtable       1100 = paper char queue tick
+ *   1200   = terminal char queue tick        1300 = DMA drain loop
+ *   1400   = storage queue tick              1999 = tick returning */
+static volatile uint32_t g_dev_stage = 0;
+#define DEV_STAGE(n) (g_dev_stage = (uint32_t)(n))
+
+uint32_t nd_devices_tick_stage(void)
+{
+    return g_dev_stage;
+}
 
 /* ====================================================================== *
  *  Line printer + its "paper" character backend                          *
@@ -92,9 +110,9 @@ static bool paper_poll(void *ctx, nd_char_request *req)
         ndm_dbg_emit(NDM_MSG_DEV_EVENT, LP_DEVCLASS, req->channel, 0,
                      (uint32_t)req->value);
 #endif
-        printf("[LP] print '%c' (0%03o)\r\n",
-               (req->value >= 32 && req->value < 127) ? (char)req->value : '.',
-               (unsigned)req->value);
+        /* Runs on core 1 (Phase D): NO printf here. Hand the byte to core 0,
+         * which prints it (nd_core1_bridge_service). */
+        nd_core1_bridge_char_out(LP_DEVCLASS, req->channel, req->value);
         req->error = false;
     }
     else
@@ -131,64 +149,24 @@ static nd_char_queue  g_paper_q;
 static nd_lineprinter g_lp;
 
 /* ====================================================================== *
+ *  Terminals (console 0300 + group lines 0310/0320/0330)                 *
+ * ====================================================================== *
+ * All NDM_TERM_LINES terminals share ONE nd_char_queue backed by the      *
+ * console-multiplexed backend. Each line gets a distinct channel (0..N-1)  *
+ * from its thumbwheel (see the decode note below). */
+static nd_char_queue g_term_q;
+static nd_terminal   g_terms[NDM_TERM_LINES];
+
+/* ====================================================================== *
  *  Floppy DMA controller + its storage backend (FAT only)                *
  * ====================================================================== */
 
 #if NDM_ENABLE_FAT
 
-/* nd_storage backend over the media manager: block read/write hit the
- * attached /floppy image; info reports attach/size/ro. Same-tick completion
- * (the media manager's f_read/f_write is synchronous on core 0). */
-typedef struct { bool busy; } store_ctx;
-static store_ctx g_store;
-
-static bool store_start(void *ctx, nd_storage_request *req)
-{
-    store_ctx *s = (store_ctx *)ctx;
-    (void)req;
-    if (s->busy)
-        return false;
-    s->busy = true;
-    return true;
-}
-
-static bool store_poll(void *ctx, nd_storage_request *req)
-{
-    store_ctx *s = (store_ctx *)ctx;
-    bool ok;
-
-    if (req->op == ND_STORAGE_READ_BLOCK)
-        ok = ndm_media_read(NDM_CTRL_FLOPPY, req->unit,
-                            (uint32_t)req->position, req->buffer, req->byte_count);
-    else
-        ok = ndm_media_write(NDM_CTRL_FLOPPY, req->unit,
-                             (uint32_t)req->position, req->buffer, req->byte_count);
-
-    req->error  = !ok;
-    req->result = ok ? (int32_t)req->byte_count : 0;
-    req->done   = true;
-    s->busy     = false;
-    return true;
-}
-
-static bool store_busy(void *ctx)
-{
-    return ((store_ctx *)ctx)->busy;
-}
-
-static bool store_info(void *ctx, uint8_t unit,
-                       uint64_t *out_size, bool *out_ro, bool *out_attached)
-{
-    (void)ctx;
-    if (out_size)     *out_size     = (uint64_t)ndm_media_size(NDM_CTRL_FLOPPY, unit);
-    if (out_ro)       *out_ro       = ndm_media_readonly(NDM_CTRL_FLOPPY, unit);
-    if (out_attached) *out_attached = ndm_media_present(NDM_CTRL_FLOPPY, unit);
-    return true;   /* known unit (floppy 0-1) */
-}
-
-static const nd_storage_dev g_store_dev = {
-    store_start, store_poll, store_busy, store_info, &g_store
-};
+/* The nd_storage backend is the CROSS-CORE BRIDGE (nd_core1_bridge): the floppy
+ * runs on core 1, but ndm_media_read/write are FatFs/SD = core 0 only, so
+ * start/poll marshal the block op to a core-0 service. (info() = SRAM-only
+ * ndm_media lookups, so it stays synchronous - handled inside the bridge.) */
 
 static nd_dma_engine    g_dma_engine;
 static nd_storage_queue g_store_q;
@@ -215,12 +193,34 @@ void nd_devices_init(void)
         g_dev_count++;
     }
 
+    /* Terminals on their own shared char seam, backed by the console bridge.
+     * Thumbwheel decode (nd_terminal.c): tw 0 AND 1 both map to table index 0
+     * (base 0300, ident 01); tw 2->0310(05), tw 3->0320(06), tw 4->0330(07).
+     * So thumbwheels 1..NDM_TERM_LINES give channels 0..NDM_TERM_LINES-1 at
+     * consecutive bases. The core sets t->channel = table index, so the backend
+     * rx rings line up with the console line numbers 1..N shown to the user. */
+    nd_terminal_backend_init();
+    nd_char_queue_init(&g_term_q, nd_terminal_backend_dev());
+    {
+        int i;
+        for (i = 0; i < NDM_TERM_LINES && g_dev_count < ND_MAX_DEVICES; i++)
+        {
+            uint8_t tw = (uint8_t)(i + 1);   /* tw 1->ch0, 2->ch1, 3->ch2, ... */
+            if (nd_terminal_init(&g_terms[i], tw, &g_hal, NULL, &g_term_q))
+            {
+                g_devs[g_dev_count].dev      = nd_terminal_device(&g_terms[i]);
+                g_devs[g_dev_count].dev_type = TERM_DEVCLASS;
+                g_devs[g_dev_count].unit     = g_terms[i].channel;
+                g_dev_count++;
+            }
+        }
+    }
+
 #if NDM_ENABLE_FAT
-    /* Floppy DMA controller: virtual ND memory + media-backed storage. */
-    memset(&g_store, 0, sizeof g_store);
+    /* Floppy DMA controller: virtual ND memory + cross-core storage bridge. */
     nd_ndmem_init();
     nd_dma_engine_init(&g_dma_engine, nd_ndmem_dma_hal(), NULL);
-    nd_storage_queue_init(&g_store_q, &g_store_dev);
+    nd_storage_queue_init(&g_store_q, nd_core1_bridge_storage_dev());
     if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_store_q))
     {
         g_devs[g_dev_count].dev      = nd_floppy_dma_device(&g_floppy);
@@ -293,25 +293,31 @@ void nd_devices_tick(void)
     for (i = 0; i < g_dev_count; i++)
     {
         nd_device *d = g_devs[i].dev;
+        DEV_STAGE(1000 + i);
         (void)d->vt->tick(d);          /* returns int bits; submits any TX */
     }
-    nd_char_queue_tick(&g_paper_q);    /* advance the byte backend one action */
+    DEV_STAGE(1100);
+    nd_char_queue_tick(&g_paper_q);    /* advance the line-printer byte backend */
+    DEV_STAGE(1200);
+    nd_char_queue_tick(&g_term_q);     /* advance the terminal rx/tx byte backend */
 
 #if NDM_ENABLE_FAT
-    /* Drain the block engines to completion this pass. Every action is a
-     * non-blocking same-tick step, and completion callbacks chain the floppy's
-     * phase machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK), so
-     * we spin until both are idle (bounded against a runaway). */
+    /* DMA is SRAM (nd_ndmem) and completes same-tick, so drain it fully this
+     * pass. STORAGE is now ASYNC across cores (the bridge marshals to core 0),
+     * so it does NOT complete same-tick - advance it ONE step and let the tight
+     * core-1 loop finish the transfer over subsequent passes. The floppy phase
+     * machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK) chains via
+     * completion callbacks either way. */
     {
         int guard = 0;
-        while ((!nd_dma_engine_idle(&g_dma_engine) ||
-                !nd_storage_queue_idle(&g_store_q)) && ++guard < 20000)
-        {
+        DEV_STAGE(1300);
+        while (!nd_dma_engine_idle(&g_dma_engine) && ++guard < 4096)
             nd_dma_engine_tick(&g_dma_engine);
-            nd_storage_queue_tick(&g_store_q);
-        }
     }
+    DEV_STAGE(1400);
+    nd_storage_queue_tick(&g_store_q);
 #endif
+    DEV_STAGE(1999);
 }
 
 uint16_t nd_devices_int_bits(void)

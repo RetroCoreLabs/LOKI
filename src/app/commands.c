@@ -53,6 +53,17 @@ static uint32_t sram_heap_free(void)
 #include "floppy_cmd.h"       /* `floppy` image-swap sub-shell */
 #endif
 
+#if NDM_ENABLE_BUSSIM
+#include <stdlib.h>           /* atoi - parse the connect line number */
+#include "nd_busloop.h"       /* core-1 heartbeat, shown in `info` */
+#include "nd_devices.h"       /* core-1 tick sub-stage (wedge locator) */
+#include "nd_bus_virtual.h"   /* inject-queue level */
+#include "nd_terminal_backend.h" /* connect the console to a terminal line */
+
+/* Forward decl: defined after handle_reset, referenced in the ROOT table. */
+static void handle_connect(const char *args);
+#endif
+
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
 static const command ROOT_COMMANDS[] = {
@@ -75,6 +86,9 @@ static const command ROOT_COMMANDS[] = {
 #endif
 #if NDM_ENABLE_FAT
     { "floppy","swap floppy images (list/attach/eject)",         handle_floppy },
+#endif
+#if NDM_ENABLE_BUSSIM
+    { "connect","attach console to a terminal line: connect <n>", handle_connect },
 #endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };
@@ -181,6 +195,23 @@ void handle_info(const char *args)
            NDM_ENABLE_FAT ? "yes" : "no",
            NDM_ENABLE_DOS ? "yes" : "no",
            NDM_ENABLE_DEBUG ? "yes" : "no");
+#if NDM_ENABLE_BUSSIM
+    /* Prove the core-1 bus loop is alive: this counter must ADVANCE between two
+     * `info` calls. A constant value = core 1 never launched. */
+    printf("CORE1     bus-loop heartbeat %lu   sampled %lu   inject-pending %u\r\n",
+           (unsigned long)nd_busloop_core1_heartbeat(),
+           (unsigned long)nd_busloop_core1_sampled(),
+           nd_bus_virtual_level());
+    printf("CORE1     stage %lu   dev-substage %lu   (wedge locator)\r\n",
+           (unsigned long)nd_busloop_core1_stage(),
+           (unsigned long)nd_devices_tick_stage());
+    {
+        uint32_t freew = nd_busloop_core1_stack_free_words();
+        printf("CORE1     stack %lu / 4096 words free  (%lu bytes used%s)\r\n",
+               (unsigned long)freew, (unsigned long)((4096u - freew) * 4u),
+               (freew == 0) ? " - OVERFLOW!" : "");
+    }
+#endif
     printf("\r\n");
 }
 
@@ -210,6 +241,30 @@ void handle_reset(const char *args)
     sleep_ms(100);
     reset_usb_boot(0, 0);
 }
+
+#if NDM_ENABLE_BUSSIM
+/* `connect <n>` - attach the console (USB-CDC) to terminal line n (1..N). While
+ * attached, the console task routes every keystroke into that line's receiver
+ * (raising level 12) and prints whatever the line transmits. Ctrl-\ detaches;
+ * the routing itself lives in the console input loop (console.c). Lines map to
+ * bases 0300, 0310, 0320, 0330 for n = 1..4 (see nd_devices.c). */
+static void handle_connect(const char *args)
+{
+    int n = atoi(args);
+    if (n < 1 || n > NDM_TERM_LINES)
+    {
+        printf("usage: connect <1..%d>  (terminal line; line 1 = console 0300)\r\n",
+               NDM_TERM_LINES);
+        return;
+    }
+
+    nd_terminal_backend_connect(n - 1);   /* channel is 0-based */
+    printf("\r\n-- connected to terminal %d (base %04o). Press Ctrl-\\ to detach. --\r\n",
+           n, 0300 + (n - 1) * 010);
+    printf("-- your keys feed the receiver (L12); the line's transmit prints here; "
+           "local echo is on. --\r\n");
+}
+#endif
 
 void process_command(char *input)
 {

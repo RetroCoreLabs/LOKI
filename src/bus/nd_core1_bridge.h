@@ -1,0 +1,53 @@
+/**************************************************************************
+** CORE-1 <-> CORE-0 BRIDGE - the two seams the bus loop cannot cross     **
+**                                                                        **
+** Phase D of docs/design/VIRTUAL-BUS-HARNESS.md: the bus loop moves to    **
+** bare-metal core 1, which must NEVER call FatFs/SD (ndm_media_read/write) **
+** or printf/newlib. Those two are bridged to core 0 over pico-sdk queue_t  **
+** (hardware spinlock, non-blocking - safe from core 1, NOT a FreeRTOS      **
+** queue per FreeRTOSConfig.h):                                            **
+**                                                                        **
+**   STORAGE  core 1 nd_storage_dev.start()  -> request queue  -> core 0    **
+**            core 0 does ndm_media_read/write into the device's SRAM       **
+**            block buffer -> reply queue -> core 1 nd_storage_dev.poll()    **
+**            (ndm_media_present/size/readonly are SRAM-only - no SD I/O -   **
+**            so .info() stays synchronous on core 1.)                      **
+**   CHAR OUT core 1 hands a printed byte to core 0, which printf's it.     **
+**                                                                        **
+** nd_core1_bridge_service() runs on CORE 0 and drains both queues.        **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+
+#ifndef ND_CORE1_BRIDGE_H
+#define ND_CORE1_BRIDGE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Create the cross-core queues. Call on core 0 BEFORE launching core 1. */
+void nd_core1_bridge_init(void);
+
+#if NDM_ENABLE_FAT
+#include "nd_storage.h"   /* nd_storage_dev */
+/** The storage backend the device registry hands to nd_storage_queue_init.
+ *  Its start/poll marshal to core 0; info() reads ndm_media synchronously. */
+const nd_storage_dev *nd_core1_bridge_storage_dev(void);
+#endif
+
+/** CORE 1: hand a printed byte to core 0 for display. Non-blocking (drops on
+ *  a full queue). dev_type/unit tag the source (ndm_dev_class). */
+void nd_core1_bridge_char_out(uint8_t dev_type, uint8_t unit, uint8_t byte);
+
+/** CORE 0: service both bridges - do the SD I/O + reply, and printf queued
+ *  characters. Call frequently from a core-0 task. */
+void nd_core1_bridge_service(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ND_CORE1_BRIDGE_H */

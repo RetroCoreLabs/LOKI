@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-#include "pico/util/queue.h"
+#include "nd_spsc.h"          /* lock-free cross-core ring (NOT pico queue_t) */
 
 #include "nd_bus_virtual.h"
 
@@ -19,10 +19,13 @@
 #include "ndm_dbg.h"   /* ndm_dbg_emit + NDM_MSG_* / NDM_F_* / dev classes */
 #endif
 
-#define ND_BUS_VIRTUAL_QDEPTH 32   /* injected cycles buffered before drop */
+#define ND_BUS_VIRTUAL_QDEPTH 32   /* injected cycles buffered (power of two) */
 
-static queue_t g_inject;
-static bool    g_inited = false;
+/* The inject ring: console (core 0, PRODUCER) -> bus loop (core 1, CONSUMER).
+ * Storage is plain SRAM .bss so both cores reach it without a spinlock. */
+static bus_cycle g_inject_buf[ND_BUS_VIRTUAL_QDEPTH];
+static nd_spsc   g_inject;
+static bool      g_inited = false;
 
 /* --- transport: sample -------------------------------------------------- */
 
@@ -31,7 +34,7 @@ static bool virt_sample(void *ctx, bus_cycle *out)
     (void)ctx;
     if (!g_inited || out == NULL)
         return false;
-    return queue_try_remove(&g_inject, out);   /* false = bus idle */
+    return nd_spsc_try_remove(&g_inject, out);   /* false = bus idle (CONSUMER) */
 }
 
 /* --- transport: drive (log the response) -------------------------------- */
@@ -98,7 +101,7 @@ void nd_bus_virtual_init(void)
 {
     if (g_inited)
         return;
-    queue_init(&g_inject, sizeof(bus_cycle), ND_BUS_VIRTUAL_QDEPTH);
+    nd_spsc_init(&g_inject, g_inject_buf, sizeof(bus_cycle), ND_BUS_VIRTUAL_QDEPTH);
     g_inited = true;
 }
 
@@ -106,10 +109,16 @@ bool nd_bus_virtual_inject(const bus_cycle *c)
 {
     if (!g_inited || c == NULL)
         return false;
-    return queue_try_add(&g_inject, c);   /* false = queue full */
+    return nd_spsc_try_add(&g_inject, c);   /* false = ring full (PRODUCER) */
 }
 
 const nd_bus_transport *nd_bus_virtual_get(void)
 {
     return &g_virt;
+}
+
+/* Diagnostic: pending injected cycles (core-0 view). */
+unsigned nd_bus_virtual_level(void)
+{
+    return g_inited ? (unsigned)nd_spsc_level(&g_inject) : 0u;
 }

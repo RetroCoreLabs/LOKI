@@ -41,6 +41,8 @@
 #include "ndm_fs.h"
 #endif
 #if NDM_ENABLE_BUSSIM
+#include "pico/multicore.h"     /* get_core_num() - which core is emitting        */
+#include "nd_spsc.h"            /* lock-free cross-core ring for core-1 events     */
 #include "nd_bus_transport.h"   /* virtual-bus harness: inject IOX/IDENT cycles */
 #include "nd_bus_virtual.h"
 #include "nd_ndmem.h"           /* virtual ND memory: mem dump/write + floppytest */
@@ -85,7 +87,22 @@ static bool g_log_pins = false;
 
 volatile uint32_t g_dbg_active = 0;              /* the producer gate            */
 
-static queue_t        g_queue;
+static queue_t        g_queue;      /* CORE-0 emits only (single-core queue_t)     */
+
+#if NDM_ENABLE_BUSSIM
+/* CORE-1 emits go here instead of g_queue. The bus loop runs bare-metal on core
+ * 1 and MUST NOT take the queue_t hardware spinlock (it deadlocks against core
+ * 0's queue/FreeRTOS spinlocks - the exact hazard FreeRTOSConfig.h calls out).
+ * So core-1 events cross to core 0 over a lock-free SPSC ring (single producer =
+ * core 1, single consumer = the debug consumer task on core 0). Depth matches
+ * g_queue so a burst survives an equal stall. */
+#if (NDM_DBG_RING_LEN & (NDM_DBG_RING_LEN - 1)) != 0
+#error "NDM_DBG_RING_LEN must be a power of two (nd_spsc requirement)"
+#endif
+static ndm_msg g_c1evt_buf[NDM_DBG_RING_LEN];
+static nd_spsc g_c1evt;
+#endif
+
 static ndm_dbg_state  g_state;
 static ndm_msg        g_last;                     /* last folded message (header) */
 static volatile uint32_t g_dropped = 0;          /* producer bumps on full queue */
@@ -371,7 +388,19 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
     m.flags    = flags;
     m.payload  = payload;
 
-    /* Wait-free: a full queue drops and counts, NEVER blocks the producer. */
+#if NDM_ENABLE_BUSSIM
+    /* CORE 1 (the bare-metal bus loop) must never touch the queue_t spinlock -
+     * route its events over the lock-free SPSC ring instead. get_core_num() is
+     * a plain SIO read, safe on either core. */
+    if (get_core_num() != 0u)
+    {
+        if (!nd_spsc_try_add(&g_c1evt, &m))   /* core 1 PRODUCER; wait-free */
+            g_dropped++;
+        return;
+    }
+#endif
+
+    /* CORE 0: wait-free enqueue. A full queue drops and counts, never blocks. */
     if (!queue_try_add(&g_queue, &m))
         g_dropped++;
 }
@@ -643,6 +672,47 @@ static void dbg_bus_sim_exec(const ndm_bus_cmd *c)
     }
 }
 
+/* Fold + filter + render ONE event. Shared by both drains (core-0 g_queue and
+ * core-1 g_c1evt), so the two ingress paths cannot drift apart. *dirty is set
+ * when the dashboard header needs a repaint. */
+static void dbg_consume_one(const ndm_msg *m, bool *dirty)
+{
+    dbg_fold(m);
+    if (!filter_match(m))
+        return;
+
+    /* Pin/interrupt CHANGE events are high-frequency noise: unless logpins is
+     * on, keep them OUT of the log/stream. They still updated the header/state
+     * via dbg_fold() above. */
+    {
+        bool noisy = (m->msg_type == NDM_MSG_PIN_CHANGE ||
+                      m->msg_type == NDM_MSG_IRQ_CHANGE);
+        bool show  = g_log_pins || !noisy;
+
+        /* File sink is INDEPENDENT of the interactive view: it captures whenever
+         * `log on`, whether or not dump/dash is up. Same show-filter as the
+         * screen so /log.txt matches what you'd see. */
+        if (show && ndm_dbglog_active())
+        {
+            char line[128];
+            fmt_event_log(m, line, sizeof line);
+            ndm_dbglog_write(line);
+        }
+
+        if (g_sink == SINK_STREAM)
+        {
+            if (show)
+                dbg_print(m);
+        }
+        else if (g_sink == SINK_DASH)
+        {
+            if (show)
+                dbg_log_push(m);
+            *dirty = true;   /* header always reflects pin/irq changes */
+        }
+    }
+}
+
 static void dbg_consumer_task(void *pv)
 {
     ndm_msg  m;
@@ -664,44 +734,22 @@ static void dbg_consumer_task(void *pv)
         }
 
         /* Drain even with no sink so the shared state stays current for
-         * `state` and the queue never backs up. */
+         * `state` and the queues never back up. Core-0 emits (g_queue) and
+         * core-1 emits (g_c1evt SPSC ring) are folded through the SAME path. */
         while (queue_try_remove(&g_queue, &m))
         {
-            dbg_fold(&m);
-            if (filter_match(&m))
-            {
-                /* Pin/interrupt CHANGE events are high-frequency noise: unless
-                 * logpins is on, keep them OUT of the log/stream. They still
-                 * updated the header/state via dbg_fold() above. */
-                bool noisy = (m.msg_type == NDM_MSG_PIN_CHANGE ||
-                              m.msg_type == NDM_MSG_IRQ_CHANGE);
-                bool show  = g_log_pins || !noisy;
-
-                /* File sink is INDEPENDENT of the interactive view: it captures
-                 * whenever `log on`, whether or not dump/dash is up. Same
-                 * show-filter as the screen so /log.txt matches what you'd see. */
-                if (show && ndm_dbglog_active())
-                {
-                    char line[128];
-                    fmt_event_log(&m, line, sizeof line);
-                    ndm_dbglog_write(line);
-                }
-
-                if (g_sink == SINK_STREAM)
-                {
-                    if (show)
-                        dbg_print(&m);
-                }
-                else if (g_sink == SINK_DASH)
-                {
-                    if (show)
-                        dbg_log_push(&m);
-                    dirty = true;   /* header always reflects pin/irq changes */
-                }
-            }
+            dbg_consume_one(&m, &dirty);
             if (++n >= NDM_DBG_DRAIN_BATCH)
                 break;
         }
+#if NDM_ENABLE_BUSSIM
+        while (nd_spsc_try_remove(&g_c1evt, &m))   /* core 0 CONSUMER */
+        {
+            dbg_consume_one(&m, &dirty);
+            if (++n >= NDM_DBG_DRAIN_BATCH)
+                break;
+        }
+#endif
 
         /* Surface producer drops (loss must be visible, not silent). */
         {
@@ -1791,6 +1839,9 @@ void ndm_dbg_init(void)
     ndm_dbglog_init();     /* /log.txt file sink: alloc ring + start flush task */
     ndm_buscmd_init();     /* reverse command channel (set/int/dma) */
     queue_init(&g_queue, sizeof(ndm_msg), NDM_DBG_RING_LEN);
+#if NDM_ENABLE_BUSSIM
+    nd_spsc_init(&g_c1evt, g_c1evt_buf, sizeof(ndm_msg), NDM_DBG_RING_LEN);
+#endif
     g_inited = true;
 
     xTaskCreate(dbg_consumer_task, "dbg",
