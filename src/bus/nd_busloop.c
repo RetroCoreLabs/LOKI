@@ -1,15 +1,23 @@
 /**************************************************************************
-** ND BUS LOOP - see nd_busloop.h.   PHASE D: loop runs on CORE 1.        **
+** ND BUS LOOP - see nd_busloop.h.   PIVOTED: loop is a CORE-1 SMP TASK.  **
 **                                                                        **
-** The sample->dispatch->drive->tick loop now runs BARE-METAL on core 1    **
-** (multicore_launch_core1), the eventual home of the real bus loop. Core 1 **
-** touches ONLY core-safe things: pico-sdk queue_t (the virtual transport,  **
-** the ndm_dbg event pipe, the storage/char bridge - all hardware-spinlock, **
-** non-blocking), SRAM (nd_ndmem), and the pure-C device cores. It NEVER    **
-** calls a FreeRTOS API, FatFs/SD, or printf - those cross to core 0:       **
-**   - storage (ndm_media_read/write) via the nd_core1_bridge storage dev   **
-**   - printed characters via nd_core1_bridge_char_out                      **
-** A small core-0 FreeRTOS task drains the bridge (does the SD I/O + printf).**
+** The sample->dispatch->drive->tick loop runs as a FreeRTOS task PINNED   **
+** to core 1 (configNUMBER_OF_CORES=2 + xTaskCreateAffinitySet), NOT the    **
+** old bare-metal multicore_launch_core1. Why the pivot: PIO owns the      **
+** timing-critical bus signalling (50 ns latch, 100 ns IDENT drive) - the   **
+** loop only ever works at the ~8 us bus-cycle scale, which a preemptible   **
+** task meets easily. Running it as a task gives a FreeRTOS-managed stack    **
+** with overflow checking (retiring the bare-metal stack + manual canary    **
+** that only ever relocated an unexplained corruptor) and removes the       **
+** whole reason the loop had to avoid the kernel.                           **
+**                                                                        **
+** It STILL keeps the cross-core bridges: the task runs on core 1 but must  **
+** not call FatFs/SD or printf directly (FatFs is not SMP-reentrant, USB    **
+** stdio locks), so storage + printed chars still marshal to core 0 via     **
+** nd_core1_bridge over the lock-free SPSC rings. A core-0 service task      **
+** drains them. The task hogs core 1 (high prio, never blocks), so          **
+** get_core_num()==1 remains equivalent to "this is the bus task" and the   **
+** ndm_dbg core-1 SPSC producer stays single-producer.                      **
 **                                                                        **
 ** The interrupt convention is converted here: nd_device.interrupt_bits is **
 ** "bit N = level N"; the logger carries a 4-bit sum (levels 10-13 -> 0-3). **
@@ -21,7 +29,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "pico/multicore.h"
+#include "pico/stdlib.h"          /* tight_loop_contents() */
 
 #include "nd_bus_transport.h"
 #include "nd_bus_virtual.h"
@@ -33,31 +41,38 @@
 #include "ndm_dbg.h"
 #endif
 
+/* Core affinity masks (SMP): bit N = core N. */
+#define CORE0_MASK ((UBaseType_t)(1u << 0))
+#define CORE1_MASK ((UBaseType_t)(1u << 1))
+
+/* Bus task (core 1): the sample/dispatch/drive/tick loop. Generous stack - the
+ * floppy GO call graph (DMA engine + storage + completion callbacks) plus the
+ * ndm_dbg 20-byte struct copies; measured ~208 bytes bare-metal, 4 KB is ample
+ * and FreeRTOS overflow-checks it. High priority so it OWNS core 1 (nothing
+ * else is pinned there); it never blocks, so it is never descheduled. */
+#define ND_BUSTASK_STACK  4096
+/* Highest priority (== the timer task). Being top-priority AND pinned to core 1
+ * means the SMP scheduler runs any other top task (e.g. the timer service) on
+ * core 0 instead of preempting the bus loop - so core 1 stays exclusively ours. */
+#define ND_BUSTASK_PRIO   (configMAX_PRIORITIES - 1)
+
 /* Core-0 service task: drains the bridge (SD I/O + char printf). Stack must
  * hold a FatFs f_read/f_write + printf. */
 #define ND_BUSSVC_STACK 2048
 #define ND_BUSSVC_PRIO  (tskIDLE_PRIORITY + 1)
 
-/* Core-1 bare-metal stack (its own, separate from any FreeRTOS task). The core
- * device call graph (dispatch -> floppy GO -> DMA engine + storage + completion
- * callbacks, plus ndm_dbg_emit's 20-byte struct copies) is DEEPER than the 4 KB
- * we first guessed - an overflow here silently corrupts the adjacent .bss (the
- * device table / vtables), which then faults the next trivial vtable call and
- * locks core 1 up. 16 KB + a canary. 8-byte aligned per AAPCS. */
-#define C1_STACK_WORDS 4096u                 /* 16 KB */
-#define C1_STACK_CANARY 0xC1C1C1C1u
-static uint32_t __attribute__((aligned(8))) g_core1_stack[C1_STACK_WORDS];
+/* Bus task handle - used to report its stack high-water in `info`. */
+static TaskHandle_t g_bustask = NULL;
 
-/* Words at the BOTTOM (lowest address) still holding the canary = free stack
- * headroom. The stack grows DOWN from the top, so the bottom is the last region
- * touched; if word [0] is no longer the canary, core 1 overflowed its stack. */
+/* Minimum free stack (words) the bus task has EVER had. 0 while not yet created.
+ * Replaces the bare-metal canary; FreeRTOS also traps a real overflow via
+ * configCHECK_FOR_STACK_OVERFLOW. Kept behind the same name so `info` and the
+ * header do not change. */
 uint32_t nd_busloop_core1_stack_free_words(void)
 {
-    uint32_t i;
-    for (i = 0; i < C1_STACK_WORDS; i++)
-        if (g_core1_stack[i] != C1_STACK_CANARY)
-            break;
-    return i;   /* 0 == overflowed (bottom word clobbered) */
+    if (g_bustask == NULL)
+        return 0;
+    return (uint32_t)uxTaskGetStackHighWaterMark(g_bustask);
 }
 
 /* Heartbeat: core 1 bumps this every loop iteration. Read from core 0 (info) to
@@ -70,6 +85,21 @@ static volatile uint32_t g_core1_sampled = 0;   /* cycles core 1 pulled from inj
  * stages here; nd_devices_tick() has its own finer sub-stage (dev index). */
 static volatile uint32_t g_core1_stage = 0;
 #define C1_STAGE(n) (g_core1_stage = (uint32_t)(n))
+
+/* Corruption guard: which loop stage FIRST saw the invariants broken (0 = none).
+ * 10=loop start, 25=after inject drain, 35=after nd_devices_tick. A trip at 10
+ * means the corruption was already present when the iteration began (written in
+ * a prior iteration or by core 0); at 35 means it happened inside the tick. */
+static volatile uint32_t g_guard_trip_stage = 0;
+#define GUARD_AT(s) do { \
+        if (g_guard_trip_stage == 0 && nd_devices_check_integrity() != 0) \
+            g_guard_trip_stage = (uint32_t)(s); \
+    } while (0)
+
+uint32_t nd_busloop_guard_trip_stage(void)
+{
+    return g_guard_trip_stage;
+}
 
 uint32_t nd_busloop_core1_heartbeat(void)
 {
@@ -107,11 +137,12 @@ static uint8_t int_level(uint16_t bits)
     return 0;
 }
 
-/* --- core 1: the bare-metal bus loop (never returns) ------------------- */
-static void busloop_core1_main(void)
+/* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
+static void busloop_task(void *pv)
 {
     const nd_bus_transport *t = nd_bus_virtual_get();
     uint16_t prev_bits = 0;
+    (void)pv;
 
     for (;;)
     {
@@ -119,8 +150,21 @@ static void busloop_core1_main(void)
         bus_response r;
         uint16_t     bits;
 
-        /* Drain all injected cycles: dispatch to the device, drive the reply. */
+        /* GUARD: if the device/DMA invariants are already broken at the top of
+         * the iteration, do NOT dispatch or tick - dereferencing the corrupt
+         * pointer is exactly what locks core 1 up. Idle here so the board stays
+         * alive and `info` can report what/when/which-value was clobbered. */
         C1_STAGE(10);
+        GUARD_AT(10);
+        if (g_guard_trip_stage != 0)
+        {
+            C1_STAGE(99);            /* corruption detected - parked, not wedged */
+            g_core1_hb++;
+            tight_loop_contents();
+            continue;
+        }
+
+        /* Drain all injected cycles: dispatch to the device, drive the reply. */
         while (t->sample(t->ctx, &c))
         {
             g_core1_sampled++;
@@ -129,10 +173,15 @@ static void busloop_core1_main(void)
             C1_STAGE(21);
             t->drive(t->ctx, &c, &r);
         }
+        C1_STAGE(25);
+        GUARD_AT(25);                /* corruption during inject drain? */
 
         /* Advance devices + backends (DMA drained, storage stepped async). */
         C1_STAGE(30);
         nd_devices_tick();
+
+        C1_STAGE(35);
+        GUARD_AT(35);                /* corruption during nd_devices_tick? */
 
         C1_STAGE(40);
         bits = nd_devices_int_bits();
@@ -151,32 +200,15 @@ static void busloop_core1_main(void)
         }
 
         C1_STAGE(50);
-        g_core1_hb++;            /* heartbeat - proves core 1 is live */
-        tight_loop_contents();   /* bare-metal: NO vTaskDelay on core 1 */
+        g_core1_hb++;            /* heartbeat - proves the task is live */
+        tight_loop_contents();   /* owns core 1: spin, never vTaskDelay here */
     }
 }
 
-/* --- core 0: launch core 1, then service the cross-core bridge ---------- */
+/* --- core 0: service the cross-core bridge ------------------------------ */
 static void busloop_service_task(void *pv)
 {
     (void)pv;
-
-    /* Paint the whole core-1 stack with the canary BEFORE launch so
-     * nd_busloop_core1_stack_free_words() can measure high-water / detect an
-     * overflow. multicore_launch_core1_with_stack sets SP to the top and grows
-     * down, leaving the canary intact only where the stack has never reached. */
-    {
-        uint32_t i;
-        for (i = 0; i < C1_STACK_WORDS; i++)
-            g_core1_stack[i] = C1_STACK_CANARY;
-    }
-
-    /* Launch core 1 from HERE - after vTaskStartScheduler is running. Launching
-     * it in nd_busloop_start (before the scheduler) races the FreeRTOS SMP
-     * port's core bring-up, which parks/resets core 1 so the bus loop never
-     * runs (observed: injected cycles produced zero events). */
-    multicore_launch_core1_with_stack(busloop_core1_main,
-                                      g_core1_stack, sizeof g_core1_stack);
 
     for (;;)
     {
@@ -188,14 +220,22 @@ static void busloop_service_task(void *pv)
 
 void nd_busloop_start(void)
 {
-    /* All init runs on core 0 BEFORE core 1 launches (queues + devices ready).
-     * The actual multicore_launch_core1 happens inside the service task once the
-     * scheduler is up. */
+    /* Init the transport + bridges + devices (all core-safe) BEFORE the tasks
+     * run. Both tasks are created here; the SMP scheduler starts them when
+     * vTaskStartScheduler() runs. */
     nd_bus_virtual_init();
     nd_core1_bridge_init();
     nd_devices_init();
 
-    xTaskCreate(busloop_service_task, "bussvc",
-                ND_BUSSVC_STACK / sizeof(StackType_t),
-                NULL, ND_BUSSVC_PRIO, NULL);
+    /* The bus loop: PINNED to core 1. High priority + never-blocking means it
+     * owns core 1 exclusively, so no other (core-0) task ever runs there - which
+     * is what keeps the ndm_dbg core-1 SPSC a single producer. */
+    xTaskCreateAffinitySet(busloop_task, "busloop",
+                           ND_BUSTASK_STACK / sizeof(StackType_t),
+                           NULL, ND_BUSTASK_PRIO, CORE1_MASK, &g_bustask);
+
+    /* The bridge service: PINNED to core 0 (does FatFs/SD + printf). */
+    xTaskCreateAffinitySet(busloop_service_task, "bussvc",
+                           ND_BUSSVC_STACK / sizeof(StackType_t),
+                           NULL, ND_BUSSVC_PRIO, CORE0_MASK, NULL);
 }

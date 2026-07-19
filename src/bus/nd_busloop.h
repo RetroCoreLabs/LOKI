@@ -31,6 +31,9 @@ uint32_t nd_busloop_core1_sampled(void);
 /** Coarse stage code of the core-1 loop (wedge locator). See nd_busloop.c. */
 uint32_t nd_busloop_core1_stage(void);
 
+/** Loop stage at which the corruption guard first tripped (0 = never). */
+uint32_t nd_busloop_guard_trip_stage(void);
+
 /** Free (canary-intact) words at the bottom of the core-1 stack. 0 == the stack
  *  overflowed. Compare against the stack size to get high-water usage. */
 uint32_t nd_busloop_core1_stack_free_words(void);

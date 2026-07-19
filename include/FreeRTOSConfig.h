@@ -64,6 +64,9 @@
 /* Hooks + debug. Keep the stack check on: this board has a bare-metal core 1
  * and a console task, and a silent stack overflow here looks like a bus bug. */
 #define configUSE_IDLE_HOOK                     0
+/* SMP (cores>1) REQUIRES this: the passive idle hook runs on the idle task of
+ * every core beyond core 0. We have no use for it - core 1 is the bus task. */
+#define configUSE_PASSIVE_IDLE_HOOK             0
 #define configUSE_TICK_HOOK                     0
 #define configCHECK_FOR_STACK_OVERFLOW          2
 #define configUSE_MALLOC_FAILED_HOOK            1
@@ -100,13 +103,17 @@
  * automatically from PICO_PLATFORM, and upstream has no RP2350 port at all.
  */
 #if FREE_RTOS_KERNEL_SMP
-    #define configNUMBER_OF_CORES               1   /* core 0 only - see header */
+    /* TWO cores (2026-07-19 pivot). The bus servicing loop is now a FreeRTOS
+     * task PINNED to core 1 (xTaskCreateAffinitySet), not a bare-metal
+     * multicore_launch_core1 loop. This is safe because PIO owns the
+     * timing-critical bus signalling (50 ns address latch, 100 ns IDENT drive) -
+     * the task only ever works at the ~8 us bus-cycle scale, which tolerates
+     * FreeRTOS preemption fine. The OLD comment here warned "cores=2 -> the bus
+     * loop misses the 100 ns window": that window was never the CPU's to meet
+     * (see the skill's FreeRTOS pivot block), so the warning is obsolete. */
+    #define configNUMBER_OF_CORES               2   /* core 0 = system, core 1 = bus task */
     #define configRUN_MULTIPLE_PRIORITIES       1
-    #if (configNUMBER_OF_CORES > 1)
-        /* Not our configuration. If anyone ever sets cores=2, the bus loop on
-         * core 1 becomes a task and WILL miss the 100 ns IDENT window. */
-        #define configUSE_CORE_AFFINITY         1
-    #endif
+    #define configUSE_CORE_AFFINITY             1   /* pin the bus task to core 1 */
 #endif
 
 /* --- Armv8-M / Cortex-M33 (RP2350) --------------------------------------

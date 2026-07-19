@@ -38,6 +38,13 @@ uint16_t nd_devices_int_bits(void);
 /** Sub-stage code of nd_devices_tick() (wedge locator). See nd_devices.c. */
 uint32_t nd_devices_tick_stage(void);
 
+/** Corruption guard: 0 if device/DMA invariants intact, else a latched code
+ *  (1000+i dev ptr, 2000+i vt ptr, 3000 dma hal, 4000 sentinel). */
+uint32_t nd_devices_check_integrity(void);
+
+/** Details of the first guard trip (code/expected/got/device-index). */
+void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, int *idx);
+
 #ifdef __cplusplus
 }
 #endif

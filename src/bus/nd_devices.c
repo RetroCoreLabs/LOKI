@@ -76,6 +76,32 @@ uint32_t nd_devices_tick_stage(void)
 }
 
 /* ====================================================================== *
+ *  CORRUPTION GUARD (hunting the .bss corruptor - task #4)               *
+ * ====================================================================== *
+ * The bus loop wedged faulting on a corrupted g_devs[].dev->vt (bare-metal)
+ * and a corrupted g_dma_engine (SMP). Those pointers are INVARIANT after init,
+ * so we snapshot them and re-verify every loop stage. On the FIRST mismatch we
+ * LATCH what/expected/got and stop - the loop then skips dispatch/tick so the
+ * board survives (no lockup) and `info` can report the capture. 'got' often
+ * hints at the writer (a byte value, a bus address, an SPSC index...). */
+static void       *g_expect_dev[ND_MAX_DEVICES];
+static const void *g_expect_vt [ND_MAX_DEVICES];
+#if NDM_ENABLE_FAT
+static const void *g_expect_dma_hal = NULL;
+#endif
+/* Extra sentinels: if the corruptor is a broad wild write it may clobber these
+ * too (placement is not guaranteed adjacent, but it is a cheap extra net). */
+static volatile uint32_t g_guard_lo = 0xAA5511EEu;
+static volatile uint32_t g_guard_hi = 0xEE1155AAu;
+
+static volatile uint32_t g_guard_code   = 0;   /* 0 ok; see codes below       */
+static volatile uint32_t g_guard_expect = 0;
+static volatile uint32_t g_guard_got    = 0;
+static volatile int      g_guard_idx    = -1;
+/* guard_capture() + nd_devices_check_integrity() are DEFINED below, after
+ * g_dma_engine is declared (they read its invariant .hal). */
+
+/* ====================================================================== *
  *  Line printer + its "paper" character backend                          *
  * ====================================================================== */
 
@@ -174,6 +200,85 @@ static nd_floppy_dma    g_floppy;
 
 #endif /* NDM_ENABLE_FAT */
 
+/* --- corruption guard implementation (see the state block up top) ------- */
+
+/* Snapshot the invariants. Call AFTER all devices are registered. */
+static void guard_capture(void)
+{
+    int i;
+    for (i = 0; i < g_dev_count; i++)
+    {
+        g_expect_dev[i] = (void *)g_devs[i].dev;
+        g_expect_vt[i]  = (const void *)g_devs[i].dev->vt;
+    }
+#if NDM_ENABLE_FAT
+    g_expect_dma_hal = (const void *)g_dma_engine.hal;
+#endif
+    g_guard_code = 0;
+    g_guard_idx  = -1;
+}
+
+/* Verify the invariants. Returns 0 if intact, else a latched non-zero code:
+ *   1000+i = g_devs[i].dev pointer changed
+ *   2000+i = g_devs[i].dev->vt pointer changed
+ *   3000   = g_dma_engine.hal changed
+ *   4000   = a sentinel word changed
+ * Latches the first failure (expect/got/idx) so it survives the wedge. */
+uint32_t nd_devices_check_integrity(void)
+{
+    int i;
+
+    if (g_guard_code != 0)
+        return g_guard_code;                /* already tripped - keep the first */
+
+    if (g_guard_lo != 0xAA5511EEu || g_guard_hi != 0xEE1155AAu)
+    {
+        g_guard_code   = 4000u;
+        g_guard_expect = 0xAA5511EEu;
+        g_guard_got    = g_guard_lo;
+        return g_guard_code;
+    }
+
+    for (i = 0; i < g_dev_count; i++)
+    {
+        if ((void *)g_devs[i].dev != g_expect_dev[i])
+        {
+            g_guard_code   = 1000u + (uint32_t)i;
+            g_guard_expect = (uint32_t)(uintptr_t)g_expect_dev[i];
+            g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev;
+            g_guard_idx    = i;
+            return g_guard_code;            /* dev ptr bad - do NOT deref it */
+        }
+        if ((const void *)g_devs[i].dev->vt != g_expect_vt[i])
+        {
+            g_guard_code   = 2000u + (uint32_t)i;
+            g_guard_expect = (uint32_t)(uintptr_t)g_expect_vt[i];
+            g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev->vt;
+            g_guard_idx    = i;
+            return g_guard_code;
+        }
+    }
+
+#if NDM_ENABLE_FAT
+    if ((const void *)g_dma_engine.hal != g_expect_dma_hal)
+    {
+        g_guard_code   = 3000u;
+        g_guard_expect = (uint32_t)(uintptr_t)g_expect_dma_hal;
+        g_guard_got    = (uint32_t)(uintptr_t)g_dma_engine.hal;
+        return g_guard_code;
+    }
+#endif
+    return 0;
+}
+
+void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, int *idx)
+{
+    if (code)   *code   = g_guard_code;
+    if (expect) *expect = g_guard_expect;
+    if (got)    *got    = g_guard_got;
+    if (idx)    *idx    = g_guard_idx;
+}
+
 /* ====================================================================== *
  *  Registry                                                              *
  * ====================================================================== */
@@ -229,6 +334,9 @@ void nd_devices_init(void)
         g_dev_count++;
     }
 #endif
+
+    /* Snapshot invariants for the corruption guard - AFTER all devices exist. */
+    guard_capture();
 }
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)

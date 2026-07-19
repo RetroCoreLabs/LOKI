@@ -149,7 +149,7 @@ void handle_info(const char *args)
     printf("\r\n");
     printf("FIRMWARE  NDModulE  %s %s\r\n", __DATE__, __TIME__);
     printf("FREERTOS  %s\r\n", tskKERNEL_VERSION_NUMBER);
-    printf("CORES     FreeRTOS on %d core(s); core 1 is bare-metal (bus loop)\r\n",
+    printf("CORES     FreeRTOS SMP on %d core(s); bus loop = task pinned to core 1\r\n",
            (int)configNUMBER_OF_CORES);
     /* All memory figures in KB, consistently, so pools compare at a glance.
      * The FreeRTOS heap is a fixed 64 KB static array inside SRAM (.bss); the
@@ -206,10 +206,24 @@ void handle_info(const char *args)
            (unsigned long)nd_busloop_core1_stage(),
            (unsigned long)nd_devices_tick_stage());
     {
+        /* Bus TASK (core 1) stack high-water: minimum free words ever. Low or 0
+         * = near overflow (FreeRTOS also traps it via the overflow hook). */
         uint32_t freew = nd_busloop_core1_stack_free_words();
-        printf("CORE1     stack %lu / 4096 words free  (%lu bytes used%s)\r\n",
-               (unsigned long)freew, (unsigned long)((4096u - freew) * 4u),
-               (freew == 0) ? " - OVERFLOW!" : "");
+        printf("CORE1     bus-task stack min-free %lu words\r\n",
+               (unsigned long)freew);
+    }
+    {
+        /* Corruption guard report (task #4 hunt). code 0 = clean. */
+        uint32_t gcode = 0, gexp = 0, ggot = 0, gtrip;
+        int gidx = -1;
+        nd_devices_guard_detail(&gcode, &gexp, &ggot, &gidx);
+        gtrip = nd_busloop_guard_trip_stage();
+        if (gcode == 0)
+            printf("GUARD     clean (device/DMA invariants intact)\r\n");
+        else
+            printf("GUARD     TRIPPED code=%lu idx=%d  trip-stage=%lu  exp=0x%08lx got=0x%08lx\r\n",
+                   (unsigned long)gcode, gidx, (unsigned long)gtrip,
+                   (unsigned long)gexp, (unsigned long)ggot);
     }
 #endif
     printf("\r\n");
