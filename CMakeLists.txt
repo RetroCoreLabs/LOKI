@@ -161,6 +161,10 @@ set(NDM_DBG_RING_LEN 512 CACHE STRING "debug event queue depth (messages)")
 # decode->device->response path can be validated from the console. Pin-free, so
 # ON by default (see docs/design/VIRTUAL-BUS-HARNESS.md).
 option(NDM_ENABLE_BUSSIM "Virtual bus harness: 'iox'/'ident' inject + device dispatch" ON)
+# Phase E: the REAL-pins gpio bus backend (bit-banged first cut). Default OFF -
+# UNVALIDATED, drives physical ND-bus pins; only enable for hardware bring-up on
+# the Tang-20K rig / PCB. Needs the same seam as BUSSIM (nd_bus_transport).
+option(NDM_ENABLE_BUSGPIO "Phase E gpio bus backend (real pins, UNVALIDATED)" OFF)
 # Embed the norskdata-ndfs library (submodule) as an optional module: `ndfs <file>`
 # opens a FAT image as an ND filesystem over the block-IO seam. Requires FAT.
 option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
@@ -257,6 +261,16 @@ if(NDM_ENABLE_BUSSIM)
     )
 endif()
 
+if(NDM_ENABLE_BUSGPIO)
+    # Phase E real-pins backend (bit-banged first cut, UNVALIDATED). Behind the
+    # same seam as the virtual harness; needs hardware_gpio. Requires BUSSIM for
+    # the shared transport/device layer it plugs into.
+    if(NOT NDM_ENABLE_BUSSIM)
+        message(FATAL_ERROR "NDM_ENABLE_BUSGPIO=ON requires NDM_ENABLE_BUSSIM=ON (shared nd_bus_transport seam)")
+    endif()
+    target_sources(ndmodule_core PRIVATE src/bus/nd_bus_gpio.c)
+endif()
+
 if(NDM_ENABLE_NDFS)
     set(NDFS_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/norskdata-ndfs/ndfs-c)
     if(NOT EXISTS ${NDFS_DIR}/src/filesystem.c)
@@ -323,6 +337,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_DEBUG=$<BOOL:${NDM_ENABLE_DEBUG}>
     NDM_DBG_RING_LEN=${NDM_DBG_RING_LEN}
     NDM_ENABLE_BUSSIM=$<BOOL:${NDM_ENABLE_BUSSIM}>
+    NDM_ENABLE_BUSGPIO=$<BOOL:${NDM_ENABLE_BUSGPIO}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
 )
 
