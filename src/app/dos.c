@@ -97,6 +97,26 @@ static void print_size(uint64_t bytes)
         printf("%lu B", (unsigned long)bytes);
 }
 
+/* Human-readable size into buf, e.g. "60 B", "2.6 KiB", "45.9 KiB", "75.0 MiB".
+ * Binary units (1024-based, hence the "i" - KiB/MiB/GiB), one decimal from KiB
+ * up, whole bytes below 1 KiB. Integer-only: the tenths digit is (remainder *
+ * 10 / 1024), so no soft-float is pulled in. Used by `dir` for the Size column;
+ * print_size() (KB/MB, two decimals) is kept separate for the card report. */
+static void human_size(char *buf, size_t bufsz, uint64_t bytes)
+{
+    if (bytes >= (1ull << 30))
+        snprintf(buf, bufsz, "%lu.%1lu GiB", (unsigned long)(bytes >> 30),
+                 (unsigned long)(((bytes >> 20) & 1023) * 10 / 1024));
+    else if (bytes >= (1ull << 20))
+        snprintf(buf, bufsz, "%lu.%1lu MiB", (unsigned long)(bytes >> 20),
+                 (unsigned long)(((bytes >> 10) & 1023) * 10 / 1024));
+    else if (bytes >= 1024)
+        snprintf(buf, bufsz, "%lu.%1lu KiB", (unsigned long)(bytes >> 10),
+                 (unsigned long)((bytes & 1023) * 10 / 1024));
+    else
+        snprintf(buf, bufsz, "%lu B", (unsigned long)bytes);
+}
+
 /** The card + filesystem facts, printed on entry to dos mode. */
 static void report_card(void)
 {
@@ -179,10 +199,16 @@ static void dos_dir(const char *args)
     FRESULT fr;
     const char *path = (args != NULL && *args != '\0') ? args : ".";
     unsigned long files = 0, dirs = 0;
-    uint64_t bytes = 0;
 
     if (f_getcwd(cwd, sizeof(cwd)) == FR_OK)
-        printf("\r\n Directory of %s\r\n\r\n", cwd);
+        printf("\r\nDirectory of %s\r\n\r\n", cwd);
+
+    /* Column header + rule. The field widths here (Modified 16, Type 5, Size 9,
+     * two spaces between columns) MUST stay in lock-step with the row printfs
+     * below, or the header stops lining up over the data. Name has no width -
+     * it runs to end-of-line, so long filenames are never truncated. */
+    printf("%-16s  %-5s  %-9s  %s\r\n", "Modified", "Type", "Size", "Name");
+    printf("----------------  -----  ---------  ----------------------------\r\n");
 
     fr = f_opendir(&dir, path);
     if (fr != FR_OK)
@@ -222,34 +248,50 @@ static void dos_dir(const char *args)
 
         if (fno.fattrib & AM_DIR)
         {
-            printf("  %04u-%02u-%02u  %02u:%02u    <DIR>          %s\r\n",
+            /* Directory row: Type = "<DIR>", Size column left blank (a byte
+             * count for a directory is meaningless). Date/time is a fixed
+             * 16-char "YYYY-MM-DD HH:MM"; the %-5s / %-9s fields and the two
+             * spaces between them match the header and the file branch exactly
+             * so the Name column starts at the same place on every row. */
+            printf("%04u-%02u-%02u %02u:%02u  %-5s  %-9s  %s\r\n",
                    (unsigned)((fno.fdate >> 9) + 1980),
                    (unsigned)((fno.fdate >> 5) & 15),
                    (unsigned)(fno.fdate & 31),
                    (unsigned)(fno.ftime >> 11),
                    (unsigned)((fno.ftime >> 5) & 63),
+                   "<DIR>",
+                   "",              /* no size for directories */
                    fno.fname);
             dirs++;
         }
         else
         {
-            printf("  %04u-%02u-%02u  %02u:%02u  %12llu  %s\r\n",
+            /* File row: Type = "FILE", human-readable size right-justified in
+             * the 9-wide Size column (e.g. " 45.9 KiB"). szbuf is on the stack
+             * but tiny (<=16 B) and short-lived - the dir buffers that forced
+             * static allocation (see top of function) are the FILINFO/DIR. */
+            char szbuf[16];
+            human_size(szbuf, sizeof(szbuf), (uint64_t)fno.fsize);
+            printf("%04u-%02u-%02u %02u:%02u  %-5s  %9s  %s\r\n",
                    (unsigned)((fno.fdate >> 9) + 1980),
                    (unsigned)((fno.fdate >> 5) & 15),
                    (unsigned)(fno.fdate & 31),
                    (unsigned)(fno.ftime >> 11),
                    (unsigned)((fno.ftime >> 5) & 63),
-                   (unsigned long long)fno.fsize,
+                   "FILE",
+                   szbuf,
                    fno.fname);
             files++;
-            bytes += fno.fsize;
         }
     }
     f_closedir(&dir);
 
-    printf("\r\n  %lu file(s)  ", files);
-    print_size(bytes);
-    printf("\r\n  %lu dir(s)\r\n\r\n", dirs);
+    /* Footer, DOS-style but pluralised: "1 file, 1 directory" /
+     * "2 files, 2 directories". No grand total - the per-file human sizes
+     * already carry that scale, and a summed byte count added clutter. */
+    printf("\r\n%lu file%s, %lu director%s\r\n\r\n",
+           files, (files == 1) ? "" : "s",
+           dirs,  (dirs == 1) ? "y" : "ies");
 }
 
 static void dos_cd(const char *args)

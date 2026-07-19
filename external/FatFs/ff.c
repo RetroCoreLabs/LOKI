@@ -4396,6 +4396,17 @@ FRESULT f_getcwd (
 				} while (res == FR_OK);
 				if (res == FR_NO_FILE) res = FR_INT_ERR;/* It cannot be 'not found'. */
 				if (res != FR_OK) break;
+				/* LOCAL PATCH (vendored FatFs R0.15b) -- MUST survive any FatFs
+				 * re-vendor. get_fileinfo() copies an 8.3 short name into
+				 * fno.fname ONLY when fno.fname[0]==0 on entry (see the
+				 * `if (fno->fname[0] == 0)` gate ~line 2742): for a name with no
+				 * LFN it leaves fname untouched otherwise. `fno` here is an
+				 * UNINITIALISED stack local, so for an SFN-only sub-directory
+				 * (e.g. "FLOPPY") f_getcwd was returning whatever garbage the
+				 * stack held ("/floppy" -> "/{", "/%.", binary noise), varying
+				 * run to run. Zero the sentinel so the SFN copy path fires -
+				 * exactly the contract f_readdir callers already honour. */
+				fno.fname[0] = 0;
 				get_fileinfo(&dj, &fno);		/* Get the directory name and push it to the buffer */
 				for (n = 0; fno.fname[n]; n++) ;	/* Name length */
 				if (i < n + 1) {	/* Insufficient space to store the path name? */

@@ -280,8 +280,21 @@
 /      lock control is independent of re-entrancy. */
 
 
-#define FF_FS_REENTRANT	0
-#define FF_FS_TIMEOUT	1000
+/* REENTRANT = 1: MANDATORY here. Multiple FreeRTOS tasks touch the ONE volume
+ * concurrently - the interactive console (f_getcwd/f_readdir/f_open), the
+ * ndm_dbglog flush task (f_write/f_sync to /log.txt every ~200 ms), and the
+ * bus service task (floppy/SMD image I/O). With this at 0, a slow multi-sector
+ * f_getcwd walk in a subdirectory overlapped the flush task's f_sync and both
+ * clobbered the SINGLE shared FATFS.win[] sector buffer -> f_getcwd returned a
+ * garbled path ("/floppy" -> "/loppy" / "/{" + binary noise) intermittently.
+ * (Root "/" never showed it: getcwd there is trivial, no walk, no overlap.)
+ * =1 makes FatFs wrap every same-volume API in a per-volume mutex (see the
+ * ff_mutex_* hooks in ffsystem.c, OS_TYPE=3/FreeRTOS), serialising them. */
+#define FF_FS_REENTRANT	1
+/* Max ticks a task waits for the volume mutex before f_* returns FR_TIMEOUT.
+ * Raised from 1000: a large f_write over 1-bit SPI can hold the lock a while,
+ * and 1 s (@1 kHz tick) risked spurious timeouts on a contended card. */
+#define FF_FS_TIMEOUT	5000
 /* The option FF_FS_REENTRANT switches the re-entrancy (thread safe) of the FatFs
 /  module itself. Note that regardless of this option, file access to different
 /  volume is always re-entrant and volume control functions, f_mount(), f_mkfs()
