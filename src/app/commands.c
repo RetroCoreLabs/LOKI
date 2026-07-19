@@ -56,12 +56,14 @@ static uint32_t sram_heap_free(void)
 #if NDM_ENABLE_BUSSIM
 #include <stdlib.h>           /* atoi - parse the connect line number */
 #include "nd_busloop.h"       /* core-1 heartbeat, shown in `info` */
+#include "nd_watchpoint.h"    /* task #4: DWT watchpoint status in `info` */
 #include "nd_devices.h"       /* core-1 tick sub-stage (wedge locator) */
 #include "nd_bus_virtual.h"   /* inject-queue level */
 #include "nd_terminal_backend.h" /* connect the console to a terminal line */
 
 /* Forward decl: defined after handle_reset, referenced in the ROOT table. */
 static void handle_connect(const char *args);
+static void handle_guard(const char *args);
 #endif
 
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
@@ -89,6 +91,7 @@ static const command ROOT_COMMANDS[] = {
 #endif
 #if NDM_ENABLE_BUSSIM
     { "connect","attach console to a terminal line: connect <n>", handle_connect },
+    { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard },
 #endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };
@@ -225,6 +228,23 @@ void handle_info(const char *args)
                    (unsigned long)gcode, gidx, (unsigned long)gtrip,
                    (unsigned long)gexp, (unsigned long)ggot);
     }
+    /* Task #4: DWT write-watchpoint self-test + any captured culprit. */
+    nd_wp_print_status();
+    /* Task #4: LIVE hard-fault scratch - distinguishes a frozen-core-1 FAULT
+     * (that hung in watchdog_reboot without resetting) from a true HANG. */
+    {
+        extern void ndm_live_fault_scratch(uint32_t out[4]);
+        uint32_t f[4];
+        ndm_live_fault_scratch(f);
+        if ((f[0] & 0xFFFF0000u) == 0x4E440000u)   /* NDM_PANIC_MAGIC 'ND' */
+            printf("FAULT     LIVE magic=0x%08lx  pc=0x%08lx  cfsr=0x%08lx  bfar=0x%08lx"
+                   "  <-- core faulted (addr2line the pc)\r\n",
+                   (unsigned long)f[0], (unsigned long)f[1],
+                   (unsigned long)f[2], (unsigned long)f[3]);
+        else
+            printf("FAULT     none live (scratch0=0x%08lx) - a frozen core 1 is a HANG, "
+                   "not a fault\r\n", (unsigned long)f[0]);
+    }
 #endif
     printf("\r\n");
 }
@@ -257,6 +277,31 @@ void handle_reset(const char *args)
 }
 
 #if NDM_ENABLE_BUSSIM
+/* `guard on|off` (task #4). The core-1 corruption guard's per-iteration integrity
+ * check masks the race by slowing the loop. With the DWT write-watchpoint armed
+ * (nd_watchpoint.c) we no longer need the guard as a crutch: `guard off` restores
+ * fast timing so the race reappears and the watchpoint latches the culprit PC.
+ * Bare `guard` shows the current state. */
+static void handle_guard(const char *args)
+{
+    if (args != NULL && strcasecmp(args, "off") == 0)
+    {
+        nd_busloop_guard_enable(0);
+        printf("guard OFF - race unmasked; DWT watchpoint will catch the write. "
+               "core 1 may wedge after (info still prints the hit from core 0).\r\n");
+    }
+    else if (args != NULL && strcasecmp(args, "on") == 0)
+    {
+        nd_busloop_guard_enable(1);
+        printf("guard ON - corruption masked/parked as before.\r\n");
+    }
+    else
+    {
+        printf("guard is %s   (usage: guard on|off)\r\n",
+               nd_busloop_guard_enabled() ? "ON" : "OFF");
+    }
+}
+
 /* `connect <n>` - attach the console (USB-CDC) to terminal line n (1..N). While
  * attached, the console task routes every keystroke into that line's receiver
  * (raising level 12) and prints whatever the line transmits. Ctrl-\ detaches;

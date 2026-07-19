@@ -45,6 +45,12 @@ uint32_t nd_devices_check_integrity(void);
 /** Details of the first guard trip (code/expected/got/device-index). */
 void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, int *idx);
 
+/** Addresses of the two words the task-#4 DWT watchpoints guard (device 0's
+ * vtable pointer field, and device 0's array slot). Used by the core-1 task to
+ * arm its own per-core DWT on the same targets. */
+void *nd_devices_watch_vt_addr(void);
+void *nd_devices_watch_dev_addr(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -63,6 +63,21 @@ void ndm_boot_fault_detail(uint32_t *pc, uint32_t *cfsr, uint32_t *bfar)
     if (bfar) *bfar = s_fault_bfar;
 }
 
+/* LIVE watchdog scratch (task #4). The hardfault handler writes PC/CFSR/BFAR
+ * here and calls watchdog_reboot(); but a fault taken on CORE 1 can hang inside
+ * watchdog_reboot so the board never resets - leaving the fault data sitting in
+ * scratch while core 1's heartbeat is frozen. Reading it live (from core 0, via
+ * `info`) tells us whether a frozen core 1 actually FAULTED (scratch0 carries
+ * the NDM_PANIC_HARDFAULT magic -> scratch1=PC, scratch3=BFAR) or is a true
+ * software HANG (scratch0 == 0). out[] = scratch[0..3]. */
+void ndm_live_fault_scratch(uint32_t out[4])
+{
+    out[0] = watchdog_hw->scratch[0];
+    out[1] = watchdog_hw->scratch[1];
+    out[2] = watchdog_hw->scratch[2];
+    out[3] = watchdog_hw->scratch[3];
+}
+
 #include "console.h"
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"

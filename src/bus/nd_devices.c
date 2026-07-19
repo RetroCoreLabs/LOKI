@@ -29,6 +29,7 @@
 #include "nd_terminal_backend.h"     /* console-multiplexed rx/tx bridge (core 0) */
 #include "nd_devices.h"
 #include "nd_core1_bridge.h"   /* char-out + storage marshalled to core 0 (Phase D) */
+#include "nd_watchpoint.h"     /* task #4: self-hosted DWT write-watchpoint */
 
 #if NDM_ENABLE_FAT
 #include "nd_dma.h"
@@ -337,7 +338,25 @@ void nd_devices_init(void)
 
     /* Snapshot invariants for the corruption guard - AFTER all devices exist. */
     guard_capture();
+
+    /* Task #4: self-hosted DWT write-watchpoints. The wedge is a bad vtable CALL
+     * while ticking device 0 (dev-substage 1000), so watch BOTH words that make
+     * that call fault: comp0 = the vtable pointer field (g_devs[0].dev->vt), and
+     * comp1 = the device-pointer array slot (g_devs[0].dev). Self-test FIRST so a
+     * later "0 hits" is trustworthy. Arm on THIS core (core 0); core 1 arms its
+     * own per-core DWT at the top of busloop_task. */
+    nd_wp_selftest();
+    if (g_dev_count > 0)
+    {
+        nd_wp_arm_write(0u, (void *)&g_devs[0].dev->vt);
+        nd_wp_arm_write(1u, (void *)&g_devs[0].dev);
+    }
 }
+
+/* Addresses of the two words the task-#4 DWT traps guard, exposed so the core-1
+ * bus task can arm its own (per-core) DWT on the same targets. */
+void *nd_devices_watch_vt_addr(void)  { return (void *)&g_devs[0].dev->vt; }
+void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
 {

@@ -258,6 +258,7 @@ if(NDM_ENABLE_BUSSIM)
         src/bus/nd_terminal_backend.c    # console-multiplexed terminal rx/tx bridge
         src/bus/nd_devices.c
         src/bus/nd_busloop.c
+        src/bus/nd_watchpoint.c          # task #4: self-hosted DWT write-watchpoint
     )
 endif()
 

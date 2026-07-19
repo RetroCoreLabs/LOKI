@@ -36,6 +36,7 @@
 #include "nd_devices.h"
 #include "nd_core1_bridge.h"
 #include "nd_terminal_backend.h"   /* drain terminal TX -> console (core 0) */
+#include "nd_watchpoint.h"         /* task #4: arm this core's DWT watchpoint */
 
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
@@ -91,14 +92,36 @@ static volatile uint32_t g_core1_stage = 0;
  * means the corruption was already present when the iteration began (written in
  * a prior iteration or by core 0); at 35 means it happened inside the tick. */
 static volatile uint32_t g_guard_trip_stage = 0;
+
+/* Runtime toggle (default ON). The per-iteration nd_devices_check_integrity()
+ * call below is what historically MASKED the task-#4 race: its slowdown made the
+ * corruption not manifest as a wedge. With the DWT write-watchpoint now doing
+ * the real detection (nd_watchpoint.c), turn this OFF ("guard off") to restore
+ * the fast timing so the race reappears and the watchpoint can catch the WRITE.
+ * Turning it off also stops core 1 parking on a trip, so core 1 may wedge on the
+ * corrupt pointer AFTER the watchpoint has already latched the culprit PC - by
+ * which point core 0 can still print it via `info`. */
+static volatile int g_guard_enabled = 1;
+
 #define GUARD_AT(s) do { \
-        if (g_guard_trip_stage == 0 && nd_devices_check_integrity() != 0) \
+        if (g_guard_enabled && g_guard_trip_stage == 0 && \
+            nd_devices_check_integrity() != 0) \
             g_guard_trip_stage = (uint32_t)(s); \
     } while (0)
 
 uint32_t nd_busloop_guard_trip_stage(void)
 {
     return g_guard_trip_stage;
+}
+
+void nd_busloop_guard_enable(int on)
+{
+    g_guard_enabled = on ? 1 : 0;
+}
+
+int nd_busloop_guard_enabled(void)
+{
+    return g_guard_enabled;
 }
 
 uint32_t nd_busloop_core1_heartbeat(void)
@@ -143,6 +166,14 @@ static void busloop_task(void *pv)
     const nd_bus_transport *t = nd_bus_virtual_get();
     uint16_t prev_bits = 0;
     (void)pv;
+
+    /* Task #4: arm THIS core's (core 1) DWT write-watchpoints on the same two
+     * words core 0 watches (device 0's vtable field + array slot). The DWT is
+     * banked per core, so a core-1 store is only caught by a comparator
+     * programmed while executing on core 1 - exactly here, the first thing the
+     * core-1 task does. */
+    nd_wp_arm_write(0u, nd_devices_watch_vt_addr());
+    nd_wp_arm_write(1u, nd_devices_watch_dev_addr());
 
     for (;;)
     {

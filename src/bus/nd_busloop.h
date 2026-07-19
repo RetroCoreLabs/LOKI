@@ -34,6 +34,11 @@ uint32_t nd_busloop_core1_stage(void);
 /** Loop stage at which the corruption guard first tripped (0 = never). */
 uint32_t nd_busloop_guard_trip_stage(void);
 
+/* Runtime toggle for the core-1 corruption guard. Off = drop the masking
+ * overhead so the task-#4 race reappears for the DWT watchpoint to catch. */
+void nd_busloop_guard_enable(int on);
+int  nd_busloop_guard_enabled(void);
+
 /** Free (canary-intact) words at the bottom of the core-1 stack. 0 == the stack
  *  overflowed. Compare against the stack size to get high-water usage. */
 uint32_t nd_busloop_core1_stack_free_words(void);
