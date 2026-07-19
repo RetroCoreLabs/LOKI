@@ -31,6 +31,13 @@ extern "C" {
  */
 void handle_ndfs(const char *args);
 
+/**
+ * `mkfs <fatpath> <template> [dirname]` - create a blank NDFS image on the
+ * card (floppy templates only; big disks exceed the in-RAM creator). Also
+ * registered in the DOS command table.
+ */
+void handle_mkfs(const char *args);
+
 #endif /* NDM_ENABLE_NDFS */
 
 #ifdef __cplusplus

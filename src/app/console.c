@@ -42,6 +42,26 @@ static void consoleTask(void *pvParameters)
 
     printf("\r\n\r\nNDModulE - ND Controller card Emulator\r\n");
 
+    /* If the previous boot ended in a fault, the watchdog scratch register
+     * captured why (main.c). Report it prominently - this is how a crash tells
+     * us what it was (STACK OVERFLOW vs HARD FAULT vs MALLOC FAILED) instead of
+     * us guessing. ndm_boot_panic_str() is defined in main.c. */
+    {
+        extern const char *ndm_boot_panic_str(void);
+        extern void ndm_boot_fault_detail(uint32_t *pc, uint32_t *cfsr, uint32_t *bfar);
+        const char *why = ndm_boot_panic_str();
+        if (why != NULL)
+        {
+            uint32_t pc = 0, cfsr = 0, bfar = 0;
+            ndm_boot_fault_detail(&pc, &cfsr, &bfar);
+            printf("!!! previous boot crashed: %s (auto-recovered by watchdog) !!!\r\n",
+                   why);
+            if (pc != 0 || cfsr != 0)
+                printf("    fault PC=0x%08lx  CFSR=0x%08lx  BFAR=0x%08lx\r\n",
+                       (unsigned long)pc, (unsigned long)cfsr, (unsigned long)bfar);
+        }
+    }
+
     /* Print the chip banner unprompted at boot: the RP2350 stepping decides
      * whether the card's fail-safe pull-downs actually hold (RP2350-E9), so it
      * should never be something you have to remember to ask for. */

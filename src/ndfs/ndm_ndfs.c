@@ -536,6 +536,188 @@ static void ndfs_frienddel_cmd(const char *arg)
         printf(" frienddel: error %d\r\n", e);
 }
 
+/* --- boot / sintran / xat / chmod -------------------------------------- */
+
+/* `boot` - boot format, bootability, controller family, boot-code header. */
+static void ndfs_boot_cmd(void)
+{
+    static const char *FMT[] = { "none", "binary", "BPUN", "FLOMON" };
+    static const char *CTL[] = { "unknown", "SMD/ECC", "Winchester", "SCSI", "floppy" };
+    ndfs_boot_format_t          fmt  = NDFS_BOOT_NONE;
+    ndfs_boot_controller_type_t ct   = NDFS_CONTROLLER_UNKNOWN;
+    bool                        boot = false;
+    ndfs_boot_code_t            code;
+
+    ndfs_detect_boot_format(g_fs, &fmt);
+    ndfs_is_bootable(g_fs, &boot);
+    ndfs_detect_boot_controller_type(g_fs, &ct);
+
+    printf("\r\n boot: %s   format %s   controller %s\r\n",
+           boot ? "BOOTABLE" : "not bootable",
+           (fmt <= NDFS_BOOT_FLOMON) ? FMT[fmt] : "?",
+           (ct <= NDFS_CONTROLLER_FLOPPY) ? CTL[ct] : "?");
+
+    memset(&code, 0, sizeof code);
+    if (ndfs_load_boot_code(g_fs, &code) == NDFS_OK)
+    {
+        printf("   start %06o  load %06o  words %u  checksum %s\r\n",
+               (unsigned)code.start_address, (unsigned)code.load_address,
+               (unsigned)code.word_count, code.checksum_valid ? "ok" : "bad");
+        ndfs_boot_code_destroy(&code);
+    }
+    printf("\r\n");
+}
+
+/* `sintran` - the SINTRAN initial-command buffer (system disks only). */
+static void ndfs_sintran_cmd(void)
+{
+    ndfs_initial_commands_t ic;
+    size_t                  i;
+    ndfs_error_t            e;
+
+    memset(&ic, 0, sizeof ic);
+    e = ndfs_read_initial_commands(g_fs, &ic);
+    if (e != NDFS_OK)
+    {
+        if (e == NDFS_ERR_NOT_FOUND)
+            printf(" sintran: not a SINTRAN system disk (no SEGFIL0)\r\n");
+        else
+            printf(" sintran: could not read initial commands (err %d)\r\n", e);
+        return;
+    }
+    printf("\r\n SINTRAN %c  segment %d  %u initial command(s):\r\n",
+           ic.version ? ic.version : '?', ic.segment_number,
+           (unsigned)ic.command_count);
+    for (i = 0; i < ic.command_count; i++)
+        printf("   %s\r\n", ic.commands[i]);
+    ndfs_initial_commands_free(&ic);
+    printf("\r\n");
+}
+
+/* `xat <path>` - extended attributes / full file properties. */
+static void ndfs_xat_cmd(const char *arg)
+{
+    ndfs_xat_properties_t x;
+    ndfs_error_t          e;
+
+    if (arg == NULL || arg[0] == '\0')
+    {
+        printf(" usage: xat <path>\r\n");
+        return;
+    }
+    e = ndfs_get_file_properties(g_fs, arg, &x);
+    if (e != NDFS_OK)
+    {
+        printf(" xat: error %d\r\n", e);
+        return;
+    }
+    printf("\r\n %s:%s   (user %s, index %u)\r\n",
+           x.object_name, x.type, x.user_name, (unsigned)x.user_index);
+    printf("   access %06o   file-type %u   %lu pages / %lu bytes\r\n",
+           (unsigned)x.access_bits, (unsigned)x.file_type,
+           (unsigned long)x.pages_in_file, (unsigned long)x.bytes_in_file);
+    printf("   device %u   created %lu   last-read %lu   last-write %lu\r\n",
+           (unsigned)x.device_number, (unsigned long)x.date_created,
+           (unsigned long)x.last_read_date, (unsigned long)x.last_write_date);
+    printf("\r\n");
+}
+
+/* `chmod <path> <access-octal>` - set the 15-bit file access word. */
+static void ndfs_chmod_cmd(const char *arg)
+{
+    char          path[80];
+    unsigned long acc = 0;
+    ndfs_error_t  e;
+
+    if (arg == NULL || sscanf(arg, "%79s %lo", path, &acc) < 2)
+    {
+        printf(" usage: chmod <path> <access-octal>\r\n");
+        return;
+    }
+    e = ndfs_set_file_access(g_fs, path, (uint16_t)acc);
+    if (e == NDFS_OK)
+        printf(" %s access -> %06lo\r\n", path, acc);
+    else
+        printf(" chmod: error %d%s\r\n", e,
+               (e == NDFS_ERR_READ_ONLY) ? " (image is read-only)" : "");
+}
+
+/* --- mkfs (DOS command: create a blank NDFS image on the card) ---------- */
+
+void handle_mkfs(const char *args)
+{
+    char                 path[96], tmpl[16], name[24];
+    ndfs_image_options_t opts;
+    ndfs_filesystem_t   *fs = NULL;
+    uint8_t             *data = NULL;
+    size_t               sz = 0;
+    ndfs_error_t         e;
+    FIL                  out;
+    FRESULT              fr;
+    UINT                 bw = 0;
+
+    name[0] = '\0';
+    if (args == NULL || sscanf(args, "%95s %15s %23s", path, tmpl, name) < 2)
+    {
+        printf("usage: mkfs <fatpath> <floppy360|floppy12> [dirname]\r\n");
+        return;
+    }
+
+    ndfs_image_options_init(&opts);
+    if (strcasecmp(tmpl, "floppy360") == 0)
+        opts.template_type = NDFS_TMPL_FLOPPY_360KB;
+    else if (strcasecmp(tmpl, "floppy12") == 0)
+        opts.template_type = NDFS_TMPL_FLOPPY_12MB;
+    else
+    {
+        printf("mkfs: template must be floppy360 or floppy12 "
+               "(SMD/Winchester exceed the in-RAM creator)\r\n");
+        return;
+    }
+    snprintf(opts.directory_name, sizeof opts.directory_name, "%s",
+             name[0] ? name : "NEW-DISK");
+
+    e = ndfs_create_image(&fs, &opts);
+    if (e != NDFS_OK)
+    {
+        printf("mkfs: create failed (err %d)\r\n", e);
+        return;
+    }
+    e = ndfs_to_buffer(fs, &data, &sz);     /* serialize the fresh image */
+    ndfs_close(fs);
+    if (e != NDFS_OK)
+    {
+        printf("mkfs: serialize failed (err %d)\r\n", e);
+        return;
+    }
+
+    if (ndm_fs_mount() != FR_OK)
+    {
+        ndfs_free_data(data);
+        printf("mkfs: no card\r\n");
+        return;
+    }
+    fr = f_open(&out, path, FA_WRITE | FA_CREATE_NEW);   /* never clobber */
+    if (fr != FR_OK)
+    {
+        printf("mkfs: cannot create '%s'%s\r\n", path,
+               (fr == FR_EXIST) ? " (exists - delete it first)" : "");
+        ndfs_free_data(data);
+        ndm_fs_unmount();
+        return;
+    }
+    fr = f_write(&out, data, (UINT)sz, &bw);
+    f_close(&out);
+    ndfs_free_data(data);
+    ndm_fs_unmount();
+
+    if (fr == FR_OK && bw == sz)
+        printf("mkfs: created %s  (%lu bytes, directory '%s')\r\n",
+               path, (unsigned long)sz, opts.directory_name);
+    else
+        printf("mkfs: write failed\r\n");
+}
+
 /* --- entry: open + nested sub-shell ------------------------------------ */
 
 void handle_ndfs(const char *args)
@@ -655,6 +837,14 @@ void handle_ndfs(const char *args)
             ndfs_friendadd_cmd(rest);
         else if (strcasecmp(cmd, "frienddel") == 0)
             ndfs_frienddel_cmd(rest);
+        else if (strcasecmp(cmd, "boot") == 0)
+            ndfs_boot_cmd();
+        else if (strcasecmp(cmd, "sintran") == 0)
+            ndfs_sintran_cmd();
+        else if (strcasecmp(cmd, "xat") == 0)
+            ndfs_xat_cmd(rest);
+        else if (strcasecmp(cmd, "chmod") == 0)
+            ndfs_chmod_cmd(rest);
         else if (strcasecmp(cmd, "help") == 0)
         {
             printf(" files : info | dir [user] | type <path> |"
@@ -663,7 +853,8 @@ void handle_ndfs(const char *args)
             printf(" users : users | useradd <name> [pages] | userdel <index> |"
                    " quota <index> <pages>\r\n");
             printf(" perms : friends <user> | friendadd <user> <friend> [RWACD] |"
-                   " frienddel <user> <friend>\r\n");
+                   " frienddel <user> <friend> | chmod <path> <access-oct>\r\n");
+            printf(" disk  : boot | sintran | xat <path>\r\n");
             printf(" exit\r\n");
         }
         else

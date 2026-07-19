@@ -18,7 +18,15 @@ extern "C" {
 
 /* Low priority on purpose: the console must yield to anything real. */
 #define CONSOLE_TASK_PRIORITY   (tskIDLE_PRIORITY + 2)
-#define CONSOLE_TASK_STACK      2048
+/* 8 KB. The ndfs boot inspector `ndfs_detect_boot_format` (and load_boot_code)
+ * allocate a 2076-byte frame - `uint8_t page0[NDFS_PAGE_SIZE]` + locals - in one
+ * function. At the old 2 KB that single frame overflowed the console stack the
+ * instant its prologue ran `sub sp,sp,#2076`, tripping the RP2350's ARMv8-M
+ * hardware stack-limit (PSPLIM -> STKOF UsageFault -> HardFault). Confirmed by
+ * the crash post-mortem: fault PC in ndfs_detect_boot_format's prologue,
+ * CFSR=0x00100000 (UFSR.STKOF). 8 KB gives ~2x margin over the deepest chain
+ * (one 2 KB page buffer + the dos/ndfs/get_page0/ndfs_to_buffer frames). */
+#define CONSOLE_TASK_STACK      8192
 
 /** Create the console task. Call before vTaskStartScheduler(). */
 void initialize_console_task(void);

@@ -22,10 +22,11 @@
 
 #include "ndm_psram_heap.h"
 
-/* Arena size: 2 MiB is ample for the largest ndfs mount metadata (a full
- * Winchester's object table + bitmap) and a small fraction of the 8 MB PSRAM. */
+/* Arena size: covers the largest ndfs mount metadata (a full Winchester's
+ * object table + bitmap) AND `mkfs`, which peaks at ~2x a floppy image
+ * (ndfs_create_image + ndfs_to_buffer). 4 MiB is a small fraction of 8 MB. */
 #ifndef NDM_PSHEAP_BYTES
-#define NDM_PSHEAP_BYTES (2u * 1024u * 1024u)
+#define NDM_PSHEAP_BYTES (4u * 1024u * 1024u)
 #endif
 
 #if defined(PICO_PSRAM_SIZE_BYTES) && (PICO_PSRAM_SIZE_BYTES > 0)

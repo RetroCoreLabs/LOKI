@@ -19,8 +19,49 @@
 #include <stdio.h>
 
 #include "pico/stdlib.h"
+#include "hardware/watchdog.h"          /* watchdog_reboot, watchdog_caused_reboot */
+#include "hardware/structs/watchdog.h"  /* watchdog_hw->scratch[] - survives reboot */
 #include "FreeRTOS.h"
 #include "task.h"
+
+/* --- crash post-mortem ---------------------------------------------------
+ * A fatal fault (stack overflow, hard fault, malloc-fail) records a reason code
+ * in a watchdog SCRATCH register - which survives a watchdog reboot - then
+ * reboots instead of halting with interrupts off (a halt kills USB and bricks
+ * the board until a physical power cycle). On the next boot, main() reads the
+ * code and the console prints it, so a crash SELF-REPORTS what it was instead of
+ * being guessed at. */
+#define NDM_PANIC_MAGIC     0x4E440000u          /* 'N''D' in the high half */
+#define NDM_PANIC_STACKOVF  (NDM_PANIC_MAGIC | 1u)
+#define NDM_PANIC_HARDFAULT (NDM_PANIC_MAGIC | 2u)
+#define NDM_PANIC_MALLOC    (NDM_PANIC_MAGIC | 3u)
+
+static uint32_t s_boot_panic;   /* reason captured from the previous boot, or 0 */
+static uint32_t s_fault_pc;     /* HARD FAULT: faulting instruction address    */
+static uint32_t s_fault_cfsr;   /* Configurable Fault Status Register          */
+static uint32_t s_fault_bfar;   /* faulting data address (if BFARVALID)        */
+
+/* Human-readable reason for a watchdog-recovered crash, or NULL if the last
+ * boot was clean. The console prints this once at startup. */
+const char *ndm_boot_panic_str(void)
+{
+    switch (s_boot_panic)
+    {
+    case NDM_PANIC_STACKOVF:  return "STACK OVERFLOW";
+    case NDM_PANIC_HARDFAULT: return "HARD FAULT";
+    case NDM_PANIC_MALLOC:    return "MALLOC FAILED";
+    default:                  return NULL;
+    }
+}
+
+/* Fault detail for the console to print after a HARD FAULT: PC = faulting
+ * instruction (addr2line it), CFSR = fault type bits, BFAR = bad data address. */
+void ndm_boot_fault_detail(uint32_t *pc, uint32_t *cfsr, uint32_t *bfar)
+{
+    if (pc)   *pc   = s_fault_pc;
+    if (cfsr) *cfsr = s_fault_cfsr;
+    if (bfar) *bfar = s_fault_bfar;
+}
 
 #include "console.h"
 #if NDM_ENABLE_DEBUG
@@ -63,6 +104,21 @@ int main(void)
 {
     stdio_init_all();
 
+    /* Capture a crash reason left by the previous boot (before anything can
+     * clobber the scratch register), then clear it for this run. */
+    if (watchdog_caused_reboot())
+    {
+        uint32_t r = watchdog_hw->scratch[0];
+        if ((r & 0xFFFF0000u) == NDM_PANIC_MAGIC)
+        {
+            s_boot_panic = r;
+            s_fault_pc   = watchdog_hw->scratch[1];   /* set by the hardfault handler */
+            s_fault_cfsr = watchdog_hw->scratch[2];
+            s_fault_bfar = watchdog_hw->scratch[3];
+        }
+    }
+    watchdog_hw->scratch[0] = 0;
+
     /* Core 1 is deliberately NOT launched here. It belongs to the bare-metal
      * bus loop from t03_sniff onward; rung 1 leaves it parked so there is no
      * chance of a half-initialised HAL touching a bus pin. */
@@ -103,20 +159,53 @@ int main(void)
 
 /* --- FreeRTOS hooks ------------------------------------------------------ */
 
+/* Record the reason + reboot. We do NOT printf here: during a stack overflow the
+ * stack is already corrupt, so printf can itself fault. The reason is reported
+ * on the next boot (main() -> ndm_boot_panic_str() -> console). */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
-    (void)xTask;
-    /* Halt loudly. A silent stack overflow on this board would later be
-     * mistaken for a bus fault, which is a miserable way to spend a week. */
-    printf("\r\n*** STACK OVERFLOW in task: %s ***\r\n", pcTaskName);
-    taskDISABLE_INTERRUPTS();
+    (void)xTask; (void)pcTaskName;
+    watchdog_hw->scratch[0] = NDM_PANIC_STACKOVF;
+    watchdog_reboot(0, 0, 10);
     for (;;) { }
 }
 
 void vApplicationMallocFailedHook(void)
 {
-    printf("\r\n*** MALLOC FAILED (heap %u) ***\r\n",
-           (unsigned)configTOTAL_HEAP_SIZE);
-    taskDISABLE_INTERRUPTS();
+    watchdog_hw->scratch[0] = NDM_PANIC_MALLOC;
+    watchdog_reboot(0, 0, 10);
     for (;;) { }
+}
+
+/* Cortex-M33 hard fault (overrides the pico-sdk weak isr_hardfault). Records the
+ * faulting PC + fault-status registers into scratch, then reboots - so the board
+ * recovers AND we get the exact fault location (addr2line the PC). `frame` is the
+ * exception-stacked register frame: [r0,r1,r2,r3,r12,lr,PC,xPSR]. */
+void hardfault_report(uint32_t *frame)
+{
+    watchdog_hw->scratch[0] = NDM_PANIC_HARDFAULT;
+    watchdog_hw->scratch[1] = frame[6];                           /* stacked PC  */
+    watchdog_hw->scratch[2] = *(volatile uint32_t *)0xE000ED28u;  /* SCB->CFSR   */
+    watchdog_hw->scratch[3] = *(volatile uint32_t *)0xE000ED38u;  /* SCB->BFAR   */
+    watchdog_reboot(0, 0, 10);
+    for (;;) { }
+}
+
+/* Naked trampoline: pick the stack the fault frame is on (MSP/PSP via EXC_RETURN
+ * bit 2 in LR), pass it to hardfault_report. */
+__attribute__((naked)) void isr_hardfault(void)
+{
+    __asm volatile (
+        "movs r0, #4            \n"
+        "mov  r1, lr            \n"
+        "tst  r1, r0            \n"
+        "beq  1f                \n"
+        "mrs  r0, psp           \n"
+        "b    2f                \n"
+        "1:                     \n"
+        "mrs  r0, msp           \n"
+        "2:                     \n"
+        "ldr  r1, =hardfault_report \n"
+        "bx   r1                \n"
+    );
 }

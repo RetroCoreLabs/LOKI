@@ -208,6 +208,29 @@ can be answered with `ident`.
 This matches the existing `g_sim_bus` flag and the "core 1 parked until the bus
 stage is enabled" note in `main.c`.
 
+### 6a. The core-1 loop MUST run from SRAM, not flash/PSRAM  **[REQUIREMENT]**
+The bare-metal core-1 loop (Phase 2/3) is timing-critical against real ND-bus
+handshakes, so it must not stall on flash-XIP cache misses (a QSPI fetch is
+hundreds of ns) and must NEVER execute from PSRAM (slower still — PSRAM is
+data-only; today zero code lives at `0x11xxxxxx`, confirmed by `nm`).
+
+RP2350-native placement (pico-sdk `pico/platform/sections.h`):
+- **Code:** wrap every hot function the loop calls each cycle in
+  `__time_critical_func(name)` (or `__not_in_flash_func(name)`) — the linker
+  copies it into SRAM at boot so it runs with no flash latency. That means the
+  gpio backend's `sample()`/`drive()`, the pin decode, the DMA/engine ticks, and
+  the dispatch fast-path.
+- **Hot data:** put the loop's per-cycle state (pin mirrors, cycle registers) in
+  the RP2350's per-core single-cycle scratch banks via `__scratch_x(group)` /
+  `__scratch_y(group)` — core 1 gets its own bank with no bus contention against
+  core 0. All other loop data stays in SRAM; **never PSRAM** on the hot path.
+- **Already correct:** `g_mem` (virtual ND memory) and pin state are SRAM;
+  PSRAM holds only ndfs metadata + the log ring, which the bus loop never
+  touches. Keep it that way — a bus-loop access to PSRAM would be a latency bug.
+
+The virtual/core-0 loop (Phase 1, today) is NOT timing-critical and needs none
+of this; these attributes are added when the loop moves to core 1.
+
 ---
 
 ## 7. Observability (already have it)

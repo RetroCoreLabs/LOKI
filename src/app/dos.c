@@ -666,6 +666,7 @@ static const command DOS_COMMANDS[] = {
     { "type",   "print a text file <file>",           dos_type    },
 #if NDM_ENABLE_NDFS
     { "ndfs",   "open an ND filesystem image <file>",  handle_ndfs },
+    { "mkfs",   "create a blank ND image <fat> <tmpl>", handle_mkfs },
 #endif
     { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed },
     { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg },
