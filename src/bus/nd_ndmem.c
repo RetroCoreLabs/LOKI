@@ -86,12 +86,13 @@ static uint64_t ndmem_ticks(void *ctx)
     return time_us_64();
 }
 
+/* Designated init: irq_set unused by the engine, .trace NULL (tracing off).
+ * Designated so a new nd_bus_hal field never leaves a positional slot unset. */
 static const nd_bus_hal g_dma_hal = {
-    NULL,              /* irq_set   - not used by the engine */
-    ndmem_dma_start,
-    ndmem_dma_poll,
-    ndmem_dma_busy,
-    ndmem_ticks
+    .dma_start = ndmem_dma_start,
+    .dma_poll  = ndmem_dma_poll,
+    .dma_busy  = ndmem_dma_busy,
+    .ticks     = ndmem_ticks
 };
 
 const nd_bus_hal *nd_ndmem_dma_hal(void)

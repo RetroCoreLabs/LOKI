@@ -18,6 +18,7 @@
 #include <stdbool.h>
 
 #include "nd_bus_transport.h"
+#include "nd_bus_slave.h"     /* nd_bus_slave_dev - the handshake's device seam */
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,16 @@ void nd_devices_init(void);
 
 /** Route one decoded cycle to the claiming device, filling the response. */
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r);
+
+/** True if any registered device claims this IOX register address. Pure (no
+ *  side effect) - the bus-slave handshake needs it at BAPR, before it knows
+ *  whether the later read/write will actually happen. */
+bool nd_devices_claims(uint32_t address);
+
+/** The registry viewed as an nd_bus_slave_dev (claims/read/write/ident over
+ *  the registered cores). This is what wires the real ND-100 bus handshake
+ *  (nd_bus_slave) - or the gpio backend - onto the device layer. */
+const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 
 /** Advance every device one tick (and their byte/DMA backends). Non-blocking. */
 void nd_devices_tick(void);

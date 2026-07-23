@@ -1,0 +1,129 @@
+/**************************************************************************
+** ND-100 BUS SLAVE - the IOX/IDENT handshake state machine (portable)   **
+**                                                                        **
+** A dependency-free C port of the device-side ND-100 bus adapter. It is  **
+** the C twin of nd-120/Verilog/ND-BUS-DEVICES/BUS-IF/circuit/            **
+** ND_BUS_SLAVE.v, which is itself the RTL port of the byte-verified C     **
+** reference simDevices/NDBus.cpp (proccess_bif_signal). Keeping this      **
+** portable (only <stdint.h>/<stdbool.h>) means the SAME logic runs on the **
+** host under test AND on the RP2350 core-1 bus loop - and can be checked  **
+** against the exact stimuli of nd_bus_slave_tb.v.                         **
+**                                                                        **
+** WHAT IT IS: the classifier + responder. Fed the raw ND-bus signal      **
+** levels each poll, it decodes the two-phase cycle (address then data),   **
+** calls the device layer (claims/read/write/ident), and drives the        **
+** response signals. See docs/design/ND-100-BUS-PROTOCOL.md for the        **
+** protocol, every claim cited to the RTL/manual.                          **
+**                                                                        **
+** THREE THINGS THE OLD gpio decode GOT WRONG, FIXED HERE BY CONSTRUCTION: **
+**   1. The bus is ACTIVE LOW and inverted: every capture is ~raw, every   **
+**      drive is ~value, idle = 0xFFFFFF (NDBus.cpp:59,140,200).           **
+**   2. IOX direction is the ADDRESS LSB (0=read, 1=write), NOT /BINPUT    **
+**      (NDBus.cpp:78, ND_BUS_SLAVE.v:117). /BINPUT is an OUTPUT we drive.  **
+**   3. IDENT level is an ENCODED address decoded by table 004/011/022/043 **
+**      -> 10/11/12/13, keyed on OUTIDENT (NDBus.cpp:99-116), NOT & 0x3F.  **
+**                                                                        **
+** SIGNAL CONVENTION: every *_n field carries the raw wire LEVEL, active   **
+** low - true (1) = released/inactive/high, false (0) = ASSERTED/low. So   **
+** "BAPR asserted" is bapr_n == false. This matches the Verilog ports      **
+** (BAPR_n == 1'b0 is the active edge) exactly.                            **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+#ifndef ND_BUS_SLAVE_H
+#define ND_BUS_SLAVE_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * The device layer the slave talks to (deviceManager in NDBus.cpp). All four
+ * are pure - they must never block. Addresses are LOGICAL (already de-inverted)
+ * IOX device-register addresses.
+ */
+typedef struct nd_bus_slave_dev
+{
+    /** Does any device own this register address? (checked at BAPR). */
+    bool (*claims)(void *ctx, uint32_t address);
+
+    /** IOX read of a claimed register (called at BINACK for a read cycle). */
+    uint16_t (*read)(void *ctx, uint32_t address);
+
+    /** IOX write to a claimed register (called at BIOXE for a write cycle). */
+    void (*write)(void *ctx, uint32_t address, uint16_t data);
+
+    /** IDENT on a binary level (10..13). @return ident code, or 0 = nobody. */
+    uint16_t (*ident)(void *ctx, uint16_t level);
+
+    void *ctx;
+} nd_bus_slave_dev;
+
+/** Raw bus inputs sampled this step (all active low; see convention above). */
+typedef struct nd_bus_slave_in
+{
+    bool     bapr_n;      /* Bus Address PResent  - falling edge = capture addr */
+    bool     bioxe_n;     /* Bus I/O eXecute      - opens the IOX data phase    */
+    bool     binack_n;    /* Bus INput ACKnowledge- CPU ready to receive data   */
+    bool     outident_n;  /* IDENT poll token     - falling edge = IDENT poll   */
+    uint32_t bd_out_n;    /* BD 0-23 as driven BY the CPU (raw, active low)     */
+} nd_bus_slave_in;
+
+/** Raw bus outputs we drive (all active low; released BD = 0xFFFFFF). */
+typedef struct nd_bus_slave_out
+{
+    uint32_t bd_in_n;     /* BD 0-23 we drive back TO the CPU (raw, active low) */
+    bool     binput_n;    /* we assert to say "I have data, wait for BINACK"    */
+    bool     bdap_n;      /* data present                                       */
+    bool     bdry_n;      /* data ready / accepted (terminates the data phase)  */
+} nd_bus_slave_out;
+
+/** Internal transaction phase, from the address LSB at BAPR (NDBus.cpp). */
+typedef enum
+{
+    ND_BUS_SLAVE_IDLE  = 0,
+    ND_BUS_SLAVE_READ  = 1,
+    ND_BUS_SLAVE_WRITE = 2
+} nd_bus_slave_phase;
+
+typedef struct nd_bus_slave
+{
+    const nd_bus_slave_dev *dev;
+
+    /* Previous raw levels, for edge detection (prev_*_n in NDBus.cpp). */
+    bool prev_bapr_n;
+    bool prev_bioxe_n;
+    bool prev_binack_n;
+    bool prev_outident_n;
+
+    nd_bus_slave_phase phase;
+    uint32_t           bus_address;   /* logical (de-inverted) 24-bit address   */
+    bool               bus_claimed;   /* does a device own bus_address?         */
+    uint16_t           idcode;        /* latched IDENT answer for this poll      */
+
+    /* Held output state (the *_IN drives in NDBus.cpp persist across steps). */
+    uint32_t bd_in_n;
+    bool     binput_n;
+    bool     bdap_n;
+    bool     bdry_n;
+} nd_bus_slave;
+
+/** One-time init. dev must outlive the slave. */
+void nd_bus_slave_init(nd_bus_slave *s, const nd_bus_slave_dev *dev);
+
+/**
+ * Advance one bus step: detect edges on the inputs, run the IOX/IDENT
+ * handshake, and publish the driven outputs. Call it once per poll of the
+ * bus lines (the core-1 loop on hardware, a scripted sequence in tests).
+ */
+void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
+                       nd_bus_slave_out *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ND_BUS_SLAVE_H */

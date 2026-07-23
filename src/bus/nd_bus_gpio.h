@@ -29,7 +29,7 @@
 #ifndef ND_BUS_GPIO_H
 #define ND_BUS_GPIO_H
 
-#include "nd_bus_transport.h"
+#include "nd_bus_slave.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,8 +41,21 @@ extern "C" {
  *  even with nothing wired - it only sets local GPIO. */
 void nd_bus_gpio_init(void);
 
-/** The transport vtable (sample/drive) for the bus loop to run over real pins. */
-const nd_bus_transport *nd_bus_gpio_get(void);
+/**
+ * Run ONE ND-100 bus step over the real pins: sample the bus signal lines,
+ * advance the verified nd_bus_slave handshake state machine against `dev` (the
+ * device layer, e.g. nd_devices_bus_slave_dev()), and drive the resulting
+ * response back onto the pins.
+ *
+ * REPLACES the old sample()/drive() transport: the real ND handshake is
+ * multi-edge and fetches read data mid-cycle (at BINACK), so the decode CANNOT
+ * be split into "sample a whole cycle, dispatch outside, drive later". The
+ * classification/response logic is now nd_bus_slave (the byte-verified port of
+ * NDBus.cpp / ND_BUS_SLAVE.v); this function is only the pin plumbing around it.
+ *
+ * Call once per bus-loop iteration. `dev` must be stable across calls.
+ */
+void nd_bus_gpio_poll(const nd_bus_slave_dev *dev);
 
 /* ---- interrupt lines (called from the bus loop when int state changes) ---- *
  * Open-drain via 74LVC07: assert = drive the GPIO LOW (device pulls the bus

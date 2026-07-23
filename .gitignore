@@ -1,5 +1,7 @@
 # Pico / CMake build output
 build/
+build-host/
+*.exe
 *.uf2
 *.elf
 *.bin

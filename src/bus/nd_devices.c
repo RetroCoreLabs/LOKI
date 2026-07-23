@@ -168,8 +168,11 @@ static uint64_t hal_ticks(void *ctx)
     return time_us_64();
 }
 
+/* Designated init: only .ticks is used (irq_set NULL: poll interrupt_bits; no
+ * DMA on this HAL; .trace NULL: tracing off). Designated so a new nd_bus_hal
+ * field never silently leaves a positional slot uninitialised. */
 static const nd_bus_hal g_hal = {
-    NULL, NULL, NULL, NULL, hal_ticks
+    .ticks = hal_ticks
 };
 
 static nd_char_queue  g_paper_q;
@@ -413,6 +416,74 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
     /* No claimant: response stays zeroed. */
 }
 
+/* ====================================================================== *
+ *  nd_bus_slave device adapter                                           *
+ * ====================================================================== *
+ * The registry viewed as the four callbacks the ND-100 bus handshake
+ * (nd_bus_slave.c) drives. Same claim/read/write/ident semantics as
+ * nd_devices_dispatch() above - the handshake just calls them at the exact
+ * bus edges (read at BINACK, write at BIOXE, ident at OUTIDENT) instead of as
+ * one decoded transaction. */
+
+bool nd_devices_claims(uint32_t address)
+{
+    int i;
+    for (i = 0; i < g_dev_count; i++)
+        if (nd_device_claims(g_devs[i].dev, address))
+            return true;
+    return false;
+}
+
+static bool nds_claims(void *ctx, uint32_t address)
+{
+    (void)ctx;
+    return nd_devices_claims(address);
+}
+
+static uint16_t nds_read(void *ctx, uint32_t address)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < g_dev_count; i++)
+        if (nd_device_claims(g_devs[i].dev, address))
+            return g_devs[i].dev->vt->read(g_devs[i].dev, address);
+    return 0;
+}
+
+static void nds_write(void *ctx, uint32_t address, uint16_t data)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < g_dev_count; i++)
+        if (nd_device_claims(g_devs[i].dev, address))
+        {
+            g_devs[i].dev->vt->write(g_devs[i].dev, address, data);
+            return;
+        }
+}
+
+static uint16_t nds_ident(void *ctx, uint16_t level)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < g_dev_count; i++)   /* first (nearest) answerer wins */
+    {
+        uint16_t code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
+        if (code != 0)
+            return code;
+    }
+    return 0;
+}
+
+static const nd_bus_slave_dev g_slave_dev = {
+    nds_claims, nds_read, nds_write, nds_ident, NULL
+};
+
+const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)
+{
+    return &g_slave_dev;
+}
+
 void nd_devices_tick(void)
 {
     int i;
@@ -420,8 +491,15 @@ void nd_devices_tick(void)
     for (i = 0; i < g_dev_count; i++)
     {
         nd_device *d = g_devs[i].dev;
+        /* Task #4 fine markers: 1000+i is set BEFORE the lib tick call, 1050+i
+         * right AFTER it returns. If the heartbeat freezes with g_dev_stage
+         * showing 1000+i, core 1 is stuck INSIDE device i's tick(); if it shows
+         * 1050+i it already returned and the stall is later (next device or the
+         * backend drains below). This splits the coarse "stage 30" hang into the
+         * exact call. */
         DEV_STAGE(1000 + i);
         (void)d->vt->tick(d);          /* returns int bits; submits any TX */
+        DEV_STAGE(1050 + i);
     }
     DEV_STAGE(1100);
     nd_char_queue_tick(&g_paper_q);    /* advance the line-printer byte backend */

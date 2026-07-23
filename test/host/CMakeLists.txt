@@ -1,0 +1,124 @@
+# NDModulE HOST unit tests
+#
+# A SEPARATE CMake project from the firmware - it builds with the HOST
+# compiler (gcc/clang/MSVC), NOT the pico cross-toolchain. Same idea as
+# lib/NDDeviceCore's own test build: firmware .c that is pure logic behind a
+# thin hardware seam is lifted onto the host and run under CTest, gated on the
+# nd-120 "TB_RESULT: PASS" convention (a silent test can fail silently).
+#
+# How the SAME firmware source compiles here with no #ifdef: the shim/ dir is
+# prepended to the include path so the handful of pico-sdk headers these files
+# pull in (<hardware/sync.h> for __dmb, <pico/time.h> for time_us_64) resolve
+# to host stand-ins (shim/hardware/sync.h, shim/pico/time.h). The real pico-sdk
+# headers are NOT on this path, so firmware builds are unaffected - this tree is
+# invisible to the firmware CMakeLists.
+#
+# Build + run (from the repo root):
+#   cmake -S test/host -B build-host
+#   cmake --build build-host
+#   ctest --test-dir build-host --output-on-failure
+#
+# See docs/design/HOST-TESTABILITY.md for the roadmap of what to lift next.
+
+cmake_minimum_required(VERSION 3.13)
+project(NDModulE_HostTests C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+enable_testing()
+
+set(REPO_ROOT   ${CMAKE_CURRENT_LIST_DIR}/../..)
+set(NDCORE      ${REPO_ROOT}/lib/NDDeviceCore)
+set(SRC_BUS     ${REPO_ROOT}/src/bus)
+
+# The portable device cores - the genuine library, built exactly as the
+# firmware and the Verilator gate build it (its own tests stay off; we add ours).
+set(NDDEVICECORE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(${NDCORE} NDDeviceCore)
+
+# Include search order: shim FIRST (so <hardware/sync.h> / <pico/time.h> hit our
+# stand-ins), then the core's public headers, the firmware's bus headers, and
+# this dir (td_test.h).
+set(NDM_HOST_INCLUDES
+    ${CMAKE_CURRENT_LIST_DIR}/shim
+    ${NDCORE}/include
+    ${SRC_BUS}
+    ${CMAKE_CURRENT_LIST_DIR}
+)
+
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -g -O1)
+endif()
+
+# --- helper: one test executable + its CTest case, verdict-gated ------------
+function(ndm_host_test name)
+    add_executable(${name} ${ARGN})
+    target_include_directories(${name} PRIVATE ${NDM_HOST_INCLUDES})
+    target_link_libraries(${name} PRIVATE nddevicecore)
+    add_test(NAME ${name} COMMAND ${name})
+    # Same gate as NDDeviceCore: trust the printed verdict, not just exit code.
+    set_tests_properties(${name} PROPERTIES
+        PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
+        FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
+    )
+endfunction()
+
+# --- tests ------------------------------------------------------------------
+
+# 1. Header-only cross-core ring (pure logic; only __dmb via the shim).
+ndm_host_test(host_spsc test_spsc.c)
+
+# 2. Virtual ND memory + its DMA start/poll HAL (time_us_64 via the shim).
+ndm_host_test(host_ndmem test_ndmem.c ${SRC_BUS}/nd_ndmem.c)
+
+# 2b. The ND-100 bus-slave IOX/IDENT handshake (port of NDBus.cpp/ND_BUS_SLAVE.v),
+#     driven with the same scripted sequences as nd_bus_slave_tb.v.
+ndm_host_test(host_bus_slave test_bus_slave.c ${SRC_BUS}/nd_bus_slave.c)
+
+# 2c. The ND-100 DMA bus master (port of ND_DMA_MASTER.v), co-simulated against
+#     a BCU+memory model mirroring nd_dma_master_tb.v.
+ndm_host_test(host_bus_master test_bus_master.c ${SRC_BUS}/nd_bus_master.c)
+
+# 3. The device registry + dispatch running the REAL cores. FAT/DEBUG off keeps
+#    the link surface to: the registry, the terminal backend, and two stubbed
+#    RP2350-only seams (host_stubs.c).
+add_executable(host_dispatch
+    test_dispatch.c
+    ${SRC_BUS}/nd_devices.c
+    ${SRC_BUS}/nd_terminal_backend.c
+    host_stubs.c
+)
+target_include_directories(host_dispatch PRIVATE ${NDM_HOST_INCLUDES})
+target_compile_definitions(host_dispatch PRIVATE
+    NDM_ENABLE_FAT=0
+    NDM_ENABLE_DEBUG=0
+)
+target_link_libraries(host_dispatch PRIVATE nddevicecore)
+add_test(NAME host_dispatch COMMAND host_dispatch)
+set_tests_properties(host_dispatch PROPERTIES
+    PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
+    FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
+)
+
+# 4. Full path: the ND-100 bus handshake (nd_bus_slave) -> the real registry
+#    adapter (nd_devices_bus_slave_dev) -> real cores. Same link surface as
+#    host_dispatch plus nd_bus_slave.c.
+add_executable(host_bus_integration
+    test_bus_integration.c
+    ${SRC_BUS}/nd_bus_slave.c
+    ${SRC_BUS}/nd_devices.c
+    ${SRC_BUS}/nd_terminal_backend.c
+    host_stubs.c
+)
+target_include_directories(host_bus_integration PRIVATE ${NDM_HOST_INCLUDES})
+target_compile_definitions(host_bus_integration PRIVATE
+    NDM_ENABLE_FAT=0
+    NDM_ENABLE_DEBUG=0
+)
+target_link_libraries(host_bus_integration PRIVATE nddevicecore)
+add_test(NAME host_bus_integration COMMAND host_bus_integration)
+set_tests_properties(host_bus_integration PROPERTIES
+    PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
+    FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
+)

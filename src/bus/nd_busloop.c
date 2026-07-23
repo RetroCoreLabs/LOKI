@@ -33,6 +33,9 @@
 
 #include "nd_bus_transport.h"
 #include "nd_bus_virtual.h"
+#if NDM_ENABLE_BUSGPIO
+#include "nd_bus_gpio.h"           /* Phase E: real-pins backend via nd_bus_slave */
+#endif
 #include "nd_devices.h"
 #include "nd_core1_bridge.h"
 #include "nd_terminal_backend.h"   /* drain terminal TX -> console (core 0) */
@@ -163,7 +166,14 @@ static uint8_t int_level(uint16_t bits)
 /* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
 static void busloop_task(void *pv)
 {
+#if NDM_ENABLE_BUSGPIO
+    /* Phase E: drive the REAL ND-100 bus. The gpio poll runs the verified
+     * nd_bus_slave handshake against the registry, so there is no separate
+     * sample/dispatch/drive step (the handshake dispatches internally). */
+    const nd_bus_slave_dev *slave_dev = nd_devices_bus_slave_dev();
+#else
     const nd_bus_transport *t = nd_bus_virtual_get();
+#endif
     uint16_t prev_bits = 0;
     (void)pv;
 
@@ -177,8 +187,10 @@ static void busloop_task(void *pv)
 
     for (;;)
     {
+#if !NDM_ENABLE_BUSGPIO
         bus_cycle    c;
         bus_response r;
+#endif
         uint16_t     bits;
 
         /* GUARD: if the device/DMA invariants are already broken at the top of
@@ -195,6 +207,13 @@ static void busloop_task(void *pv)
             continue;
         }
 
+#if NDM_ENABLE_BUSGPIO
+        /* One real-bus step: sample pins -> nd_bus_slave handshake (which calls
+         * the device layer at the right edges) -> drive pins. */
+        C1_STAGE(20);
+        nd_bus_gpio_poll(slave_dev);
+        g_core1_sampled++;
+#else
         /* Drain all injected cycles: dispatch to the device, drive the reply. */
         while (t->sample(t->ctx, &c))
         {
@@ -204,6 +223,7 @@ static void busloop_task(void *pv)
             C1_STAGE(21);
             t->drive(t->ctx, &c, &r);
         }
+#endif
         C1_STAGE(25);
         GUARD_AT(25);                /* corruption during inject drain? */
 
@@ -257,6 +277,9 @@ void nd_busloop_start(void)
     nd_bus_virtual_init();
     nd_core1_bridge_init();
     nd_devices_init();
+#if NDM_ENABLE_BUSGPIO
+    nd_bus_gpio_init();   /* every ND-bus GPIO to its SAFE state before driving */
+#endif
 
     /* The bus loop: PINNED to core 1. High priority + never-blocking means it
      * owns core 1 exclusively, so no other (core-0) task ever runs there - which

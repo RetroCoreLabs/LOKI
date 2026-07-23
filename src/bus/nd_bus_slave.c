@@ -1,0 +1,170 @@
+/**************************************************************************
+** ND-100 BUS SLAVE - see nd_bus_slave.h.                                 **
+**                                                                        **
+** A line-for-line port of simDevices/NDBus.cpp proccess_bif_signal()     **
+** (the IOX + IDENT path; DMA mastering is a separate module, see          **
+** ND_DMA_MASTER.v / a future nd_bus_master.c). Each edge handler cites the **
+** NDBus.cpp / ND_BUS_SLAVE.v line it mirrors so the equivalence stays     **
+** auditable. Do not "optimise" the edge order - it matches the reference  **
+** and the CPU RTL it was gated against.                                   **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+#include "nd_bus_slave.h"
+
+/* Bus idle / released value: active low, all ones (NDBus.cpp: 0xFFFFFF). */
+#define ND_BUS_RELEASED  0xFFFFFFu
+
+void nd_bus_slave_init(nd_bus_slave *s, const nd_bus_slave_dev *dev)
+{
+    s->dev = dev;
+
+    /* Inactive-high is the released level for every active-low line. */
+    s->prev_bapr_n     = true;
+    s->prev_bioxe_n    = true;
+    s->prev_binack_n   = true;
+    s->prev_outident_n = true;
+
+    s->phase       = ND_BUS_SLAVE_IDLE;
+    s->bus_address = 0;
+    s->bus_claimed = false;
+    s->idcode      = 0;
+
+    s->bd_in_n  = ND_BUS_RELEASED;
+    s->binput_n = true;
+    s->bdap_n   = true;
+    s->bdry_n   = true;
+}
+
+void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
+                       nd_bus_slave_out *out)
+{
+    /* Edge helpers: an active-low line "falls" when it goes high(1)->low(0),
+     * i.e. was released (prev == true) and is now asserted (in == false). */
+    const bool bapr_fall     = (!in->bapr_n)     &&   s->prev_bapr_n;
+    const bool bioxe_fall    = (!in->bioxe_n)    &&   s->prev_bioxe_n;
+    const bool bioxe_rise    = ( in->bioxe_n)    && (!s->prev_bioxe_n);
+    const bool binack_fall   = (!in->binack_n)   &&   s->prev_binack_n;
+    const bool outident_fall = (!in->outident_n) &&   s->prev_outident_n;
+    const bool outident_rise = ( in->outident_n) && (!s->prev_outident_n);
+
+    /* --- Address phase: BAPR falling (NDBus.cpp:55-91) -------------------- *
+     * Capture the de-inverted 24-bit address, decide direction from bit 0
+     * (0 = read, 1 = write), and claim-check BOTH parities because bit 0 is
+     * the R/W flag, not part of the register match. */
+    if (bapr_fall)
+    {
+        s->bus_address = (~in->bd_out_n) & 0xFFFFFFu;         /* :59 invert    */
+        s->bus_claimed = s->dev->claims(s->dev->ctx, s->bus_address & ~1u) ||
+                         s->dev->claims(s->dev->ctx, s->bus_address |  1u); /* :75 */
+        s->phase   = (s->bus_address & 1u) ? ND_BUS_SLAVE_WRITE
+                                           : ND_BUS_SLAVE_READ;  /* :78-87    */
+        s->binput_n = true;                                   /* :90 clear     */
+    }
+
+    /* --- IDENT poll: OUTIDENT falling (NDBus.cpp:94-157) ------------------ *
+     * The level lives in the address captured at BAPR, ENCODED as one of
+     * 004/011/022/043 - decode via table, never a mask. */
+    if (outident_fall)
+    {
+        uint16_t level = 0;
+        switch (s->bus_address)                               /* :99-116       */
+        {
+        case 0004u: level = 10; break;
+        case 0011u: level = 11; break;
+        case 0022u: level = 12; break;
+        case 0043u: level = 13; break;
+        default:    level = 0;  break;   /* unknown code -> no valid level     */
+        }
+
+        s->idcode = s->dev->ident(s->dev->ctx, level);        /* :122          */
+        if (s->idcode > 0)
+        {
+            /* We own this interrupt: tell the CPU we have data, drive the code
+             * (inverted), and wait for BINACK (NDBus.cpp:135-142). */
+            s->binput_n = false;
+            s->bd_in_n  = (~(uint32_t)s->idcode) & 0xFFFFFFu;
+        }
+        else
+        {
+            /* Nobody on this level: RELEASE BD so the CPU reads 0 (not a stale
+             * code from a previous level) and do NOT assert BINPUT (:143-156). */
+            s->bd_in_n  = ND_BUS_RELEASED;
+            s->binput_n = true;
+        }
+    }
+
+    /* --- IDENT release: OUTIDENT rising (NDBus.cpp:159-173) --------------- */
+    if (outident_rise)
+    {
+        if (s->idcode > 0)
+        {
+            s->idcode   = 0;
+            s->binput_n = true;
+            s->bdry_n   = true;
+        }
+        /* Always release the ident data lines so no stale code lingers. */
+        s->bd_in_n = ND_BUS_RELEASED;
+    }
+
+    /* --- IOX data phase: BIOXE falling (NDBus.cpp:194-217) ---------------- *
+     * The (write) data is on BD now. WRITE claimed -> hand it to the device
+     * and assert BDRY (accepted). READ claimed -> assert BINPUT and wait for
+     * BINACK (we must ask permission before driving the bus). */
+    if (bioxe_fall)
+    {
+        const uint16_t data = (uint16_t)((~in->bd_out_n) & 0xFFFFu);  /* :200 */
+
+        if (s->phase == ND_BUS_SLAVE_WRITE && s->bus_claimed)
+        {
+            s->dev->write(s->dev->ctx, s->bus_address, data);  /* :207         */
+            s->bdry_n = false;                                 /* :208 accepted */
+        }
+        if (s->phase == ND_BUS_SLAVE_READ && s->bus_claimed)
+        {
+            s->binput_n = false;                               /* :215          */
+        }
+    }
+
+    /* --- Read answer: BINACK falling (NDBus.cpp:220-236) ------------------ *
+     * CPU is ready to receive. A claimed READ drives the read data; otherwise
+     * a pending IDENT answer drives its code. Both assert BDAP + BDRY. */
+    if (binack_fall)
+    {
+        if (s->phase == ND_BUS_SLAVE_READ && s->bus_claimed)
+        {
+            uint16_t rd = s->dev->read(s->dev->ctx, s->bus_address);
+            s->bd_in_n = (~(uint32_t)rd) & 0xFFFFFFu;          /* :225 invert   */
+            s->bdap_n  = false;
+            s->bdry_n  = false;
+        }
+        else if (s->idcode > 0)
+        {
+            s->bd_in_n = (~(uint32_t)s->idcode) & 0xFFFFFFu;   /* :232          */
+            s->bdap_n  = false;
+            s->bdry_n  = false;
+        }
+    }
+
+    /* --- IOX release: BIOXE rising (NDBus.cpp:239-248) -------------------- */
+    if (bioxe_rise)
+    {
+        s->bdry_n   = true;
+        s->bdap_n   = true;
+        s->binput_n = true;
+        s->bd_in_n  = ND_BUS_RELEASED;
+        s->phase    = ND_BUS_SLAVE_IDLE;
+    }
+
+    /* Latch previous levels for next step's edge detection (NDBus.cpp:312+). */
+    s->prev_bapr_n     = in->bapr_n;
+    s->prev_bioxe_n    = in->bioxe_n;
+    s->prev_binack_n   = in->binack_n;
+    s->prev_outident_n = in->outident_n;
+
+    /* Publish the held outputs. */
+    out->bd_in_n  = s->bd_in_n;
+    out->binput_n = s->binput_n;
+    out->bdap_n   = s->bdap_n;
+    out->bdry_n   = s->bdry_n;
+}

@@ -1,0 +1,260 @@
+/**************************************************************************
+** HOST TEST - nd_bus_master.c: the ND-100 DMA request/grant + memory ref **
+**                                                                       **
+** Co-simulates the ported DMA master against a BCU + memory model built   **
+** from the RTL testbench nd_dma_master_tb.v (ND-06.016.01 chapter V).     **
+** Both step once per "sysclk", each reading the other's registered        **
+** outputs from the previous edge - the standard way to co-sim two          **
+** synchronous modules on a shared clock.                                  **
+**                                                                       **
+** Covered (single-master subset of the RTL tb): the bus-request phase      **
+** (BREQ -> BMEM freeze -> grant), a single-word write + readback, a         **
+** 64-word block via re-requests, grant under a longer arbitration delay,    **
+** the local timeout on dead memory + recovery, and EARLY_REREQ (queue a     **
+** second word while the first is in flight). The two-master chain-priority  **
+** + freeze-hand-off cases stay in the RTL tb (they need the daisy chain).   **
+***************************************************************************/
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+
+#include "td_test.h"
+#include "nd_bus_master.h"
+
+#define BD_RELEASED 0xFFFFFFu
+
+/* ---- BCU + memory model (port of the tb's M_* FSM) ---------------------- */
+
+typedef enum { M_IDLE, M_ARB, M_WAITA, M_WAITD, M_REPLY, M_REL } m_state_t;
+
+typedef struct
+{
+    m_state_t state;
+    bool      enable;        /* 0 = memory dead (timeout test)   */
+    uint8_t   arb_delay;     /* cycles from BREQ to BMEM         */
+    uint8_t   cnt;
+    uint32_t  addr;
+    bool      write;
+    /* driven outputs (registers, active low) */
+    bool      bmem_n;
+    bool      grant_head_n;  /* BCU OUTGRANT -> master INGRANT   */
+    uint32_t  mem_bd_n;
+    bool      bdry_n;
+    uint16_t  mem[65536];
+} bcu_model;
+
+/* One model step. Inputs are the shared bus wires (active low), sampled from
+ * the master's registered outputs this cycle. */
+static void model_step(bcu_model *M, bool breq_bus_n, bool bapr_bus_n,
+                       bool binput_bus_n, bool bdap_bus_n, uint32_t bd_bus_n)
+{
+    switch (M->state)
+    {
+    case M_IDLE:
+        if (!breq_bus_n && M->enable)
+        {
+            M->cnt   = M->arb_delay;
+            M->state = M_ARB;
+        }
+        break;
+    case M_ARB:
+        if (M->cnt != 0) M->cnt--;
+        else
+        {
+            M->bmem_n       = false;   /* freeze requests, enable memory */
+            M->grant_head_n = false;   /* start the grant search */
+            M->state        = M_WAITA;
+        }
+        break;
+    case M_WAITA:
+        if (!bapr_bus_n)               /* address cycle */
+        {
+            M->addr  = (~bd_bus_n) & 0xFFFFFFu;
+            M->write = (!binput_bus_n);   /* BINPUT low = write */
+            M->state = M_WAITD;
+        }
+        break;
+    case M_WAITD:
+        if (!bdap_bus_n)               /* data cycle */
+        {
+            if (M->write)
+                M->mem[M->addr & 0xFFFFu] = (uint16_t)((~bd_bus_n) & 0xFFFFu);
+            else
+                M->mem_bd_n = (~(uint32_t)M->mem[M->addr & 0xFFFFu]) & 0xFFFFFFu;
+            M->bdry_n       = false;   /* data ready / accepted */
+            M->grant_head_n = true;    /* BDRY leading edge kills the grant */
+            M->state        = M_REPLY;
+        }
+        break;
+    case M_REPLY:
+        if (bdap_bus_n)                /* master released BDAP */
+        {
+            M->bdry_n   = true;        /* trailing edge releases the bus */
+            M->mem_bd_n = BD_RELEASED;
+            M->bmem_n   = true;
+            M->state    = M_REL;
+        }
+        break;
+    case M_REL:
+        M->state = M_IDLE;
+        break;
+    }
+}
+
+static void model_init(bcu_model *M)
+{
+    int i;
+    M->state = M_IDLE;
+    M->enable = true;
+    M->arb_delay = 2;
+    M->cnt = 0;
+    M->addr = 0;
+    M->write = false;
+    M->bmem_n = true;
+    M->grant_head_n = true;
+    M->mem_bd_n = BD_RELEASED;
+    M->bdry_n = true;
+    for (i = 0; i < 65536; i++)
+        M->mem[i] = 0xDEAD;
+}
+
+/* ---- co-sim harness ----------------------------------------------------- */
+
+typedef struct
+{
+    nd_bus_master A;
+    bcu_model     M;
+    /* pending client stimulus for the next clock */
+    bool     req, wr;
+    uint32_t addr;
+    uint16_t wdata;
+    /* last observed client outputs */
+    nd_bus_master_out out;
+} harness;
+
+/* One shared clock: build the wired bus from pre-step registered outputs, then
+ * step both modules (each sees the other's previous-edge outputs). */
+static void clk(harness *H)
+{
+    nd_bus_master_out ao;
+    nd_bus_master_in  ain;
+    uint32_t bd_bus_n;
+
+    nd_bus_master_get_out(&H->A, &ao);   /* master's registered outputs */
+
+    /* Wired-AND (active-low) bus. Single master: breq/bapr/binput/bdap are just
+     * the master's; BD is master AND memory. */
+    bd_bus_n = ao.bd_out_n & H->M.mem_bd_n;
+
+    ain.dma_req   = H->req;
+    ain.dma_wr    = H->wr;
+    ain.dma_addr  = H->addr;
+    ain.dma_wdata = H->wdata;
+    ain.ingrant_n = H->M.grant_head_n;
+    ain.bmem_n    = H->M.bmem_n;
+    ain.bd_in_n   = bd_bus_n;
+    ain.bdry_n    = H->M.bdry_n;
+
+    nd_bus_master_step(&H->A, &ain);
+    model_step(&H->M, ao.breq_n, ao.bapr_n, ao.binput_n, ao.bdap_n, bd_bus_n);
+
+    nd_bus_master_get_out(&H->A, &H->out);   /* refresh observed client outputs */
+}
+
+/* One word through the master (tb a_xfer): pulse req, clock until ack. */
+static bool xfer(harness *H, bool wr, uint32_t addr, uint16_t wdata,
+                 uint16_t *rdata, bool *err)
+{
+    int guard;
+
+    H->req = true; H->wr = wr; H->addr = addr; H->wdata = wdata;
+    clk(H);
+    H->req = false;
+    for (guard = 0; !H->out.dma_ack && guard < 500; guard++)
+        clk(H);
+    if (rdata) *rdata = H->out.dma_rdata;
+    if (err)   *err   = H->out.dma_err;
+    return H->out.dma_ack;
+}
+
+/* ---- tests -------------------------------------------------------------- */
+
+int main(void)
+{
+    static harness H;   /* static: 128 KB memory[] off the stack */
+    nd_bus_master_cfg cfg;
+    uint16_t rd;
+    bool err, ok;
+    int i, guard;
+
+    /* Master A config from the tb: TIMEOUT 200, HOLD 0, EARLY_REREQ 1. */
+    cfg.timeout_ticks = 200;
+    cfg.binput_hold   = false;
+    cfg.early_rereq   = true;
+    cfg.min_gap_ticks = 32;
+
+    memset(&H, 0, sizeof H);
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+
+    /* 1: single-word WRITE then READ back (proves request/grant + both phases
+     *    + BD inversion end to end). */
+    ok = xfer(&H, true, 001234u, 0123456u, NULL, &err);
+    CHECK(ok, "write completed (ack)");
+    CHECK(!err, "write no error");
+    CHECK_EQ(H.M.mem[01234u], 0123456u, "memory word written");
+
+    ok = xfer(&H, false, 001234u, 0, &rd, &err);
+    CHECK(ok, "read completed (ack)");
+    CHECK(!err, "read no error");
+    CHECK_EQ(rd, 0123456u, "readback value correct");
+
+    /* 2: 64-word block via re-requests (the device word-counter role). */
+    for (i = 0; i < 64; i++)
+        xfer(&H, true, 02000u + (uint32_t)i, (uint16_t)(0xA000 + i), NULL, NULL);
+    for (i = 0; i < 64; i++)
+    {
+        xfer(&H, false, 02000u + (uint32_t)i, 0, &rd, NULL);
+        CHECK_EQ(rd, (uint16_t)(0xA000 + i), "block readback correct");
+    }
+
+    /* 3: grant under a longer arbitration delay (bus busy). */
+    H.M.arb_delay = 9;
+    ok = xfer(&H, true, 04000u, 0x5A5A, NULL, NULL);
+    CHECK(ok, "delayed-grant write completed");
+    CHECK_EQ(H.M.mem[04000u], 0x5A5A, "delayed-grant write landed");
+    H.M.arb_delay = 2;
+
+    /* 4: dead memory -> local timeout error, BREQ released. */
+    H.M.enable = false;
+    ok = xfer(&H, false, 05000u, 0, &rd, &err);
+    CHECK(ok, "timeout produced an ack");
+    CHECK(err, "timeout flagged as error");
+    CHECK(H.out.breq_n, "BREQ released after timeout");
+    H.M.enable = true;
+
+    /* 5: recovery after timeout - a normal transfer works again. */
+    ok = xfer(&H, true, 06000u, 0xC0DE, NULL, &err);
+    CHECK(ok, "post-timeout transfer completed");
+    CHECK(!err, "post-timeout transfer no error");
+    CHECK_EQ(H.M.mem[06000u], 0xC0DE, "post-timeout write landed");
+
+    /* 6: EARLY_REREQ - queue word 2 while word 1 is still in flight; both land.
+     *    Mirrors the tb: assert req for word 1, then (still busy) change the
+     *    address/data and keep req high one more cycle to buffer word 2. */
+    H.req = true; H.wr = true; H.addr = 010000u; H.wdata = 0x1A1A;
+    clk(&H);
+    H.addr = 010001u; H.wdata = 0x2B2B;   /* word 1 in flight: queue word 2 */
+    clk(&H);
+    H.req = false;
+    for (i = 0, guard = 0; i < 2 && guard < 1000; guard++)
+    {
+        clk(&H);
+        if (H.out.dma_ack) i++;
+    }
+    CHECK_EQ(i, 2, "early re-request produced two acks");
+    CHECK_EQ(H.M.mem[010000u], 0x1A1A, "early re-request word 1 landed");
+    CHECK_EQ(H.M.mem[010001u], 0x2B2B, "early re-request word 2 landed");
+
+    TD_DONE();
+}
