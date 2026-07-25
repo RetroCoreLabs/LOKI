@@ -22,6 +22,7 @@
 #include "hardware/gpio.h"
 
 #include "sd_spi.h"
+#include "sd_csd.h"      /* pure CSD capacity decode (host-tested) */
 #include "boards/olimex_rp2350_pico2_bb48r.h"
 
 #define SD_SPI      OLIMEX_BB48R_SD_SPI_PORT
@@ -195,22 +196,8 @@ static void read_capacity(void)
     if (!read_data(csd, sizeof(csd)))
         return;
 
-    if ((csd[0] >> 6) == 1)
-    {
-        /* CSD v2 (SDHC/SDXC): capacity = (C_SIZE+1) * 512 KB */
-        uint32_t csize = (((uint32_t)csd[7] & 0x3F) << 16) |
-                         ((uint32_t)csd[8] << 8) | csd[9];
-        g_sectors = (csize + 1) * 1024u;
-    }
-    else
-    {
-        /* CSD v1: capacity = (C_SIZE+1) * 2^(C_SIZE_MULT+2) * 2^READ_BL_LEN */
-        uint32_t csize = (((uint32_t)csd[6] & 0x03) << 10) |
-                         ((uint32_t)csd[7] << 2) | (csd[8] >> 6);
-        uint32_t mult  = ((((uint32_t)csd[9] & 0x03) << 1) | (csd[10] >> 7)) + 2;
-        uint32_t blen  = csd[5] & 0x0F;
-        g_sectors = (csize + 1) << (mult + blen - 9);
-    }
+    /* Pure v1/v2 capacity math is host-tested in sd_csd.c. */
+    g_sectors = sd_decode_capacity(csd);
 }
 
 bool sd_init(void)

@@ -17,6 +17,7 @@
 #include "ff.h"
 #include "ndm_fs.h"
 #include "ndm_media.h"
+#include "ndm_media_parse.h"   /* pure config-line parser (host-tested) */
 
 #define NDM_MEDIA_MAX_UNITS 7          /* max over all controllers (scsi 0-6) */
 #define NDM_CFG_PATH        "/ndm.cfg"
@@ -279,43 +280,20 @@ static int ctrl_from_name(const char *name)
 /* Parse one "ctrl.unit = filename" line (in place; skips blanks and #). */
 static void parse_cfg_line(char *line)
 {
-    char *p = line;
-    char *dot, *eq, *key, *val;
-    int   c;
-    long  u;
+    /* Pure parse (whitespace/split/EOL) is host-tested in ndm_media_parse.c;
+     * only the controller-table lookup + unit range check + open stay here. */
+    ndm_cfg_line p = ndm_media_parse_cfg_line(line);
+    int c;
 
-    while (*p == ' ' || *p == '\t')
-        p++;
-    if (*p == '#' || *p == '\0' || *p == '\r' || *p == '\n')
+    if (!p.valid)
         return;
-
-    eq = strchr(p, '=');
-    if (eq == NULL)
-        return;
-    *eq = '\0';
-    key = p;
-    val = eq + 1;
-
-    /* trim key trailing space; trim value leading/trailing space + EOL */
-    { char *k = key + strlen(key); while (k > key && (k[-1] == ' ' || k[-1] == '\t')) *--k = '\0'; }
-    while (*val == ' ' || *val == '\t')
-        val++;
-    { char *v = val + strlen(val);
-      while (v > val && (v[-1] == ' ' || v[-1] == '\t' || v[-1] == '\r' || v[-1] == '\n'))
-          *--v = '\0'; }
-
-    dot = strchr(key, '.');
-    if (dot == NULL)
-        return;
-    *dot = '\0';
-    c = ctrl_from_name(key);
+    c = ctrl_from_name(p.ctrl_name);
     if (c < 0)
         return;
-    u = strtol(dot + 1, NULL, 10);
-    if (u < 0 || u >= CTRL[c].units || val[0] == '\0')
+    if (p.unit < 0 || p.unit >= CTRL[c].units)
         return;
 
-    media_open((ndm_ctrl)c, (uint8_t)u, val, false);
+    media_open((ndm_ctrl)c, (uint8_t)p.unit, p.value, false);
 }
 
 /* Fill still-empty units from their default image, if that file exists. */

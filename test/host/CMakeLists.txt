@@ -80,6 +80,14 @@ ndm_host_test(host_bus_slave test_bus_slave.c ${SRC_BUS}/nd_bus_slave.c)
 #     a BCU+memory model mirroring nd_dma_master_tb.v.
 ndm_host_test(host_bus_master test_bus_master.c ${SRC_BUS}/nd_bus_master.c)
 
+# 2d. The /ndm.cfg line parser (pure string logic extracted from ndm_media.c).
+ndm_host_test(host_media_parse test_media_parse.c ${REPO_ROOT}/src/fs/ndm_media_parse.c)
+target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)
+
+# 2e. SD CSD capacity decode (pure v1/v2 bit-math extracted from sd_spi.c).
+ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
+target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)
+
 # 3. The device registry + dispatch running the REAL cores. FAT/DEBUG off keeps
 #    the link surface to: the registry, the terminal backend, and two stubbed
 #    RP2350-only seams (host_stubs.c).

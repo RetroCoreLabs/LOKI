@@ -40,6 +40,7 @@ typedef struct
     bool      grant_head_n;  /* BCU OUTGRANT -> master INGRANT   */
     uint32_t  mem_bd_n;
     bool      bdry_n;
+    bool      binput_in_data;   /* was BINPUT still asserted in the data phase? */
     uint16_t  mem[65536];
 } bcu_model;
 
@@ -71,12 +72,17 @@ static void model_step(bcu_model *M, bool breq_bus_n, bool bapr_bus_n,
         {
             M->addr  = (~bd_bus_n) & 0xFFFFFFu;
             M->write = (!binput_bus_n);   /* BINPUT low = write */
+            M->binput_in_data = false;    /* fresh per transaction */
             M->state = M_WAITD;
         }
         break;
     case M_WAITD:
         if (!bdap_bus_n)               /* data cycle */
         {
+            /* Record whether BINPUT is STILL asserted now (data phase). A
+             * BINPUT_HOLD=0 master released it with BAPR; a HOLD=1 master
+             * holds it to the BDRY leading edge. */
+            M->binput_in_data = (!binput_bus_n);
             if (M->write)
                 M->mem[M->addr & 0xFFFFu] = (uint16_t)((~bd_bus_n) & 0xFFFFu);
             else
@@ -114,6 +120,7 @@ static void model_init(bcu_model *M)
     M->grant_head_n = true;
     M->mem_bd_n = BD_RELEASED;
     M->bdry_n = true;
+    M->binput_in_data = false;
     for (i = 0; i < 65536; i++)
         M->mem[i] = 0xDEAD;
 }
@@ -203,6 +210,7 @@ int main(void)
     CHECK(ok, "write completed (ack)");
     CHECK(!err, "write no error");
     CHECK_EQ(H.M.mem[01234u], 0123456u, "memory word written");
+    CHECK(!H.M.binput_in_data, "HOLD=0: BINPUT released before the data phase");
 
     ok = xfer(&H, false, 001234u, 0, &rd, &err);
     CHECK(ok, "read completed (ack)");
@@ -255,6 +263,22 @@ int main(void)
     CHECK_EQ(i, 2, "early re-request produced two acks");
     CHECK_EQ(H.M.mem[010000u], 0x1A1A, "early re-request word 1 landed");
     CHECK_EQ(H.M.mem[010001u], 0x2B2B, "early re-request word 2 landed");
+
+    /* 7: BINPUT_HOLD=1 variant (was untested). Re-init the same harness with the
+     *    hold config; a write must still land AND BINPUT must remain asserted
+     *    through the data phase - the differential against test 1's HOLD=0. */
+    cfg.binput_hold = true;
+    cfg.early_rereq = false;
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+    ok = xfer(&H, true, 011000u, 0x9C9C, NULL, &err);
+    CHECK(ok, "HOLD=1 write completed");
+    CHECK(!err, "HOLD=1 write no error");
+    CHECK_EQ(H.M.mem[011000u], 0x9C9C, "HOLD=1 write landed");
+    CHECK(H.M.binput_in_data, "HOLD=1: BINPUT held through the data phase");
+    /* readback still correct with the hold variant */
+    xfer(&H, false, 011000u, 0, &rd, NULL);
+    CHECK_EQ(rd, 0x9C9C, "HOLD=1 readback correct");
 
     TD_DONE();
 }

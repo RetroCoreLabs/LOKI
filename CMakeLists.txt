@@ -221,8 +221,10 @@ if(NDM_ENABLE_FAT)
         external/FatFs/ffsystem.c    # ff_memalloc/ff_memfree - FF_USE_LFN=3 heap-allocs the LFN buffer
         src/fs/ff_diskio.c
         src/fs/sd_spi.c
+        src/fs/sd_csd.c              # pure CSD capacity decode (host-tested)
         src/fs/ndm_fs.c              # shared ref-counted mount (dos + debug log)
         src/fs/ndm_media.c           # controller-unit <-> image-file backend
+        src/fs/ndm_media_parse.c     # pure /ndm.cfg line parser (host-tested)
         src/app/floppy_cmd.c         # `floppy` image-swap sub-shell
     )
     target_include_directories(ndmodule_core PUBLIC
