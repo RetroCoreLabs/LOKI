@@ -37,6 +37,9 @@
 #include "nd_floppy_dma.h"
 #include "nd_ndmem.h"
 #include "ndm_media.h"
+#if NDM_DMA_VIA_MASTER
+#include "nd_bus_master_hal.h"   /* route device DMA through the real bus master */
+#endif
 #endif
 
 #if NDM_ENABLE_DEBUG
@@ -328,7 +331,15 @@ void nd_devices_init(void)
 #if NDM_ENABLE_FAT
     /* Floppy DMA controller: virtual ND memory + cross-core storage bridge. */
     nd_ndmem_init();
+#if NDM_DMA_VIA_MASTER
+    /* Route each DMA word through the real nd_bus_master request/grant/data
+     * handshake (against a virtual BCU over the same nd_ndmem window). Default
+     * OFF: the plain nd_ndmem_dma_hal is the proven same-tick path. */
+    nd_bus_master_hal_init();
+    nd_dma_engine_init(&g_dma_engine, nd_bus_master_hal_get(), NULL);
+#else
     nd_dma_engine_init(&g_dma_engine, nd_ndmem_dma_hal(), NULL);
+#endif
     nd_storage_queue_init(&g_store_q, nd_core1_bridge_storage_dev());
     if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_store_q))
     {

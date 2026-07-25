@@ -80,6 +80,11 @@ ndm_host_test(host_bus_slave test_bus_slave.c ${SRC_BUS}/nd_bus_slave.c)
 #     a BCU+memory model mirroring nd_dma_master_tb.v.
 ndm_host_test(host_bus_master test_bus_master.c ${SRC_BUS}/nd_bus_master.c)
 
+# 2c2. The DMA HAL over nd_bus_master: a device DMA word traverses the real
+#      master handshake into the shared nd_ndmem window (nd_ndmem needs the shim).
+ndm_host_test(host_bus_master_hal test_bus_master_hal.c
+    ${SRC_BUS}/nd_bus_master_hal.c ${SRC_BUS}/nd_bus_master.c ${SRC_BUS}/nd_ndmem.c)
+
 # 2d. The /ndm.cfg line parser (pure string logic extracted from ndm_media.c).
 ndm_host_test(host_media_parse test_media_parse.c ${REPO_ROOT}/src/fs/ndm_media_parse.c)
 target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)

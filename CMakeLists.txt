@@ -165,6 +165,15 @@ option(NDM_ENABLE_BUSSIM "Virtual bus harness: 'iox'/'ident' inject + device dis
 # UNVALIDATED, drives physical ND-bus pins; only enable for hardware bring-up on
 # the Tang-20K rig / PCB. Needs the same seam as BUSSIM (nd_bus_transport).
 option(NDM_ENABLE_BUSGPIO "Phase E gpio bus backend (real pins, UNVALIDATED)" OFF)
+# Route device DMA through the real nd_bus_master request/grant/data handshake
+# (against a virtual BCU over the nd_ndmem window) instead of the same-tick
+# nd_ndmem_dma_hal. Default OFF: nd_ndmem_dma_hal is the proven floppy-boot path;
+# this exercises the verified master and is the seam the gpio DMA master plugs
+# into. Requires FAT (the DMA device path) + BUSSIM (nd_ndmem/master live there).
+option(NDM_DMA_VIA_MASTER "Device DMA via nd_bus_master (virtual BCU)" OFF)
+if(NDM_DMA_VIA_MASTER AND NOT (NDM_ENABLE_FAT AND NDM_ENABLE_BUSSIM))
+    message(FATAL_ERROR "NDM_DMA_VIA_MASTER=ON requires NDM_ENABLE_FAT=ON and NDM_ENABLE_BUSSIM=ON")
+endif()
 # Embed the norskdata-ndfs library (submodule) as an optional module: `ndfs <file>`
 # opens a FAT image as an ND filesystem over the block-IO seam. Requires FAT.
 option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
@@ -263,6 +272,7 @@ if(NDM_ENABLE_BUSSIM)
         src/bus/nd_watchpoint.c          # task #4: self-hosted DWT write-watchpoint
         src/bus/nd_bus_slave.c           # portable ND-100 IOX/IDENT handshake (host-tested)
         src/bus/nd_bus_master.c          # portable ND-100 DMA request/grant master (host-tested)
+        src/bus/nd_bus_master_hal.c      # DMA HAL routing device DMA through nd_bus_master
     )
 endif()
 
@@ -343,6 +353,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_DBG_RING_LEN=${NDM_DBG_RING_LEN}
     NDM_ENABLE_BUSSIM=$<BOOL:${NDM_ENABLE_BUSSIM}>
     NDM_ENABLE_BUSGPIO=$<BOOL:${NDM_ENABLE_BUSGPIO}>
+    NDM_DMA_VIA_MASTER=$<BOOL:${NDM_DMA_VIA_MASTER}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
 )
 
