@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "td_test.h"
 #include "nd_bus_arbiter.h"
@@ -49,10 +50,122 @@ static nd_arb_in zero_in(void)
     return in;
 }
 
-int main(void)
+/* =====================================================================
+ * CONFORMANCE VECTORS (docs/design/PIO-BUS-ARBITER.md 5a).
+ *
+ * A scripted input sequence with FROZEN expected outputs. It is the
+ * executable contract the future PIO SM_ARB port must reproduce bit-for-bit.
+ * Two uses:
+ *   - CTest run (no args): replay and CHECK every output field against the
+ *     golden below - so any change to the ownership timeline fails here first.
+ *   - `host_bus_arbiter --emit-vectors`: print the CSV to stdout (redirect to
+ *     a file to regenerate the contract after an INTENDED behaviour change).
+ *
+ * The sequence walks every transition: a full slave (IOX) cycle incl. the BD
+ * data window, a full master (DMA) cycle incl. the read-data phase (BD OFF)
+ * and the late-IOX anomaly flag, the IDLE tie (slave wins), the one-idle-gap
+ * hand-off to master, and an orthogonal interrupt.
+ * ===================================================================== */
+typedef struct
+{
+    const char *tag;
+    /* inputs */
+    bool sa, sbd, sctrl, mwant, mact, mbd, mctrl, bapr, intp;
+    /* expected outputs: owner 0=NONE 1=SLAVE 2=MASTER */
+    uint8_t owner;
+    bool bd, ctrl, mgo, anom, intdrv;
+} vec_row;
+
+static const vec_row VEC[] = {
+    /* tag              sa sbd sct  mw ma mbd mct bap ip | own bd ct mg an id */
+    { "iox-begin",       1, 0, 0,   0, 0, 0, 0,  0,  0,    1, 0, 0, 0, 0, 0 },
+    { "iox-binput",      1, 0, 1,   0, 0, 0, 0,  0,  0,    1, 0, 1, 0, 0, 0 },
+    { "iox-data",        1, 1, 1,   0, 0, 0, 0,  0,  0,    1, 1, 1, 0, 0, 0 },
+    { "iox-release",     0, 0, 0,   0, 0, 0, 0,  0,  0,    0, 0, 0, 0, 0, 0 },
+    { "dma-request",     0, 0, 0,   1, 0, 0, 0,  0,  0,    2, 0, 0, 1, 0, 0 },
+    { "dma-address",     0, 0, 0,   1, 1, 1, 1,  0,  0,    2, 1, 1, 1, 0, 0 },
+    { "dma-readdata",    0, 0, 0,   1, 1, 0, 1,  0,  0,    2, 0, 1, 1, 0, 0 },
+    { "dma-late-iox",    0, 0, 0,   1, 1, 1, 1,  1,  0,    2, 1, 1, 1, 1, 0 },
+    { "dma-done",        0, 0, 0,   0, 0, 0, 0,  0,  0,    0, 0, 0, 0, 0, 0 },
+    { "tie-slave-wins",  1, 0, 0,   1, 0, 0, 0,  0,  0,    1, 0, 0, 0, 0, 0 },
+    { "tie-hold",        1, 0, 0,   1, 0, 0, 0,  0,  0,    1, 0, 0, 0, 0, 0 },
+    { "idle-gap",        0, 0, 0,   1, 0, 0, 0,  0,  0,    0, 0, 0, 0, 0, 0 },
+    { "master-after",    0, 0, 0,   1, 0, 0, 0,  0,  0,    2, 0, 0, 1, 0, 0 },
+    { "drain",           0, 0, 0,   0, 0, 0, 0,  0,  0,    0, 0, 0, 0, 0, 0 },
+    { "interrupt",       0, 0, 0,   0, 0, 0, 0,  0,  1,    0, 0, 0, 0, 0, 1 },
+};
+#define VEC_N ((int)(sizeof VEC / sizeof VEC[0]))
+
+static nd_arb_in row_in(const vec_row *r)
+{
+    nd_arb_in in = zero_in();
+    in.slave_active      = r->sa;
+    in.slave_drive_bd    = r->sbd;
+    in.slave_drive_ctrl  = r->sctrl;
+    in.master_want_bus   = r->mwant;
+    in.master_active     = r->mact;
+    in.master_drive_bd   = r->mbd;
+    in.master_drive_ctrl = r->mctrl;
+    in.bapr_fall_at_us   = r->bapr;
+    in.int_pending       = r->intp;
+    return in;
+}
+
+/* Replay the vector script through a FRESH arbiter. emit=true dumps the CSV
+ * contract; emit=false checks each output field against the frozen golden. */
+static void run_vectors(bool emit)
+{
+    nd_bus_arbiter a;
+    int i;
+
+    nd_bus_arbiter_init(&a);
+
+    if (emit)
+        printf("step,tag,sa,sbd,sctrl,mwant,mact,mbd,mctrl,bapr,intp,"
+               "owner,bd_oe,ctrl,master_go,anomaly,int_drive\n");
+
+    for (i = 0; i < VEC_N; i++)
+    {
+        const vec_row *r = &VEC[i];
+        nd_arb_in  in = row_in(r);
+        nd_arb_out o;
+
+        nd_bus_arbiter_step(&a, &in, &o);
+
+        if (emit)
+        {
+            printf("%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d,%d,%d,%d\n",
+                   i, r->tag, r->sa, r->sbd, r->sctrl, r->mwant, r->mact,
+                   r->mbd, r->mctrl, r->bapr, r->intp,
+                   (unsigned)o.owner, o.bd_oe_enable, o.ctrl_drive_enable,
+                   o.master_go, o.anomaly_missed_iox, o.int_drive);
+            continue;
+        }
+
+        /* Golden check - each field, tagged by row so a diff is legible. */
+        CHECK_EQ(o.owner,              r->owner,  r->tag);
+        CHECK_EQ(o.bd_oe_enable,       r->bd,     r->tag);
+        CHECK_EQ(o.ctrl_drive_enable,  r->ctrl,   r->tag);
+        CHECK_EQ(o.master_go,          r->mgo,    r->tag);
+        CHECK_EQ(o.anomaly_missed_iox, r->anom,   r->tag);
+        CHECK_EQ(o.int_drive,          r->intdrv, r->tag);
+        /* The safety property still holds on every scripted step. */
+        CHECK(nd_bus_arbiter_invariant_ok(&o), r->tag);
+    }
+}
+
+int main(int argc, char **argv)
 {
     nd_arb_in  in;
     nd_arb_out o;
+
+    /* Contract-dump mode: print the conformance-vector CSV and exit (no
+     * verdict line - this is the artifact the PIO port diffs against). */
+    if (argc > 1 && strcmp(argv[1], "--emit-vectors") == 0)
+    {
+        run_vectors(true);
+        return 0;
+    }
 
     nd_bus_arbiter_init(&g_arb);
 
@@ -205,6 +318,11 @@ int main(void)
     CHECK(o.anomaly_missed_iox, "collision-B: the un-answerable IOX is flagged");
     CHECK(!eff_slave_bd(&in, &o), "collision-B: intruding slave BD drive blocked");
     in = zero_in(); step(&in);
+
+    /* ================= CONFORMANCE VECTORS (the frozen contract) ======== *
+     * Replay the scripted sequence and check every output field against the
+     * golden table - the same rows `--emit-vectors` dumps for the PIO port. */
+    run_vectors(false);
 
     TD_DONE();
 }

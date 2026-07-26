@@ -286,9 +286,16 @@ the drive-gating (`bd_oe = owner && drive_bd`) is proven separately by observing
 that `/BD_OE_BUS` never asserts without the matching grant flag — the physical
 restatement of `invariant_ok()`.
 
-**This is the concrete next code step for the PIO track** (host-only, safe to do
-before any `.pio` exists): add the vector-export mode to the arbiter host test so
-the contract file exists and is regenerated on every C change.
+**DONE (2026-07-26).** `test/host/test_bus_arbiter.c` now carries a frozen
+conformance-vector table (`VEC[]`, 15 scripted steps covering a full slave cycle,
+a full master cycle incl. the read-data phase and the late-IOX anomaly, the IDLE
+tie, the one-idle-gap hand-off, and an orthogonal interrupt). Two uses:
+- **CTest run** replays the script and checks every output field against the
+  golden, so any change to the ownership timeline fails here first (233 checks).
+- **`host_bus_arbiter --emit-vectors`** prints the CSV contract to stdout
+  (`step,tag,inputs... -> owner,bd_oe,ctrl,master_go,anomaly,int_drive`) — the
+  artifact the PIO port replays and diffs against. Regenerate it (redirect to a
+  file) only after an *intended* behaviour change.
 
 ---
 
