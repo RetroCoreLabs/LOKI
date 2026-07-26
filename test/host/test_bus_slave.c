@@ -13,6 +13,10 @@
 ** the three fixes by construction: bus inversion, direction-from-LSB, and **
 ** the 004/011/022/043 IDENT decode. (Real-core routing is covered by      **
 ** host_dispatch.)                                                        **
+**                                                                       **
+** Test 9 exhausts the IDENT decode across ALL FOUR levels with distinct   **
+** poll codes AND distinct identity codes (poll code != level != identity), **
+** plus lookalike-but-invalid poll codes (012=10dec, 013=11dec) -> nothing. **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>
@@ -70,6 +74,39 @@ static uint16_t fd_ident(void *ctx, uint16_t level)
     return (level == FD_LEVEL && d->int_pending) ? FD_IDENT : 0u;
 }
 
+/* --- a device pending on ALL FOUR levels, each with a DISTINCT identity code -
+ * Used to prove the whole IDENT-code story, not just the level-11 lookalike:
+ *   - the POLL CODE on BD (CPU -> bus at BAPR) is 004/011/022/043 for levels
+ *     10/11/12/13 - it is NOT the level integer (10/11/12/13 or 012/013 octal),
+ *   - the IDENTITY CODE the device drives back (device -> bus) is a THIRD value
+ *     that identifies the DEVICE, not the level (real examples: floppy DMA = 021,
+ *     floppy PIO = 017),
+ *   - an unrecognised poll code answers nothing.
+ * Two distinct octal codes travel in one IDENT cycle; this device keeps them
+ * distinct so a conflation would fail a CHECK. */
+typedef struct { uint16_t last_level; } multi_dev;
+
+#define MD_ID10  021u    /* level 10 (poll 004) -> identity 021 (floppy-DMA-like) */
+#define MD_ID11  017u    /* level 11 (poll 011) -> identity 017 (floppy-PIO-like) */
+#define MD_ID12  0155u   /* level 12 (poll 022) -> identity 0155                  */
+#define MD_ID13  0177u   /* level 13 (poll 043) -> identity 0177                  */
+
+static bool     md_claims(void *c, uint32_t a) { (void)c; (void)a; return false; }
+static uint16_t md_read  (void *c, uint32_t a) { (void)c; (void)a; return 0; }
+static void     md_write (void *c, uint32_t a, uint16_t d) { (void)c; (void)a; (void)d; }
+static uint16_t md_ident (void *c, uint16_t level)
+{
+    ((multi_dev *)c)->last_level = level;    /* record what the slave decoded */
+    switch (level)
+    {
+    case 10: return MD_ID10;
+    case 11: return MD_ID11;
+    case 12: return MD_ID12;
+    case 13: return MD_ID13;
+    default: return 0u;                       /* invalid / unowned level */
+    }
+}
+
 /* --- the test sequence ---------------------------------------------------- */
 
 int main(void)
@@ -125,6 +162,81 @@ int main(void)
     /* 8: a second write to an even/odd pair confirms READ vs WRITE never cross:
      *    reading the status did not trigger a write. */
     CHECK_EQ(dev.last_write_addr, FD_CONTROL, "reads never invoked write()");
+
+    /* 9: IDENT across ALL FOUR levels with distinct poll and identity codes.
+     *    Proves the full decode table (not just the 004->10 case in test 6) and
+     *    that poll code != level != identity code. */
+    {
+        multi_dev md = { 0 };
+        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md };
+        static const struct { uint16_t poll, level, ident; } okv[] = {
+            { 0004u, 10u, MD_ID10 },   /* NB poll 004 != level 10 */
+            { 0011u, 11u, MD_ID11 },   /* the ONLY level whose poll code resembles it */
+            { 0022u, 12u, MD_ID12 },   /* poll 022 != level 12 */
+            { 0043u, 13u, MD_ID13 },   /* poll 043 != level 13 */
+        };
+        /* Codes that LOOK plausible but are NOT valid poll codes - notably 012
+         * (=10 dec) and 013 (=11 dec), the trap of assuming poll_code == level. */
+        static const uint16_t badv[] = { 0010u, 0012u, 0013u, 0000u, 0005u, 0044u };
+        int k;
+
+        bms_init(&S, &mvt);
+
+        for (k = 0; k < 4; k++)
+        {
+            md.last_level = 0;
+            code = 0;
+            hit  = bms_ident(&S, okv[k].poll, &code);
+            CHECK(hit, "IDENT: valid poll code hits");
+            CHECK_EQ(md.last_level, okv[k].level, "IDENT: poll code decoded to the right level");
+            CHECK_EQ(code, okv[k].ident, "IDENT: device drove its DISTINCT identity code");
+            /* document the gotcha as runtime asserts: the three octal values
+             * (poll, level, identity) are genuinely different. */
+            CHECK(okv[k].poll != okv[k].level, "IDENT: poll code differs from the level number");
+            CHECK(okv[k].ident != okv[k].level && okv[k].ident != okv[k].poll,
+                  "IDENT: identity code differs from both level and poll code");
+        }
+
+        for (k = 0; k < (int)(sizeof badv / sizeof badv[0]); k++)
+        {
+            md.last_level = 0xFFFFu;
+            code = 0xFFFFu;
+            hit  = bms_ident(&S, badv[k], &code);
+            CHECK(!hit, "IDENT: unrecognised poll code answers nothing");
+            CHECK_EQ(md.last_level, 0u, "IDENT: unrecognised poll code decodes to level 0");
+            CHECK_EQ(code, 0u, "IDENT: unrecognised poll code leaves BD released (reads 0)");
+        }
+
+        /* 9b: the poll code is decoded on the LOW 16 BITS (bus_address & 0xFFFF)
+         *     to match ND_BUS_SLAVE.v [15:0]: junk in bits 16-23 must NOT defeat
+         *     a valid poll. bms_ident only drives 16 bits, so drive a full 24-bit
+         *     poll (0x11_0011 = level-11 code 011 with a dirty high byte) by hand
+         *     and confirm it still decodes to level 11. */
+        {
+            int g;
+            /* high byte 0xAB (bits 16-23, ignored) + low bits = poll code 011
+             * octal (level 11). Without the & 0xFFFF this decodes to level 0. */
+            uint32_t poll24 = ((uint32_t)0xABu << 16) | 0011u;
+            md.last_level = 0xFFFFu;
+            S.in.bd_out_n = (~poll24) & 0xFFFFFFu;
+            S.in.bapr_n   = false;
+            bms_step(&S); bms_step(&S);
+            S.in.bapr_n   = true;
+            S.in.bd_out_n = 0xFFFFFFu;
+            bms_step(&S);
+            S.in.outident_n = false;                             /* poll */
+            for (g = 0; S.out.binput_n && g < 10; g++) bms_step(&S);
+            CHECK(!S.out.binput_n, "IDENT: high-byte junk does not defeat the poll (16-bit mask)");
+            CHECK_EQ(md.last_level, 11u, "IDENT: low-16 poll code 011 -> level 11 despite bits 16-23");
+            S.in.binack_n = false;
+            for (g = 0; S.out.bdry_n && g < 20; g++) bms_step(&S);
+            code = (uint16_t)((~S.out.bd_in_n) & 0xFFFFu);
+            CHECK_EQ(code, MD_ID11, "IDENT: identity code 017 returned for the masked poll");
+            S.in.binack_n   = true;
+            S.in.outident_n = true;
+            bms_step(&S); bms_step(&S);
+        }
+    }
 
     TD_DONE();
 }

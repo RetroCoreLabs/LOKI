@@ -254,6 +254,31 @@ a mask** (`nd_bus_slave.c:71-78`; the banner calls the `& 0x3F` approach a forme
 device answers with a nonzero ident code we drive it and wait for BINACK. Source:
 `outident_fall` (:68), `binack_fall` ident branch (:141), `outident_rise` (:98).
 
+> **TWO distinct octal codes ride one IDENT cycle — do not conflate them.**
+>
+> 1. **Poll code** (CPU → bus, strobed at BAPR): identifies the *level* being polled. It is
+>    **NOT the level integer** — only level 11 coincidentally resembles its own number:
+>
+>    | Interrupt level | Poll code on BD (octal) |
+>    |---|---|
+>    | 10 | **004** |
+>    | 11 | **011** |
+>    | 12 | **022** |
+>    | 13 | **043** |
+>
+>    So `012`/`013` octal (which *look* like level numbers) are **invalid** poll codes and
+>    answer nothing. The decode is a table on the **low 16 bits** (`nd_bus_slave.c:71-78`,
+>    `bus_address & 0xFFFF`), matching `ND_BUS_SLAVE.v:82-85` (`[15:0]`) — the level lives in
+>    address bits 0-5 and bits 16-23 carry no meaning. (`NDBus.cpp:99` switches on the full
+>    24-bit value but agrees for every valid poll, whose high byte is zero.)
+> 2. **Identity code** (device → bus, driven during the answer): identifies *which device*
+>    (e.g. floppy DMA = **021**, floppy PIO = **017**) — the interrupt-vector source the CPU
+>    reads. It is a **separate value** from both the level and the poll code.
+>
+> A device answers only if it had a pending interrupt on the polled level (its `ident(level)`
+> returns nonzero); otherwise it stays off the bus and the poll passes on down the daisy chain.
+> Exhaustively covered for all four levels in `test/host/test_bus_slave.c` (test 9).
+
 ```mermaid
 sequenceDiagram
     participant CPU as ND-100 CPU/bus

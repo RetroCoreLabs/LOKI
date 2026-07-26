@@ -63,12 +63,20 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
     }
 
     /* --- IDENT poll: OUTIDENT falling (NDBus.cpp:94-157) ------------------ *
-     * The level lives in the address captured at BAPR, ENCODED as one of
-     * 004/011/022/043 - decode via table, never a mask. */
+     * The POLL CODE lives in the address captured at BAPR, ENCODED as one of
+     * 004/011/022/043 (levels 10/11/12/13) - decode via table, never a mask,
+     * and NOT the level integer (only 011 resembles its level). What the device
+     * drives back (s->idcode below) is a SEPARATE IDENTITY CODE naming the
+     * device (e.g. floppy DMA 021), not the level. Two distinct octal codes.
+     * The poll code sits in the low bits: we decode s->bus_address & 0xFFFF to
+     * match ND_BUS_SLAVE.v:82-85 ([15:0]) - the level is in address bits 0-5 and
+     * bits 16-23 carry no meaning in an IDENT poll. (NDBus.cpp:99 switched on the
+     * full 24-bit value; identical for every real poll code, which is zero in the
+     * high byte - see BUS-SCENARIOS.md sec 5.) */
     if (outident_fall)
     {
         uint16_t level = 0;
-        switch (s->bus_address)                               /* :99-116       */
+        switch (s->bus_address & 0xFFFFu)                     /* :99-116, [15:0] */
         {
         case 0004u: level = 10; break;
         case 0011u: level = 11; break;
