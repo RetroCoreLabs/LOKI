@@ -504,5 +504,100 @@ int main(void)
     ok = xfer(&H, false, 0x0555, 0, &rd, NULL);
     CHECK_EQ(rd, 0x1234, "no-skew read still correct (baseline)");
 
+    /* ===================================================================== *
+     * Grant handshake + daisy chain (ND_DMA_MASTER.v grant gate + OUTGRANT).
+     * These drive the RAW FSM directly so INGRANT/BMEM can be controlled
+     * edge-by-edge, independent of the BCU co-sim model.
+     * ===================================================================== */
+
+    /* 15: GRANT ORDERING - the master must NOT advance past the request phase
+     *     until it is actually granted: BMEM active AND the INGRANT token here
+     *     AND its request frozen. Proves we never drive an address/strobe before
+     *     the grant, and that once granted we CONSUME the token (OUTGRANT stays
+     *     released) rather than passing it on while we hold the bus. */
+    {
+        nd_bus_master     gm;
+        nd_bus_master_in  gin;
+        nd_bus_master_out go;
+        nd_bus_master_cfg gc;
+        int s;
+
+        gc.timeout_ticks = 4096u; gc.binput_hold = false;
+        gc.early_rereq = false;   gc.min_gap_ticks = 0u;
+        nd_bus_master_init(&gm, &gc);
+
+        gin.dma_req = false; gin.dma_wr = true; gin.dma_addr = 010000u; gin.dma_wdata = 0x55;
+        gin.ingrant_n = true; gin.bmem_n = true; gin.bd_in_n = BD_RELEASED; gin.bdry_n = true;
+
+        gin.dma_req = true;  nd_bus_master_step(&gm, &gin);   /* IDLE -> REQ */
+        gin.dma_req = false;
+
+        /* no grant yet (no BMEM, no INGRANT): assert BREQ, drive nothing */
+        for (s = 0; s < 3; s++)
+        {
+            nd_bus_master_step(&gm, &gin);
+            nd_bus_master_get_out(&gm, &go);
+            CHECK(!go.breq_n,  "grant-order: BREQ asserted to request the bus");
+            CHECK(go.bapr_n,   "grant-order: NO address strobe before the grant");
+            CHECK_EQ(go.bd_out_n, BD_RELEASED, "grant-order: BD not driven before grant");
+            CHECK(go.dma_busy, "grant-order: still busy, waiting for the grant");
+        }
+
+        /* BMEM leading edge but token NOT here yet: freeze, still must not advance */
+        gin.bmem_n = false;                        /* ingrant_n still released */
+        nd_bus_master_step(&gm, &gin);
+        nd_bus_master_get_out(&gm, &go);
+        CHECK(go.bapr_n, "grant-order: BMEM alone (no INGRANT) does NOT grant us");
+
+        /* token arrives: only NOW does the address phase begin */
+        gin.ingrant_n = false;                     /* bmem_n stays low */
+        nd_bus_master_step(&gm, &gin);
+        nd_bus_master_get_out(&gm, &go);
+        CHECK(!go.bapr_n,   "grant-order: address strobe only after BMEM+INGRANT+frozen");
+        CHECK(go.breq_n,    "grant-order: BREQ dropped once granted");
+        CHECK(go.outgrant_n,"grant-order: granted master CONSUMES the token (OUTGRANT not forwarded)");
+    }
+
+    /* 16: DAISY PASS-THROUGH - an INGRANT token arriving while we did NOT request
+     *     the bus (never asserted BREQ) MUST be forwarded to OUTGRANT (the next
+     *     controller slot down the chain), and we must take no bus cycle. This is
+     *     the anti-starvation property of the grant daisy - the case the co-sim
+     *     single-master model never exercised. */
+    {
+        nd_bus_master     gm;
+        nd_bus_master_in  gin;
+        nd_bus_master_out go;
+        nd_bus_master_cfg gc;
+
+        gc.timeout_ticks = 4096u; gc.binput_hold = false;
+        gc.early_rereq = false;   gc.min_gap_ticks = 0u;
+        nd_bus_master_init(&gm, &gc);
+
+        gin.dma_req = false; gin.dma_wr = false; gin.dma_addr = 0; gin.dma_wdata = 0;
+        gin.ingrant_n = true; gin.bmem_n = true; gin.bd_in_n = BD_RELEASED; gin.bdry_n = true;
+
+        /* idle, no token: nothing to forward */
+        nd_bus_master_step(&gm, &gin);
+        nd_bus_master_get_out(&gm, &go);
+        CHECK(go.outgrant_n, "daisy: idle + no INGRANT -> OUTGRANT released");
+        CHECK(!go.dma_busy,  "daisy: idle, not busy");
+
+        /* token arrives although we never requested it */
+        gin.ingrant_n = false;
+        nd_bus_master_step(&gm, &gin);
+        nd_bus_master_get_out(&gm, &go);
+        CHECK(!go.outgrant_n, "daisy: unrequested INGRANT is FORWARDED to OUTGRANT (next slot)");
+        CHECK(go.breq_n,      "daisy: we never asserted BREQ");
+        CHECK(!go.dma_busy,   "daisy: we do NOT seize the bus");
+        CHECK(go.bapr_n && go.bdap_n, "daisy: we drive no bus cycle");
+        CHECK_EQ(go.bd_out_n, BD_RELEASED, "daisy: BD stays released");
+
+        /* token releases -> we stop forwarding */
+        gin.ingrant_n = true;
+        nd_bus_master_step(&gm, &gin);
+        nd_bus_master_get_out(&gm, &go);
+        CHECK(go.outgrant_n, "daisy: OUTGRANT released when INGRANT releases");
+    }
+
     TD_DONE();
 }
