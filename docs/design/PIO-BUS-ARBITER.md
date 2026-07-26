@@ -2,8 +2,10 @@
 
 **Status: PLAN + a validated C golden model (2026-07-26).** The C arbiter
 (`src/bus/nd_bus_arbiter.c`) and its host test exist and pass (128 checks); the
-PIO realisation below is a design, not code. No `.pio` file is written; no
-Verilog/nd-120 is touched. This is the PIO half of Phase E — the *optimisation*
+PIO realisation below is a design, not code. §3.1 now carries a reviewable pioasm
+sketch of `SM_ARB` mirroring the C FSM, and §5a defines the conformance-vector
+seam that proves the eventual port against that C model. No `.pio` file is written;
+no Verilog/nd-120 is touched. This is the PIO half of Phase E — the *optimisation*
 that replaces the bit-bang hot path (`nd_bus_gpio.c`) once sequencing is proven.
 Prereqs read: `PHASE-E-PIO-BACKEND.md`, `ND-100-BUS-PROTOCOL.md`,
 `TANG-LATCH-EMULATION.md`, `nd_bus_pins.h`.
@@ -108,7 +110,97 @@ never sets both. So:
 The C `nd_bus_arbiter` is the **executable specification** of `SM_ARB`: the PIO
 program must produce the same ownership decisions for the same event stream. The
 host test becomes the conformance vector set for the PIO port (feed the same
-scenarios, diff the `OWN_*`/`/BD_OE_BUS` timeline).
+scenarios, diff the `OWN_*`/`/BD_OE_BUS` timeline — see §5a).
+
+### 3.1 `SM_ARB` as pioasm — a control-flow sketch (UNVALIDATED design)
+
+> **Status: design, not built.** No `.pio` is compiled and this is NOT wired into
+> firmware. It is the pioasm mirror of `nd_bus_arbiter.c`'s three-state FSM, written
+> so it can be reviewed against the C golden model *before* anyone commits PIO
+> instructions. Input **sourcing** (how each SM reads the other clients' intents)
+> is the genuinely open part — see the `[ASSUMPTION]` notes and §6.3.
+
+The C FSM (`nd_bus_arbiter_step`) is level-based on two ownership inputs —
+`slave_active` and `master_want_bus`/`master_active` — with SLAVE winning an IDLE
+tie. Mapped to PIO, `SM_ARB` reads those two levels and publishes exactly one of
+two mutually-exclusive grant flags. The realisation of the *drive gating*
+(`bd_oe_enable = owner && that-owner's-drive_bd`) stays in the drive SMs: they
+`wait` on the grant flag, then apply their own `drive_bd` intent — so the C
+product `owner && drive_bd` becomes `flag-set AND drive-SM-runs`, the same AND,
+now enforced physically.
+
+```
+; SM_ARB — ownership referee. Mirrors nd_bus_arbiter.c states IDLE/SLAVE/MASTER.
+; Grant flags (PIO IRQ, block-shared): IRQ_OWN_SLAVE=6, IRQ_OWN_MASTER=7.
+; [ASSUMPTION] the two ownership levels are presented on two GPIs this SM can test:
+;   IN pin 0 = slave_active   (raised by SM_SIGNAL when a claimed cycle is live)
+;   IN pin 1 = master_want_bus (raised by SM_DMA while it has a word to move)
+; master_active is folded into master_want_bus for the hold rule (see NOTE below).
+.program sm_arb
+idle:
+    irq clear IRQ_OWN_SLAVE          ; NONE owns -> neither flag set (C: IDLE arm)
+    irq clear IRQ_OWN_MASTER
+    mov  osr, pins                   ; sample {master_want_bus, slave_active}
+    jmp  pin, to_slave               ; JMP-PIN = slave_active -> SLAVE wins the tie
+    ; slave_active low: test master_want_bus (bit 1 of the sampled word)
+    out  x, 1                        ; discard slave bit (already tested via JMP-PIN)
+    out  x, 1                        ; x = master_want_bus
+    jmp  !x, idle                    ; nobody wants it -> stay IDLE
+    ; fallthrough -> MASTER
+master:
+    irq set  IRQ_OWN_MASTER          ; grant MASTER (C: STATE_MASTER)
+m_hold:
+    jmp  pin, m_preempt_note         ; slave_active during our cycle = anomaly (§4)
+    mov  osr, pins
+    out  x, 2                        ; x bit1 = master_want_bus
+    jmp  !x, drop_master             ; !master_active && !want -> release (C hold rule)
+    jmp  m_hold
+drop_master:
+    irq clear IRQ_OWN_MASTER
+    jmp  idle
+to_slave:
+    irq set  IRQ_OWN_SLAVE           ; grant SLAVE (C: STATE_SLAVE)
+s_hold:
+    jmp  pin, s_hold                 ; slave_active still high -> hold
+    irq clear IRQ_OWN_SLAVE          ; cycle done -> release
+    jmp  idle
+m_preempt_note:
+    ; The interlock still protects the bus (OWN_SLAVE never set here, so no slave
+    ; drive can fire); this label is only where firmware would count
+    ; anomaly_missed_iox. Falls back into the hold loop.
+    jmp  m_hold
+```
+
+> **NOTE — `master_active` vs `master_want_bus`.** The C code holds MASTER until
+> `!master_active && !master_want_bus`, deliberately spanning the re-request gap
+> between granted words (§4). The sketch folds both into the single
+> `master_want_bus` GPI on the assumption that `SM_DMA` keeps that line high across
+> its own burst (asserting it from grant through the last word's release). If the
+> DMA sequencer instead drops it between words, `SM_ARB` needs a *second* input
+> (`master_active`) and the `jmp !x` becomes a two-condition test — an OR that PIO
+> cannot do in one instruction, forcing either an extra GPI-combining gate upstream
+> or a small state variable. **This is the load-bearing open question for the port
+> and must be resolved on the rig, not guessed.**
+
+The drive-side interlock is trivial and is where the guarantee becomes physical:
+
+```
+; SM_DMA — may drive the bus ONLY after MASTER is granted.
+.program sm_dma
+    wait 1 irq IRQ_OWN_MASTER        ; stall until SM_ARB grants us (hardware lock)
+    ; ... now safe: drive address on BD, pulse /BD_OE_BUS, run the master micro-seq
+
+; SM_IDENT / SM_DRIVE — may drive a slave answer ONLY after SLAVE is granted.
+.program sm_drive
+    wait 1 irq IRQ_OWN_SLAVE         ; stall until SM_ARB grants us
+    ; ... now safe: load the 3 output latches, pulse /BD_OE_BUS for the read/ident
+```
+
+Because `SM_ARB` never sets both flags (it is in exactly one of IDLE/SLAVE/MASTER
+and each arm sets at most one), a `wait 1 irq OWN_MASTER` in `SM_DMA` and a
+`wait 1 irq OWN_SLAVE` in `SM_DRIVE` can never both fall through in the same
+window — the identical exclusion the C `invariant_ok()` asserts, now impossible to
+violate from a C bug because no C runs on the drive path.
 
 ---
 
@@ -162,6 +254,41 @@ precisely to prevent this — but the tick alignment needs hardware).
 4. **PIO port (the optimisation).** Implement `SM_ARB` + the `wait irq` interlocks;
    validate the PIO ownership timeline against the C model's conformance vectors,
    then on the Tang rig. Deferred until 2–3 are solid.
+
+---
+
+## 5a. Conformance vectors — how the PIO port is proven against the C model
+
+The port is only trustworthy if its ownership timeline is *identical* to the C
+golden model's for the same event stream. The mechanism (concrete, host-side, no
+hardware):
+
+1. **Export from the C test.** Extend `test/host/test_bus_arbiter.c` (or a sibling)
+   with a mode that, for each scenario, dumps one line per step:
+   `step, slave_active, master_want_bus, master_active, bapr_fall_at_us ->
+   owner, bd_oe_enable, ctrl_drive_enable, master_go, anomaly_missed_iox`.
+   That table IS the specification — it is produced by the exact code that already
+   passes 128 checks, so it needs no separate blessing.
+2. **The PIO port replays it.** Drive `SM_ARB`'s two input GPIs from the recorded
+   `slave_active`/`master_want_bus` columns (a simple stimulus SM or the CPU
+   feeding the pins in a bring-up harness), sample `OWN_SLAVE`/`OWN_MASTER` and the
+   `/BD_OE_BUS` line each step, and diff the observed `owner`/`bd_oe` against the
+   recorded columns. Any divergence is a port bug, pinned to a step.
+3. **Where it runs.** First in simPico/Verilator (Tier 1, `TANG-LATCH-EMULATION.md`)
+   against the emulated latch layer, then on the Tang rig (Tier 2). The vector file
+   is the same in both — it is the contract, not the harness.
+
+Note the input **compression**: the C model consumes several intent bits, but the
+*ownership* decision depends only on `slave_active` and the master's want/active
+levels; the per-owner `drive_bd`/`drive_ctrl` bits are applied by the drive SMs,
+not `SM_ARB`. So the vector set for `SM_ARB` proper is the 2–3 ownership columns;
+the drive-gating (`bd_oe = owner && drive_bd`) is proven separately by observing
+that `/BD_OE_BUS` never asserts without the matching grant flag — the physical
+restatement of `invariant_ok()`.
+
+**This is the concrete next code step for the PIO track** (host-only, safe to do
+before any `.pio` exists): add the vector-export mode to the arbiter host test so
+the contract file exists and is regenerated on every C change.
 
 ---
 
