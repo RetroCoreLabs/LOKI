@@ -61,6 +61,25 @@
 #define NDB_PIN_INGRANT_IN    37u
 #define NDB_PIN_INIDENT_IN    38u
 
+/* ===================================================================== *
+ * WIRED-OR BUS LINES - open-drain discipline (DO NOT VIOLATE)           *
+ *                                                                       *
+ * BAPR, BDRY, BINPUT, BDAP, BREQ, BMCL, BERROR and BINT10-13 are        *
+ * WIRED-OR on the ND-100 backplane: the card both DRIVES them (in some   *
+ * cycles) and RECEIVES them (in others) - e.g. BDRY is card-driven in a  *
+ * slave read but received FROM memory during the card's own DMA; BAPR is *
+ * CPU-driven in a slave cycle but card-driven as DMA master. They MUST   *
+ * be driven OPEN-DRAIN: pull LOW to assert, RELEASE otherwise (never     *
+ * actively drive HIGH), or two masters collide and contend the bus.      *
+ *                                                                       *
+ * On THIS board that is guaranteed two ways, and a future real-pins      *
+ * DMA-master backend MUST keep BOTH:                                    *
+ *   1. the 74LVC07 open-drain buffers below (GPIO HIGH -> output floats),*
+ *   2. nd_bus_arbiter releasing the control lines whenever we are not    *
+ *      the bus owner (nd_bus_gpio.c poll gates them on ctrl_drive_enable).*
+ * See docs/design/BUS-SCENARIOS.md sec 1 (signal legend / wired-OR).     *
+ * ===================================================================== */
+
 /* ---- Interrupt drives (open-drain via 74LVC07, drive LOW to assert) ---- */
 #define NDB_PIN_BINT10        39u
 #define NDB_PIN_BINT11        40u

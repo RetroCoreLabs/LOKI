@@ -13,6 +13,15 @@
 ** the local timeout on dead memory + recovery, and EARLY_REREQ (queue a     **
 ** second word while the first is in flight). The two-master chain-priority  **
 ** + freeze-hand-off cases stay in the RTL tb (they need the daisy chain).   **
+**                                                                       **
+** Also covered (grant-wait timeout + cancel, ND_DMA_MASTER.v:302-317 /     **
+** :153-177): (8) the local timeout aborting a BREQ that never gets INGRANT, **
+** releasing the WHOLE bus; (9) TIMEOUT_TICKS=0 disabling the guard so the   **
+** master would hang without the BCU (the real bound); (10)+(11) the Pico    **
+** "cancelling" a transfer by re-initialising the master (== the sys_rst_n / **
+** BMCL reset path) while waiting for a grant AND mid-drive, each releasing   **
+** the bus cleanly. There is NO dedicated cancel input - these are the only   **
+** stop paths the RTL offers (timeout or reset).                            **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>
@@ -279,6 +288,99 @@ int main(void)
     /* readback still correct with the hold variant */
     xfer(&H, false, 011000u, 0, &rd, NULL);
     CHECK_EQ(rd, 0x9C9C, "HOLD=1 readback correct");
+
+    /* ===================================================================== *
+     * Grant-wait timeout + cancel (the analysis questions). These exercise
+     * ND_DMA_MASTER.v:302-317 (local hang guard) and :153-177 (reset path).
+     * ===================================================================== */
+
+    /* 8: BREQ waits on a grant that NEVER comes -> the local timeout aborts it,
+     *    it does not hang forever. Dead memory = INGRANT never arrives. We also
+     *    assert the WHOLE bus is released on the abort, not just BREQ. */
+    cfg.timeout_ticks = 200;
+    cfg.binput_hold   = false;
+    cfg.early_rereq   = false;
+    cfg.min_gap_ticks = 32;
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+    H.M.enable = false;                       /* BCU never grants the token */
+
+    H.req = true; H.wr = false; H.addr = 07000u; H.wdata = 0;
+    clk(&H);
+    H.req = false;
+    for (i = 0; i < 5; i++) clk(&H);          /* a few clocks into the wait */
+    CHECK(H.out.dma_busy, "grant-wait: still busy while waiting for INGRANT");
+    CHECK(!H.out.breq_n,  "grant-wait: BREQ asserted while waiting");
+    CHECK(!H.out.dma_ack, "grant-wait: no ack yet (not timed out)");
+
+    for (guard = 0; !H.out.dma_ack && guard < 400; guard++) clk(&H);
+    CHECK(H.out.dma_ack, "grant-wait: local timeout produced an ack");
+    CHECK(H.out.dma_err, "grant-wait: timeout flagged as error");
+    CHECK(!H.out.dma_busy, "grant-wait: back to IDLE after timeout");
+    CHECK(H.out.breq_n && H.out.bapr_n && H.out.bdap_n && H.out.binput_n,
+          "grant-wait: all bus control lines released after timeout");
+    CHECK_EQ(H.out.bd_out_n, BD_RELEASED, "grant-wait: BD released after timeout");
+    H.M.enable = true;
+
+    /* 9: TIMEOUT_TICKS=0 DISABLES the local guard. With dead memory the master
+     *    then never self-recovers (in reality the BCU's memory-timeout is the
+     *    real bound) - proves the safety net is opt-out and why the BCU guard
+     *    matters. */
+    cfg.timeout_ticks = 0;
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+    H.M.enable = false;
+    H.req = true; H.wr = false; H.addr = 07100u; H.wdata = 0;
+    clk(&H);
+    H.req = false;
+    for (guard = 0; guard < 1000; guard++) clk(&H);
+    CHECK(!H.out.dma_ack, "timeout=0: no self-recovery (would hang without the BCU)");
+    CHECK(H.out.dma_busy, "timeout=0: still stuck busy waiting for a grant");
+    CHECK(!H.out.breq_n,  "timeout=0: still asserting BREQ");
+    H.M.enable = true;
+
+    /* 10: CANCEL by re-initialising the master (== the sys_rst_n / BMCL reset
+     *     path - the only way the Pico can drop an in-flight transfer, there is
+     *     no cancel input). While waiting for a grant: must go IDLE and RELEASE
+     *     the bus. */
+    cfg.timeout_ticks = 200;
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+    H.M.enable = false;                       /* stuck waiting for a grant */
+    H.req = true; H.wr = true; H.addr = 07200u; H.wdata = 0xBEEF;
+    clk(&H);
+    H.req = false;
+    for (i = 0; i < 4; i++) clk(&H);
+    CHECK(H.out.dma_busy, "cancel-in-req: busy before cancel");
+
+    nd_bus_master_init(&H.A, &cfg);           /* <-- the cancel (reset) */
+    nd_bus_master_get_out(&H.A, &H.out);
+    CHECK(!H.out.dma_busy, "cancel-in-req: IDLE after re-init");
+    CHECK(H.out.breq_n && H.out.bapr_n && H.out.bdap_n && H.out.binput_n,
+          "cancel-in-req: control lines released after cancel");
+    CHECK_EQ(H.out.bd_out_n, BD_RELEASED, "cancel-in-req: BD released after cancel");
+    H.M.enable = true;
+
+    /* 11: CANCEL mid-grant, while the master is ACTIVELY DRIVING the bus (the
+     *     riskier abort point). Re-init must still release BD + strobes cleanly. */
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);                         /* live memory (enable=true) */
+    H.req = true; H.wr = true; H.addr = 07300u; H.wdata = 0xF00D;
+    clk(&H);
+    H.req = false;
+    for (guard = 0; guard < 50; guard++)      /* advance to a driving phase */
+    {
+        if (!H.out.bapr_n || !H.out.bdap_n) break;
+        clk(&H);
+    }
+    CHECK(!H.out.bapr_n || !H.out.bdap_n, "cancel-mid-grant: reached a bus-driving phase");
+
+    nd_bus_master_init(&H.A, &cfg);           /* cancel while driving */
+    nd_bus_master_get_out(&H.A, &H.out);
+    CHECK(!H.out.dma_busy, "cancel-mid-grant: IDLE after re-init");
+    CHECK(H.out.breq_n && H.out.bapr_n && H.out.bdap_n && H.out.binput_n,
+          "cancel-mid-grant: all control lines released");
+    CHECK_EQ(H.out.bd_out_n, BD_RELEASED, "cancel-mid-grant: BD released");
 
     TD_DONE();
 }

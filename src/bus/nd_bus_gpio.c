@@ -28,6 +28,7 @@
 #include "hardware/gpio.h"
 
 #include "nd_bus_pins.h"
+#include "nd_bus_arbiter.h"        /* ownership interlock: no drive without the bus */
 
 /* --- low-level pin helpers --------------------------------------------- *
  * DBUS (GPIO12..19) is bidirectional: INPUT while reading an input latch,
@@ -179,11 +180,15 @@ void nd_bus_gpio_init(void)
  * drive its outputs. That deletes the three decode bugs the hand-rolled version
  * had (missing bus inversion, direction-from-/BINPUT, IDENT & 0x3F). */
 
-static nd_bus_slave g_slave;
-static bool         g_slave_ready = false;
+static nd_bus_slave   g_slave;
+static bool           g_slave_ready = false;
+static nd_bus_arbiter g_arb;          /* the anti-collision bus-ownership referee */
 
 /* Drive an active-low control line: level==true releases (HIGH), false asserts
- * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released. */
+ * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released.
+ * These are WIRED-OR lines (BAPR/BDRY/BINPUT/BDAP/BREQ) - we may NEVER actively
+ * drive them HIGH, only release; see the wired-OR banner in nd_bus_pins.h. The
+ * poll below only calls this while the arbiter says we own the bus. */
 static inline void drive_ctrl_n(unsigned pin, bool level_n)
 {
     gpio_put(pin, level_n ? 1 : 0);
@@ -198,6 +203,7 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     if (!g_slave_ready || g_slave.dev != dev)
     {
         nd_bus_slave_init(&g_slave, dev);
+        nd_bus_arbiter_init(&g_arb);
         g_slave_ready = true;
     }
 
@@ -221,17 +227,61 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 
     nd_bus_slave_step(&g_slave, &in, &out);
 
-    /* Drive the response. BD: drive the 24-bit value unless released (all ones),
-     * in which case high-Z the drivers so we never fight the bus. */
-    if (out.bd_in_n != 0xFFFFFFu)
-        bd_drive24(out.bd_in_n);
-    else
-        bd_release();
+    /* --- bus-ownership interlock (nd_bus_arbiter) ----------------------- *
+     * The slave's response only reaches the shared BD transceiver / control
+     * lines when the arbiter grants SLAVE ownership. This is the anti-collision
+     * gate (docs/design/PIO-BUS-ARBITER.md): when the real-pins DMA-master
+     * backend lands it feeds its intents into the SAME arbiter (the master_*
+     * fields below), so a DMA cycle and an IOX answer can never drive the bus at
+     * once. Until then the master side is dormant, so this is behaviour-
+     * preserving - owner is SLAVE for the whole slave cycle, NONE when idle. */
+    {
+        nd_arb_in  ai;
+        nd_arb_out ao;
 
-    /* Handshake control lines (open-drain, active low). */
-    drive_ctrl_n(NDB_PIN_BINPUT_OUT, out.binput_n);
-    drive_ctrl_n(NDB_PIN_BDAP_OUT,   out.bdap_n);
-    drive_ctrl_n(NDB_PIN_BDRY_OUT,   out.bdry_n);
+        /* Derive the slave's intent from its outputs + phase (the same mapping
+         * validated in test/host/test_bus_arbiter_integration.c). */
+        ai.slave_drive_bd   = (out.bd_in_n != 0xFFFFFFu);
+        ai.slave_drive_ctrl = (!out.binput_n) || (!out.bdap_n) || (!out.bdry_n);
+        ai.slave_active     = (g_slave.phase != ND_BUS_SLAVE_IDLE) ||
+                              (g_slave.idcode > 0) ||
+                              ai.slave_drive_bd || ai.slave_drive_ctrl;
+
+        /* No real-pins DMA master on the physical bus yet - TODO(hw). The
+         * virtual DMA path (nd_bus_master_hal + nd_ndmem) has its own memory and
+         * never touches these pins, so it does not contend here. */
+        ai.master_want_bus   = false;
+        ai.master_active     = false;
+        ai.master_drive_bd   = false;
+        ai.master_drive_ctrl = false;
+        ai.bapr_fall_at_us   = false;
+        ai.int_pending       = false;
+
+        nd_bus_arbiter_step(&g_arb, &ai, &ao);
+
+        /* BD transceiver: enabled ONLY when the arbiter says an owner drives it
+         * (here, SLAVE). Otherwise high-Z so we never fight the bus. */
+        if (ao.bd_oe_enable)
+            bd_drive24(out.bd_in_n);
+        else
+            bd_release();
+
+        /* Handshake control lines (open-drain, active low): driven only while we
+         * own the bus, else released (HIGH) so we never assert BDRY/BDAP/BINPUT
+         * out of turn. */
+        if (ao.ctrl_drive_enable)
+        {
+            drive_ctrl_n(NDB_PIN_BINPUT_OUT, out.binput_n);
+            drive_ctrl_n(NDB_PIN_BDAP_OUT,   out.bdap_n);
+            drive_ctrl_n(NDB_PIN_BDRY_OUT,   out.bdry_n);
+        }
+        else
+        {
+            drive_ctrl_n(NDB_PIN_BINPUT_OUT, true);   /* released */
+            drive_ctrl_n(NDB_PIN_BDAP_OUT,   true);
+            drive_ctrl_n(NDB_PIN_BDRY_OUT,   true);
+        }
+    }
 }
 
 #else  /* !NDM_ENABLE_BUSGPIO */

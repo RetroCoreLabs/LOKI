@@ -85,6 +85,29 @@ ndm_host_test(host_bus_master test_bus_master.c ${SRC_BUS}/nd_bus_master.c)
 ndm_host_test(host_bus_master_hal test_bus_master_hal.c
     ${SRC_BUS}/nd_bus_master_hal.c ${SRC_BUS}/nd_bus_master.c ${SRC_BUS}/nd_ndmem.c)
 
+# 2c3. The real-pins bus BACKEND (src/bus/nd_bus_gpio.c, NDM_ENABLE_BUSGPIO=1)
+#      over an in-memory 74LVC574 latch model (gpio_model.c) reached through the
+#      gpio_* shim. Proves the 3-chunk LE_OUT/OE_IN sequencing + /BD_OE_BUS
+#      arbitration on the host - Tier 0.5 of docs/design/TANG-LATCH-EMULATION.md.
+#      Needs nd_bus_pins.h from the card HAL on the include path.
+ndm_host_test(host_bus_gpio test_bus_gpio.c
+    ${SRC_BUS}/nd_bus_gpio.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_arbiter.c gpio_model.c)
+target_include_directories(host_bus_gpio PRIVATE ${REPO_ROOT}/src/hal/rp2350-card)
+target_compile_definitions(host_bus_gpio PRIVATE NDM_ENABLE_BUSGPIO=1)
+
+# 2c4. The bus-ownership ARBITER (anti-collision interlock): drives it through
+#      IOX / IDENT / DMA / interrupt / grant plus two adversarial collision
+#      scenarios, asserting the safety invariant after every step. Pure C, no
+#      shim. Golden model for docs/design/PIO-BUS-ARBITER.md.
+ndm_host_test(host_bus_arbiter test_bus_arbiter.c ${SRC_BUS}/nd_bus_arbiter.c)
+
+# 2c5. The arbiter COMPOSED with the real slave + real master: derives the
+#      arbiter inputs from actual nd_bus_slave / nd_bus_master state (the glue
+#      the core-1 loop will reuse) and checks the safety invariant across a real
+#      IOX read with DMA pending, a real granted DMA word, and an intruding IOX.
+ndm_host_test(host_bus_arbiter_integration test_bus_arbiter_integration.c
+    ${SRC_BUS}/nd_bus_arbiter.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_master.c)
+
 # 2d. The /ndm.cfg line parser (pure string logic extracted from ndm_media.c).
 ndm_host_test(host_media_parse test_media_parse.c ${REPO_ROOT}/src/fs/ndm_media_parse.c)
 target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)

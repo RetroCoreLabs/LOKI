@@ -49,6 +49,17 @@ Latches"), not the starting point. So Phase E is staged:
 `nd-bus-test` (model on `fpga/tang-nano-20k/sd-fat-test/`) is the exerciser +
 UART menu that drives these — the same twin that runs on Verilator and silicon.
 
+> **NOTE (2026-07-25) — the Tang's role is being reconsidered.** This ladder frames
+> the Tang as an *exerciser* (Tang pokes the Pico). A stronger approach is under
+> proposal: the Tang runs the **real ND-100 CPU RTL** plus an **emulated latch
+> layer** standing in for the board's 74LVC574/245/125/07 glue, so the Pico drives
+> its own (modelled) hardware against the actual CPU — and the same latch model can
+> be co-simulated in Verilator with the real `nd_bus_gpio.c` (a "simPico" DPI
+> driver), giving a no-hardware Tier-1 test. See
+> `docs/design/TANG-LATCH-EMULATION.md`. If adopted, this ladder's rig rows change
+> from "exerciser drives us" to "Tang = CPU RTL + latch shim." Not editing the rows
+> until that plan is approved.
+
 ## PIO state-machine plan (the optimisation, from CONTROLLER-DESIGN.md)
 
 Locked-in allocation (doc §"Suggested PIO state machine allocation" / §"PIO

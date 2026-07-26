@@ -1,0 +1,180 @@
+/**************************************************************************
+** HOST GPIO / LATCH MODEL - see gpio_model.h.                            **
+**                                                                       **
+** Implements the shim gpio_* surface (shim/hardware/gpio.h) + busy_wait_us **
+** over an in-memory model of the card's 74LVC574 latch front-end. Pin     **
+** numbers come from the DEFINITIVE map nd_bus_pins.h - never hard-coded    **
+** here - so this model tracks the same constants the firmware drives.      **
+***************************************************************************/
+#include <stdint.h>
+
+#include "hardware/gpio.h"
+#include "pico/stdlib.h"
+#include "gpio_model.h"
+#include "nd_bus_pins.h"
+
+#define GM_NPINS  48u          /* RP2350B GPIO0..47 (BB48R) - covers every pin used */
+
+/* Per-pin state. dir_/outv_ are the Pico side; inv_ is what the ND-bus side
+ * (the test) drives onto an INPUT pin. */
+static int dir_[GM_NPINS];     /* GPIO_IN / GPIO_OUT                         */
+static int outv_[GM_NPINS];    /* level the Pico drives (0/1)                */
+static int inv_[GM_NPINS];     /* level the external ND-bus side drives (0/1) */
+
+static int latch_in_[3];       /* 3x 74LVC574 input latch bytes (raw BD)     */
+static int latch_out_[3];      /* 3x 74LVC574 output latch bytes (Pico->BD)  */
+
+/* --- helpers ----------------------------------------------------------- */
+
+/* The 8-bit byte the Pico is currently driving on the shared DBUS
+ * (GPIO12..19), assembled from its output register - regardless of dir. */
+static uint8_t dbus_pico_byte(void)
+{
+    uint8_t b = 0u;
+    unsigned i;
+    for (i = 0u; i < NDB_PIN_DBUS_COUNT; i++)
+        if (outv_[NDB_PIN_DBUS_BASE + i])
+            b |= (uint8_t)(1u << i);
+    return b;
+}
+
+/* Resolve what a READER sees on the shared DBUS this instant. Only ONE source
+ * may drive it: the Pico (dir OUT), or exactly one /OE-enabled input latch.
+ * Anything else = the bus floats to its pull-up (0xFF). This is the model's
+ * whole reason to exist - a chunk/arbitration bug shows up right here. */
+static uint8_t dbus_resolve(void)
+{
+    int lows = 0, sel = -1;
+
+    if (dir_[NDB_PIN_DBUS_BASE] == GPIO_OUT)   /* Pico driving the bus */
+        return dbus_pico_byte();
+
+    /* Pico dir IN: an input latch drives if its /OE (active low) is asserted. */
+    if (outv_[NDB_PIN_OE_IN_0] == 0) { lows++; sel = 0; }
+    if (outv_[NDB_PIN_OE_IN_1] == 0) { lows++; sel = 1; }
+    if (outv_[NDB_PIN_OE_IN_2] == 0) { lows++; sel = 2; }
+
+    if (lows == 1)
+        return (uint8_t)latch_in_[sel];
+    return 0xFFu;              /* none (or contention) -> pull-up ones */
+}
+
+/* Is a pin one of the shared DBUS bits? */
+static int is_dbus(unsigned pin)
+{
+    return pin >= NDB_PIN_DBUS_BASE &&
+           pin <  NDB_PIN_DBUS_BASE + NDB_PIN_DBUS_COUNT;
+}
+
+/* --- shim gpio_* surface ----------------------------------------------- */
+
+void gpio_init(unsigned pin)
+{
+    if (pin >= GM_NPINS) return;
+    dir_[pin]  = GPIO_IN;      /* pico-sdk powers a pin up as an input */
+    outv_[pin] = 0;
+}
+
+void gpio_set_dir(unsigned pin, unsigned out)
+{
+    if (pin >= GM_NPINS) return;
+    dir_[pin] = out ? GPIO_OUT : GPIO_IN;
+}
+
+void gpio_put(unsigned pin, int level)
+{
+    int lvl, old;
+    if (pin >= GM_NPINS) return;
+
+    lvl = level ? 1 : 0;
+    old = outv_[pin];
+    outv_[pin] = lvl;
+
+    /* 74LVC574 output latch: capture the DBUS byte on the LE rising edge
+     * (nd_bus_gpio's bd_drive24 pulses LOW->HIGH->LOW; capture on 0->1). */
+    if (old == 0 && lvl == 1)
+    {
+        if      (pin == NDB_PIN_LE_OUT_0) latch_out_[0] = dbus_pico_byte();
+        else if (pin == NDB_PIN_LE_OUT_1) latch_out_[1] = dbus_pico_byte();
+        else if (pin == NDB_PIN_LE_OUT_2) latch_out_[2] = dbus_pico_byte();
+    }
+}
+
+void gpio_put_masked(uint32_t mask, uint32_t value)
+{
+    unsigned pin;
+    for (pin = 0u; pin < 32u; pin++)
+        if (mask & (1u << pin))
+            outv_[pin] = (value >> pin) & 1u;
+}
+
+int gpio_get(unsigned pin)
+{
+    if (pin >= GM_NPINS) return 1;      /* unmapped -> released/high */
+    if (is_dbus(pin))
+        return (dbus_resolve() >> (pin - NDB_PIN_DBUS_BASE)) & 1u;
+    if (dir_[pin] == GPIO_OUT)
+        return outv_[pin] ? 1 : 0;      /* reading back our own drive */
+    return inv_[pin] ? 1 : 0;           /* input: what the ND side drives */
+}
+
+uint32_t gpio_get_all(void)
+{
+    uint32_t w = 0u;
+    unsigned pin;
+    for (pin = 0u; pin < 32u; pin++)    /* bank 0; DBUS (12..19) lives here */
+        if (gpio_get(pin))
+            w |= (1u << pin);
+    return w;
+}
+
+void busy_wait_us(uint64_t delay_us)
+{
+    (void)delay_us;                     /* untimed model - sequencing only */
+}
+
+/* --- test-facing model API --------------------------------------------- */
+
+void gm_reset(void)
+{
+    unsigned i;
+    for (i = 0u; i < GM_NPINS; i++)
+    {
+        dir_[i]  = GPIO_IN;
+        outv_[i] = 0;
+        inv_[i]  = 1;           /* every bus line idles RELEASED (active low) */
+    }
+    latch_in_[0]  = latch_in_[1]  = latch_in_[2]  = 0xFF;   /* released BD */
+    latch_out_[0] = latch_out_[1] = latch_out_[2] = 0x00;
+}
+
+void gm_set_pin(unsigned pin, int level)
+{
+    if (pin >= GM_NPINS) return;
+    inv_[pin] = level ? 1 : 0;
+}
+
+void gm_set_input_latch(uint32_t bd_raw24)
+{
+    latch_in_[0] = (int)( bd_raw24        & 0xFFu);
+    latch_in_[1] = (int)((bd_raw24 >> 8)  & 0xFFu);
+    latch_in_[2] = (int)((bd_raw24 >> 16) & 0xFFu);
+}
+
+uint32_t gm_output_latch(void)
+{
+    return ((uint32_t)(latch_out_[2] & 0xFF) << 16) |
+           ((uint32_t)(latch_out_[1] & 0xFF) <<  8) |
+            (uint32_t)(latch_out_[0] & 0xFF);
+}
+
+int gm_bus_driven(void)
+{
+    return outv_[NDB_PIN_BD_OE_BUS] == 0;   /* /BD_OE_BUS LOW = 245 driving */
+}
+
+int gm_ctrl(unsigned pin)
+{
+    if (pin >= GM_NPINS) return 1;
+    return outv_[pin];
+}

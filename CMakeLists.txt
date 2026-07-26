@@ -283,7 +283,10 @@ if(NDM_ENABLE_BUSGPIO)
     if(NOT NDM_ENABLE_BUSSIM)
         message(FATAL_ERROR "NDM_ENABLE_BUSGPIO=ON requires NDM_ENABLE_BUSSIM=ON (shared nd_bus_transport seam)")
     endif()
-    target_sources(ndmodule_core PRIVATE src/bus/nd_bus_gpio.c)
+    target_sources(ndmodule_core PRIVATE
+        src/bus/nd_bus_gpio.c
+        src/bus/nd_bus_arbiter.c         # ownership interlock: gates BD drive to one owner
+    )
 endif()
 
 if(NDM_ENABLE_NDFS)
