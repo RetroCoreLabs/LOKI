@@ -191,8 +191,11 @@ static const nd_bus_hal g_hal = {
 
 void nd_bus_master_hal_init(void)
 {
-    /* Virtual timings: no recovery gap needed (the model is deterministic);
-     * the master's timeout guard still bounds a stuck cycle. */
+    /* Virtual timings: no recovery gap needed (the model is deterministic, its
+     * memory has no BLRQ/BCGNT decode latency to unwind); the master's timeout
+     * guard still bounds a stuck cycle. A REAL-pins DMA-master backend must NOT
+     * copy this 0 - it has to honour the ~1.4 us re-request interval, derived
+     * for its step rate via ND_DMA_MIN_GAP_TICKS() (see nd_bus_master.h). */
     nd_bus_master_cfg cfg = {
         .timeout_ticks = 4096u,
         .binput_hold   = false,

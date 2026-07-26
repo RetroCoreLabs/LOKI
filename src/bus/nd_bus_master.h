@@ -56,11 +56,46 @@ typedef struct nd_bus_master_cfg
      *  in the cycle tail; false = a new request is taken only after dma_ack. */
     bool early_rereq;
 
-    /** Recovery gap between granted cycles, in sysclk ticks (RTL default 32).
-     *  MEASURED: a back-to-back re-request wins the grant but the RAM cycle
-     *  never happens - see ND_DMA_MASTER.v MIN_GAP_TICKS. */
+    /** Recovery gap between granted DMA cycles, EXPRESSED IN sysclk ticks (=
+     *  calls to nd_bus_master_step). It exists because the memory-side grant/
+     *  decode chain (BLRQ latch, BCGNT 25/50 ns stages) must unwind after BDRY
+     *  before it can latch the next externally strobed address; re-request
+     *  sooner and the arbiter re-grants but no RAM cycle happens - a back-to-back
+     *  READ burst silently loses every second word (writes are buffered, reads
+     *  are not).
+     *
+     *  UNITS - the invariant is a real-TIME interval, ~1.4 us (the ND-100 DMA
+     *  controller re-request cadence, manual II.4), NOT a fixed count. This
+     *  portable FSM cannot know wall time, so the LAYER that drives the master
+     *  must convert for ITS timebase (the rate at which it calls _step):
+     *  min_gap_ticks = ceil(1.4 us * step_rate) - use ND_DMA_MIN_GAP_TICKS()
+     *  below, do NOT copy a raw count across implementations. The nd-120 sim's
+     *  "32" is only ~1.4 us at its clock; the virtual nd_bus_master_hal path
+     *  uses 0 (its model has no memory-decode latency); a real-pins Pico backend
+     *  must derive it from 1.4 us. 0 disables the gap.
+     *
+     *  HONESTY: ~1.4 us is a safe, hardware-faithful target (manual cadence; a
+     *  zero gap demonstrably loses cycles in the full-RTL gate) - it is NOT a
+     *  swept minimum. Run tighter only after measuring on real silicon/memory.
+     *  See docs/design/BUS-SCENARIOS.md sec 8. */
     uint8_t min_gap_ticks;
 } nd_bus_master_cfg;
+
+/** The ND-100 DMA re-request recovery interval, ~1.4 us (manual II.4). */
+#define ND_DMA_REREQ_GAP_NS  1400u
+
+/** Convert the recovery interval to a min_gap_ticks count for a given step rate
+ *  (Hz = how often YOU call nd_bus_master_step). Use this instead of a literal -
+ *  the raw tick count is timebase-specific. ceil(1.4us * f), clamped to uint8_t;
+ *  if 1.4 us needs > 255 of your ticks, step the master coarser or gate the
+ *  re-request in your own layer. */
+static inline uint8_t nd_dma_min_gap_ticks(uint32_t step_rate_hz)
+{
+    uint64_t t = ((uint64_t)step_rate_hz * ND_DMA_REREQ_GAP_NS + 999999999u)
+                 / 1000000000u;                    /* ceil(f * 1.4e-6) */
+    return (t > 255u) ? (uint8_t)255u : (uint8_t)t;
+}
+#define ND_DMA_MIN_GAP_TICKS(step_rate_hz)  nd_dma_min_gap_ticks((step_rate_hz))
 
 /** Inputs sampled each step: the client request + the bus as seen by the master. */
 typedef struct nd_bus_master_in

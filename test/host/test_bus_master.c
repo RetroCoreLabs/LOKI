@@ -193,6 +193,37 @@ static bool xfer(harness *H, bool wr, uint32_t addr, uint16_t wdata,
     return H->out.dma_ack;
 }
 
+/* Complete one word (arming the recovery gap), then - with the BCU disabled so
+ * ONLY the gap governs it - count the steps until the master re-asserts BREQ for
+ * the next word. Returns the step count, or -1 if it never asserts. */
+static int measure_next_breq(harness *H, uint8_t gap)
+{
+    nd_bus_master_cfg c;
+    nd_bus_master_out o;
+    int s;
+
+    c.timeout_ticks = 4096u;      /* long, so it can't fire during the count */
+    c.binput_hold   = false;
+    c.early_rereq   = false;
+    c.min_gap_ticks = gap;
+    nd_bus_master_init(&H->A, &c);
+    model_init(&H->M);
+
+    xfer(H, true, 013000u, 0x1111, NULL, NULL);    /* completes -> gap_cnt = gap */
+    H->M.enable = false;                            /* no further grants */
+
+    H->req = true; H->wr = true; H->addr = 013001u; H->wdata = 0x2222;
+    clk(H);
+    H->req = false;
+    for (s = 0; s < 80; s++)
+    {
+        nd_bus_master_get_out(&H->A, &o);
+        if (!o.breq_n) return s;                     /* BREQ asserted */
+        clk(H);
+    }
+    return -1;
+}
+
 /* ---- tests -------------------------------------------------------------- */
 
 int main(void)
@@ -381,6 +412,26 @@ int main(void)
     CHECK(H.out.breq_n && H.out.bapr_n && H.out.bdap_n && H.out.binput_n,
           "cancel-mid-grant: all control lines released");
     CHECK_EQ(H.out.bd_out_n, BD_RELEASED, "cancel-mid-grant: BD released");
+
+    /* ===================================================================== *
+     * Recovery gap: a real-TIME interval (~1.4 us), NOT a tick count. The
+     * firmware layer converts it for its step rate; here we test both the
+     * conversion helper and the FSM mechanism it feeds. See BUS-SCENARIOS.md 8.
+     * ===================================================================== */
+
+    /* 12: ND_DMA_MIN_GAP_TICKS = ceil(1.4 us * step_rate), clamped to uint8_t.
+     *     The point: the tick count is derived from the TIME, per timebase -
+     *     never a copied constant. */
+    CHECK_EQ(nd_dma_min_gap_ticks(1000000u),   2u,   "1.4us @ 1 MHz step -> 2 ticks (ceil)");
+    CHECK_EQ(nd_dma_min_gap_ticks(125000u),    1u,   "1.4us @ 125 kHz (8us) step -> 1 tick");
+    CHECK_EQ(nd_dma_min_gap_ticks(10000000u),  14u,  "1.4us @ 10 MHz step -> 14 ticks");
+    CHECK_EQ(nd_dma_min_gap_ticks(200000000u), 255u, "1.4us @ 200 MHz clamps to uint8_t max");
+
+    /* 13: the gap DEFERS the next word's BREQ by ~min_gap_ticks steps (the
+     *     mechanism the converted interval feeds). gap 0 re-asserts promptly;
+     *     a larger gap holds BREQ released longer. */
+    CHECK(measure_next_breq(&H, 0u)  <= 2,  "gap=0: next BREQ asserts promptly");
+    CHECK(measure_next_breq(&H, 20u) >= 15, "gap=20: next BREQ deferred by ~the gap");
 
     TD_DONE();
 }

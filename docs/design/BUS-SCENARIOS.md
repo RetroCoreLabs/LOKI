@@ -507,19 +507,38 @@ consume it only while frozen-and-waiting or actively transferring (`:220-227`). 
 allocation** — block transfers re-request per word (`nd_bus_master.h` banner step 6).
 
 **Why the recovery gap exists (both §7 and §8 flowcharts end `gap_cnt = min_gap -> IDLE`):**
-on completion the master reloads `gap_cnt` with `min_gap_ticks` (RTL default **32 ticks**) and
-will not re-assert BREQ until it counts back to zero (`nd_bus_master.c:71-73` countdown,
-`:106-109` re-assert guard). This **self-paces re-requests** so the ND memory grant/decode chain
-(BLRQ / BCGNT, ~25-50 ns) can fully unwind between words; firing the next `dma_req` sooner
-silently **loses every second RAM cycle** (empirically **7 of 64** back-to-back reads returned
-stale data with the gap removed, **0 of 64** with it). Ground truth: `ND_DMA_MASTER.v:55-72`,
-`nd100-bus-dma.md:1074-1088`.
+on completion the master reloads `gap_cnt` with `min_gap_ticks` and will not re-assert BREQ until
+it counts back to zero (`nd_bus_master.c:71-73` countdown, `:106-109` re-assert guard). This
+**self-paces re-requests** so the ND memory grant/decode chain (BLRQ latch, BCGNT 25/50 ns stages)
+can fully unwind between words; fire the next `dma_req` sooner and the arbiter re-grants but the
+memory cycle never happens — a back-to-back **read** burst silently **loses every second word**
+(writes are buffered by the memory board, reads are not).
+
+**The gap is a real-TIME interval, ~1.4 µs — not a fixed tick count.** ~1.4 µs is the re-request
+cadence real ND-100 DMA controllers used (manual II.4), which is why hardware never tripped this.
+`min_gap_ticks` expresses that interval in *calls to `nd_bus_master_step`*, so the value is
+**timebase-specific**: the layer driving the master computes it for its own step rate
+(`min_gap_ticks = ceil(1.4 µs × step_rate)`, via `ND_DMA_MIN_GAP_TICKS()` in `nd_bus_master.h`) —
+**never copy a raw count across implementations**. The nd-120 sim's `32` is only ~1.4 µs at *its*
+clock; the virtual `nd_bus_master_hal` path uses `0` (its model has no memory-decode latency); a
+real-pins Pico backend must derive it from 1.4 µs. On the Pico a 1.4 µs inter-word gap sits well
+inside the ~8 µs bus cycle — the point is only to not re-fire the next request instantly on the
+previous word's completion.
+
+**Honesty:** ~1.4 µs is a *safe, hardware-faithful target* (the manual cadence; a zero gap
+demonstrably loses cycles in the full-RTL gate) — it is **not** a swept minimum; nobody has
+measured the smallest gap that still works. Run tighter only after measuring on real
+silicon/memory. Ground truth: `ND_DMA_MASTER.v` MIN_GAP_TICKS units note, `nd100-bus-dma.md §10.8`,
+manual II.4.
 
 ### 8.1 Back-to-back words (block transfer)
 
 A block DMA is just word-after-word re-allocation: each word completes with `dma_ack`, the
-recovery gap counts down, then the *next* word re-requests the bus (`ST_END -> ST_REQ`, or via
-the `early_rereq` buffer that overlaps BDRY, `nd_bus_master.c:169-188`). The gap between grants
+recovery gap counts down, then the *next* word re-requests the bus (`ST_END -> ST_REQ`,
+`nd_bus_master.c:169-188`). **Do not use `early_rereq`** — that mode re-asserts BREQ overlapping
+the BDRY of the current word, which defeats the recovery gap and hits exactly the every-second-word
+loss above; it is OFF by default and exists only to *reproduce* the hazard in the sim. The gap
+between grants
 is the load-bearing timing lesson — it is what keeps the second and every subsequent RAM cycle
 from being lost.
 
@@ -531,7 +550,7 @@ sequenceDiagram
 
     Note over M: word N in flight (see sec 7 / sec 8)
     BCU->>M: release BDRY (trailing edge)
-    Note over M: END: dma_ack pulse, gap_cnt = min_gap (32)
+    Note over M: END: dma_ack pulse, gap_cnt = min_gap (~1.4us)
     M->>DEV: dma_ack (word N done)
     Note over M: recovery gap: gap_cnt counts down each tick,<br/>BREQ held released so memory chain unwinds
     DEV->>M: dma_req for word N+1 (next addr)
@@ -546,7 +565,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    DONE["word N: dma_ack, gap_cnt = min_gap (32)"] --> MORE{"more words?"}
+    DONE["word N: dma_ack, gap_cnt = min_gap (~1.4us)"] --> MORE{"more words?"}
     MORE -->|"no"| STOP["IDLE (transfer complete)"]
     MORE -->|"yes"| WAIT{"gap_cnt == 0?"}
     WAIT -->|"no"| TICKDOWN["gap_cnt-- (BREQ stays released)"]
