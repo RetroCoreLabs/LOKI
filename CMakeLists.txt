@@ -253,6 +253,7 @@ if(NDM_ENABLE_DEBUG)
     # SD card); it is always listed so the source set is stable either way.
     target_sources(ndmodule_core PRIVATE
         src/dbg/ndm_dbg.c
+        src/dbg/ndm_dbg_fmt.c       # pure payload->text body decode (host-tested)
         src/dbg/ndm_dbglog.c        # /log.txt file sink (PSRAM-cached ring)
     )
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)

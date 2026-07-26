@@ -15,6 +15,7 @@
 #define TD_TEST_H
 
 #include <stdio.h>
+#include <string.h>   /* strcmp for CHECK_STR_EQ */
 
 static int g_failures = 0;
 static int g_checks   = 0;
@@ -36,6 +37,17 @@ static int g_checks   = 0;
             printf("  FAIL: %s - expected %lo, got %lo (octal)  (%s:%d)\n", \
                    (msg), (unsigned long)(expected),                     \
                    (unsigned long)(actual), __FILE__, __LINE__);         \
+            g_failures++;                                                \
+        }                                                               \
+    } while (0)
+
+/* String-equality check. Prints both strings on mismatch so a format
+ * regression is readable at a glance (used by the debug-formatter test). */
+#define CHECK_STR_EQ(actual, expected, msg) do {                         \
+        g_checks++;                                                      \
+        if (strcmp((actual), (expected)) != 0) {                        \
+            printf("  FAIL: %s - expected \"%s\", got \"%s\"  (%s:%d)\n", \
+                   (msg), (expected), (actual), __FILE__, __LINE__);     \
             g_failures++;                                                \
         }                                                               \
     } while (0)

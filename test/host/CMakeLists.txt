@@ -116,6 +116,14 @@ target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)
 
+# 2f. The pure bus-debug event BODY decode (extracted from the ~1850-line
+#     ndm_dbg.c). Pins the wire-format render of every ndm_msg_type - octal
+#     radix, direction char, and the packed-payload field splits. Needs the
+#     src/dbg headers and the feature's own compile gate.
+ndm_host_test(host_dbg_fmt test_dbg_fmt.c ${REPO_ROOT}/src/dbg/ndm_dbg_fmt.c)
+target_include_directories(host_dbg_fmt PRIVATE ${REPO_ROOT}/src/dbg)
+target_compile_definitions(host_dbg_fmt PRIVATE NDM_ENABLE_DEBUG=1)
+
 # 3. The device registry + dispatch running the REAL cores. FAT/DEBUG off keeps
 #    the link surface to: the registry, the terminal backend, and two stubbed
 #    RP2350-only seams (host_stubs.c).

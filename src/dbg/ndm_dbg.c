@@ -36,6 +36,7 @@
 #include "ndm_settings.h"       /* persist filter + colour across reboot */
 #include "ndm_buscmd.h"         /* reverse channel: force pins / DMA */
 #include "ndm_dbglog.h"         /* /log.txt file sink (PSRAM-cached) */
+#include "ndm_dbg_fmt.h"        /* pure payload->text body decode (host-tested) */
 #if NDM_ENABLE_FAT
 #include "ff.h"                 /* /debug.cfg colour-theme loader */
 #include "ndm_fs.h"
@@ -292,54 +293,16 @@ static void fmt_ts(uint64_t mono_us, char *out, size_t n)
 
 /* --- event formatting -------------------------------------------------- */
 
-static void fmt_body(const ndm_msg *m, char *b, size_t n)
-{
-    switch (m->msg_type)
-    {
-    case NDM_MSG_ADDR_LATCH:
-        snprintf(b, n, "LATCH  %06o %c", (unsigned)(m->payload & 0xFFFFFFu),
-                 (m->flags & NDM_F_WRITE) ? 'W' : 'R');
-        break;
-    case NDM_MSG_DATA_READ:
-        snprintf(b, n, "READ   = %06o", (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_DATA_WRITE:
-        snprintf(b, n, "WRITE  = %06o", (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_PIN_CHANGE:
-        snprintf(b, n, "PIN    %04x (chg %04x)", (unsigned)(m->payload & 0xFFFFu),
-                 (unsigned)((m->payload >> 16) & 0xFFFFu));
-        break;
-    case NDM_MSG_IRQ_CHANGE:
-        snprintf(b, n, "IRQ    sum=%02x lvl=%u", (unsigned)(m->payload & 0xFFu),
-                 (unsigned)((m->payload >> 8) & 0xFFu));
-        break;
-    case NDM_MSG_IDENT:
-        snprintf(b, n, "IDENT  lvl=%u ident=%o",
-                 (unsigned)((m->payload >> 16) & 0xFFu),
-                 (unsigned)(m->payload & 0xFFFFu));
-        break;
-    case NDM_MSG_DEV_EVENT:
-        snprintf(b, n, "DEV    code=%u (%u,%u,%u)", (unsigned)(m->payload & 0xFFu),
-                 (unsigned)((m->payload >> 8) & 0xFFu),
-                 (unsigned)((m->payload >> 16) & 0xFFu),
-                 (unsigned)((m->payload >> 24) & 0xFFu));
-        break;
-    case NDM_MSG_MARK:
-        snprintf(b, n, "MARK");
-        break;
-    default:
-        snprintf(b, n, "? type=%u", m->msg_type);
-        break;
-    }
-}
+/* fmt_body (the pure payload->text decode) now lives in ndm_dbg_fmt.c so it can
+ * be host unit-tested with no pico-sdk/console/clock. Everything below stays
+ * here because it touches the wall-clock globals. */
 
 /* One event → "ts  DEV/unit  BODY [ERR]" (no colour; caller wraps). */
 static void fmt_event(const ndm_msg *m, char *buf, size_t n)
 {
     char ts[24], body[52];
     fmt_ts(m->ts_us, ts, sizeof ts);
-    fmt_body(m, body, sizeof body);
+    ndm_dbg_fmt_body(m, body, sizeof body);
     snprintf(buf, n, "%-15s %-4s/%u  %s%s", ts, dev_name(m->dev_type),
              m->dev_unit, body, (m->flags & NDM_F_ERROR) ? " ERR" : "");
 }
