@@ -34,7 +34,7 @@
 
 /* ---- BCU + memory model (port of the tb's M_* FSM) ---------------------- */
 
-typedef enum { M_IDLE, M_ARB, M_WAITA, M_WAITD, M_REPLY, M_REL } m_state_t;
+typedef enum { M_IDLE, M_ARB, M_WAITA, M_WAITD, M_DRIVE, M_REPLY, M_REL } m_state_t;
 
 typedef struct
 {
@@ -50,6 +50,12 @@ typedef struct
     uint32_t  mem_bd_n;
     bool      bdry_n;
     bool      binput_in_data;   /* was BINPUT still asserted in the data phase? */
+    /* Driver-skew emulation for reads: when set, the memory RELEASES BD (drops
+     * its drivers to all-ones) on the SAME edge it asserts BDRY - the data
+     * window closes AT/before the visible BDRY, exactly like the zero-delay RTL
+     * (BDRY25/50 + EBD release early) and a skewed real backplane. A master that
+     * strobes BD at the BDRY edge would then read FFFFFF -> 0x0000. */
+    bool      early_release;
     uint16_t  mem[65536];
 } bcu_model;
 
@@ -93,11 +99,44 @@ static void model_step(bcu_model *M, bool breq_bus_n, bool bapr_bus_n,
              * holds it to the BDRY leading edge. */
             M->binput_in_data = (!binput_bus_n);
             if (M->write)
+            {
                 M->mem[M->addr & 0xFFFFu] = (uint16_t)((~bd_bus_n) & 0xFFFFu);
+                M->bdry_n       = false;   /* accepted */
+                M->grant_head_n = true;    /* BDRY leading edge kills the grant */
+                M->state        = M_REPLY;
+            }
             else
+            {
+                /* Read: start driving the data onto BD now. */
                 M->mem_bd_n = (~(uint32_t)M->mem[M->addr & 0xFFFFu]) & 0xFFFFFFu;
-            M->bdry_n       = false;   /* data ready / accepted */
-            M->grant_head_n = true;    /* BDRY leading edge kills the grant */
+                if (M->early_release)
+                {
+                    /* Skew case: hold the data one beat, then close the window
+                     * (release BD) AT the same edge BDRY asserts - see M_DRIVE. */
+                    M->cnt   = 1;
+                    M->state = M_DRIVE;
+                }
+                else
+                {
+                    /* Benign case: memory holds data through BDRY (real
+                     * backplane) - BD is still driven when the master sees BDRY. */
+                    M->bdry_n       = false;
+                    M->grant_head_n = true;
+                    M->state        = M_REPLY;
+                }
+            }
+        }
+        break;
+    case M_DRIVE:                      /* read-only: drive data, then skew-release */
+        if (M->cnt != 0)
+        {
+            M->cnt--;                  /* data window open, BDRY still high */
+        }
+        else
+        {
+            M->mem_bd_n     = BD_RELEASED; /* drivers off... */
+            M->bdry_n       = false;       /* ...on the SAME edge BDRY asserts */
+            M->grant_head_n = true;
             M->state        = M_REPLY;
         }
         break;
@@ -130,6 +169,7 @@ static void model_init(bcu_model *M)
     M->mem_bd_n = BD_RELEASED;
     M->bdry_n = true;
     M->binput_in_data = false;
+    M->early_release = false;
     for (i = 0; i < 65536; i++)
         M->mem[i] = 0xDEAD;
 }
@@ -432,6 +472,37 @@ int main(void)
      *     a larger gap holds BREQ released longer. */
     CHECK(measure_next_breq(&H, 0u)  <= 2,  "gap=0: next BREQ asserts promptly");
     CHECK(measure_next_breq(&H, 20u) >= 15, "gap=20: next BREQ deferred by ~the gap");
+
+    /* ===================================================================== *
+     * Read-capture under driver skew (ND_DMA_MASTER.v ST_DATA capture). The
+     * memory drops its BD drivers to all-ones (releases) on the SAME edge it
+     * asserts BDRY - the data window closes AT/before the visible BDRY, as the
+     * zero-delay RTL and a skewed backplane both do. The master MUST return the
+     * LAST DRIVEN value it latched during the data window, NOT a fresh strobe of
+     * the released bus (FFFFFF -> 0x0000). This is the "reads come back 0"
+     * capture-timing bug. See nd_bus_master.c ND_BUS_MASTER_DATA + the FYI in
+     * BUS-SCENARIOS.md sec 6. Existing read tests can't catch this: their memory
+     * HOLDS data through BDRY, so capture and a naive edge-strobe agree.
+     * ===================================================================== */
+
+    /* 14: the skew case - only the last-driven capture survives it. */
+    cfg.timeout_ticks = 200; cfg.binput_hold = false;
+    cfg.early_rereq   = false; cfg.min_gap_ticks = 32;
+    nd_bus_master_init(&H.A, &cfg);
+    model_init(&H.M);
+    H.M.mem[0x0555]   = 0x1234;
+    H.M.early_release = true;              /* drop drivers AS BDRY asserts */
+    ok = xfer(&H, false, 0x0555, 0, &rd, &err);
+    CHECK(ok,  "skew-read: completed (ack)");
+    CHECK(!err, "skew-read: no error");
+    CHECK_EQ(rd, 0x1234, "skew-read: returned last-driven value, not the released bus (0)");
+
+    /* 14b: baseline - the SAME address/value WITHOUT skew still reads correctly,
+     *      so 14 is exercising the capture path, not masking a broken read. */
+    model_init(&H.M);                       /* early_release back to false */
+    H.M.mem[0x0555] = 0x1234;
+    ok = xfer(&H, false, 0x0555, 0, &rd, NULL);
+    CHECK_EQ(rd, 0x1234, "no-skew read still correct (baseline)");
 
     TD_DONE();
 }

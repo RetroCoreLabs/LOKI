@@ -449,6 +449,29 @@ The read capture is deliberately robust: it latches the last non-released BD val
 data window (`nd_bus_master.c:149-153`), tolerating the zero-delay RTL where drivers release
 just before the visible BDRY edge (comment at :145-148).
 
+> **Why the capture — the "reads come back 0" trap (from silicon-side experience).** The interval
+> during which memory actually **drives** the data onto BD does **not** line up perfectly with the
+> visible BDRY edge. Internal delay chains (BDRY25 / BDRY50 and the EBD data drivers) release the
+> data **early** — the data window can close *at*, or slightly *before*, the BDRY edge you would
+> naturally trigger on. If you take a **single point-sample of BD at the BDRY edge** (or any time
+> after the drivers release), you read the released bus — all-ones inverted → **0x0000 / stale**,
+> not the real word. In the nd-120 zero-delay RTL this was stark; on a real backplane the data
+> holds through BDRY better, but the skew is real and **direction-dependent**, so never rely on the
+> edges lining up. **The rule (what `ND_DMA_MASTER.v` ST_DATA does):** sample BD continuously
+> through the data phase, latch the **last value seen while the bus was actually driven**
+> (`bd_in != FFFFFF`), and use *that* as the result when BDRY asserts — do **not** fresh-strobe at
+> the edge, and never read BD after the bus releases.
+>
+> **Real-pins note.** A real-pins master latches BD in 8-bit chunks through the input 574s; that
+> latch must fire **during** the data window (while memory still drives BD in the BDAP phase), not
+> gated purely on the BDRY edge and never after release. **A capture one beat late makes every read
+> return 0** — a capture-timing bug, not a device fault.
+>
+> Regression guard: `test_bus_master.c` test **14** models a memory that releases BD to all-ones
+> **on the same edge** it asserts BDRY (`early_release`), and asserts the master still returns the
+> last-driven word (not 0). Test **14b** is the no-skew baseline. Existing reads can't catch this —
+> their memory holds data through BDRY, so capture and an edge-strobe would agree.
+
 ---
 
 ## 8. Scenario: DMA write (we are bus master, writing ND memory)
