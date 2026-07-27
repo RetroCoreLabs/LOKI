@@ -1,0 +1,148 @@
+// ============================================================================
+// nd120_tang20k_rig.v  -  Tang Nano 20K TOP for the ND-120 bus BRING-UP RIG
+//
+// SKELETON (UNVALIDATED, NOT COMPILED HERE). Port list matches
+// docs/design/nd120_tang20k_rig.cst one-for-one so the physical dupont wiring,
+// the .cst pin lock, and this RTL are one source of truth. See the rig-wiring
+// diagram and docs/design/TANG-LATCH-EMULATION.md.
+//
+// What this module IS: the FPGA-side twin of the card's latch glue. The Olimex
+// Pico runs the REAL `card` firmware (nd_bus_gpio.c) and drives the SAME pins it
+// would on the PCB; here the 74LVC574 input/output latches + the 74LVT245 are
+// MODELLED in fabric, and the emulated ND-120 bus/CPU (from the nd-120 repo)
+// sits behind them. Nothing on the Pico side is stubbed.
+//
+// What this module is NOT (yet): the ND-120 CPU core is NOT instantiated here.
+// That RTL lives in the nd-120 repo and is owned by a separate effort; wiring
+// this rig top to it is the DEFERRED Tier-1/Tier-2 step. Until then the emulated
+// bus is a placeholder (see the TODO(cpu) markers) so the latch behaviour can be
+// brought up against nd_bus_gpio.c on its own.
+//
+// Direction is from the FPGA's point of view (opposite the Pico firmware names):
+//   i_*  = Pico drives  -> FPGA input     o_*  = Tang drives -> Pico samples (FPGA output)
+//   io_* = shared 8-bit latched data bus (INOUT / tri-state)
+//
+// Ronny Hansen
+// ============================================================================
+`default_nettype none
+
+module nd120_tang20k_rig (
+    // ---- clock / reset -----------------------------------------------------
+    input  wire        clk,          // 27 MHz onboard oscillator  (ball 4)
+    input  wire        rst_n,        // active-low reset, e.g. S1  (ball 88)
+
+    // ---- shared 8-bit latched data bus (bidirectional) ---------------------
+    inout  wire [7:0]  io_dbus,      // balls 42 41 56 54 51 48 55 49
+
+    // ---- trigger sniffs: FPGA drives, Pico samples -------------------------
+    output wire        o_bapr,       // /BAPR   ball 15
+    output wire        o_bioxe,      // /BIOXE  ball 16
+    output wire        o_bdap,       // /BDAP   ball 76
+    output wire        o_bdry_in,    // /BDRY   ball 86
+
+    // ---- slow sniffs: FPGA drives, Pico samples ----------------------------
+    output wire        o_bmem,       // BMEM     ball 17
+    output wire        o_binack,     // BINACK   ball 18
+    output wire        o_bmcl,       // BMCL     ball 26
+    output wire        o_binput,     // BINPUT   ball 29
+    output wire        o_ingrant,    // INGRANT  ball 19
+    output wire        o_inident,    // INIDENT  ball 20
+
+    // ---- latch control: Pico drives, FPGA reads ----------------------------
+    input  wire        i_oe_in0,     // /OE_IN_0  (input 574 slice 0->DBUS)  ball 73
+    input  wire        i_oe_in1,     // /OE_IN_1  ball 74
+    input  wire        i_oe_in2,     // /OE_IN_2  ball 75
+    input  wire        i_le_out0,    // LE_OUT_0  (latch DBUS->outbound slice 0)  ball 77
+    input  wire        i_le_out1,    // LE_OUT_1  ball 27
+    input  wire        i_le_out2,    // LE_OUT_2  ball 28
+    input  wire        i_bd_oe_bus,  // /BD_OE_BUS (245 master OE onto the ND bus) ball 25
+
+    // ---- interrupt + control drives: Pico drives, FPGA reads ---------------
+    input  wire        i_bint10,     // /BINT10  ball 30
+    input  wire        i_bint11,     // /BINT11  ball 31
+    input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 79
+    input  wire        i_bdry_out,   // /BDRY_OUT   (slave response)      ball 72
+    input  wire        i_binput_out, // /BINPUT_OUT ball 71
+    input  wire        i_bdap_out,   // /BDAP_OUT   ball 53
+    input  wire        i_breq_out    // /BREQ_OUT   (bus request)         ball 52
+);
+
+    // ========================================================================
+    // Emulated ND bus (placeholder). On the real rig these come from / go to
+    // the ND-120 CPU + bus RTL in the nd-120 repo. Here they are stubbed so the latch layer
+    // can be exercised by nd_bus_gpio.c alone.  TODO(cpu): replace with the real
+    // bus once this top is wired into the nd-120 core (deferred).
+    // ------------------------------------------------------------------------
+    wire [23:0] emu_bd;      // 24-bit ND bus data the Pico wants to READ
+    // TODO(cpu): drive emu_bd, the sniff levels, and consume the Pico's outbound
+    //            word (emu_bd_out) + control (BREQ/BINT/...) from the CPU model.
+    assign emu_bd = 24'h000000;    // placeholder pattern
+
+    // ========================================================================
+    // INPUT latches (3x 74LVC574 modelled): present one captured 8-bit slice of
+    // the 24-bit emulated bus onto io_dbus when the Pico asserts its /OE_IN.
+    // /OE is active-low: a LOW enables that slice's output.
+    // ------------------------------------------------------------------------
+    wire dbus_drive_en = (~i_oe_in0) | (~i_oe_in1) | (~i_oe_in2);
+    reg  [7:0] dbus_slice;
+    always @(*) begin
+        // exactly one /OE should be low at a time (firmware guarantees it);
+        // priority-encode defensively.
+        if      (~i_oe_in0) dbus_slice = emu_bd[7:0];
+        else if (~i_oe_in1) dbus_slice = emu_bd[15:8];
+        else if (~i_oe_in2) dbus_slice = emu_bd[23:16];
+        else                dbus_slice = 8'h00;
+    end
+
+    // ========================================================================
+    // OUTPUT latches (3x 74LVC574 modelled): capture io_dbus into an outbound
+    // 24-bit word when the Pico pulses LE_OUT. The /BD_OE_BUS enable then drives
+    // that word back onto the emulated ND bus (to CPU / memory).
+    //
+    // TODO(hw): LE edge polarity is an OPEN hardware question (Phase E Q2 /
+    // TANG-LATCH-EMULATION.md). Modelled here as RISING-edge transparent-to-hold
+    // like a real '574; confirm against nd_bus_gpio.c's pulse and the datasheet.
+    // ------------------------------------------------------------------------
+    reg [23:0] emu_bd_out;
+    always @(posedge i_le_out0 or negedge rst_n)
+        if (!rst_n) emu_bd_out[7:0]   <= 8'h00; else emu_bd_out[7:0]   <= io_dbus;
+    always @(posedge i_le_out1 or negedge rst_n)
+        if (!rst_n) emu_bd_out[15:8]  <= 8'h00; else emu_bd_out[15:8]  <= io_dbus;
+    always @(posedge i_le_out2 or negedge rst_n)
+        if (!rst_n) emu_bd_out[23:16] <= 8'h00; else emu_bd_out[23:16] <= io_dbus;
+    // TODO(cpu): when (~i_bd_oe_bus), drive emu_bd_out onto the emulated ND bus.
+
+    // ========================================================================
+    // Bidirectional DBUS: FPGA drives the selected input-latch slice ONLY while
+    // an /OE_IN is asserted; otherwise high-Z so the Pico may drive it.
+    // ------------------------------------------------------------------------
+    assign io_dbus = dbus_drive_en ? dbus_slice : 8'bZ;
+
+    // ========================================================================
+    // Sniffs the Pico samples. Wire these to the emulated bus/CPU (TODO(cpu)).
+    // Idle levels are the RELEASED (high) state of the active-low ND lines so a
+    // not-yet-connected rig reads "bus idle" rather than a false strobe.
+    // ------------------------------------------------------------------------
+    assign o_bapr    = 1'b1;
+    assign o_bioxe   = 1'b1;
+    assign o_bdap    = 1'b1;
+    assign o_bdry_in = 1'b1;
+    assign o_bmem    = 1'b1;
+    assign o_binack  = 1'b1;
+    assign o_bmcl    = 1'b1;
+    assign o_binput  = 1'b1;
+    assign o_ingrant = 1'b1;
+    assign o_inident = 1'b1;
+
+    // ========================================================================
+    // Pico-driven control the CPU model must observe (BREQ, BINT10/11, the DMA
+    // master strobes). Collected here; TODO(cpu): feed into the emulated bus.
+    // ------------------------------------------------------------------------
+    // (intentionally unused in the skeleton; keeps the ports live)
+    wire _unused_ctrl = &{ i_bint10, i_bint11, i_bapr_out, i_bdry_out,
+                           i_binput_out, i_bdap_out, i_breq_out, i_bd_oe_bus,
+                           clk, 1'b0 };
+
+endmodule
+
+`default_nettype wire

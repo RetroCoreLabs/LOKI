@@ -121,6 +121,8 @@ capture is proven. The former bring-up rungs are now **compile-time stages** of 
 | [`docs/design/ND-100-BUS-C-CONNECTOR.md`](docs/design/) | ND-BUS C connector: 60 signals, protocols, daisy chains |
 | [`docs/design/SCHEMATIC-CAPTURE.md`](docs/design/) | every pin, every net, verified LCSC part numbers |
 | [`docs/olimex/`](docs/olimex/) | BB48 user manual, pinout, schematic, BOM; RP2350 + Pico 2 datasheets |
+| [`docs/design/TANG-LATCH-EMULATION.md`](docs/design/) | Tang Nano 20K bring-up rig: emulated latch layer + simPico plan, and the physical seam |
+| [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and Gowin build notes — generated from the dupont wiring map |
 | [`hardware/kicad/controller/`](hardware/) | the card's KiCad project |
 
 > Design docs are being migrated here from `NDInsight/SINTRAN/Devices/BusSignals/`.

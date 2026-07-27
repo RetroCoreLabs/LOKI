@@ -1,11 +1,23 @@
 # Emulated latch layer + simPico — validating the real-pin firmware in Verilog
 
-**Status: PLAN / for approval (2026-07-25). No Verilog written or compiled.**
-The RTL deliverables below are *intent*, to land in the **nd-120** repo beside the
-CPU they wrap — **only after coordination** with whoever is bug-fixing the CPU
-core (another agent owns that repo right now; do not touch it). Everything here is
-a design note in NDModulE. Assumptions are marked **[ASSUMPTION]**; facts read
-from the tree are cited.
+**Status: PLAN + a pin-locked top SKELETON (updated 2026-07-27). No Verilog
+compiled.** The full-fidelity RTL deliverables below are *intent*, to land in the
+**nd-120** repo beside the CPU they wrap — **only after coordination** with whoever
+is bug-fixing the CPU core (another agent owns that repo right now; do not touch
+it). What now exists in NDModulE is the **physical seam**: the dupont wiring map,
+the Gowin pin-lock, and a Tang **top skeleton** whose ports match that pin-lock
+one-for-one, with the ND-120 CPU still stubbed (`TODO(cpu)`). See §6. Everything
+here is a design note in NDModulE. Assumptions are marked **[ASSUMPTION]**; facts
+read from the tree are cited.
+
+**The rig's physical seam (in `docs/design/`, generated from the rig-wiring map):**
+- `nd120_tang20k_rig.cst` — Gowin pin-lock: the 32 bus signals + `clk`/`rst_n`
+  bound to real Tang balls (`LVCMOS33`), signal↔ball↔Pico-GPIO in each comment.
+- `nd120_tang20k_rig.v` — Tang **top skeleton**: the emulated 574/245 latch layer
+  (input-slice `/OE_IN`→`io_dbus`, output-latch `LE_OUT`, `/BD_OE_BUS`), ports
+  matching the `.cst`. ND-120 CPU + bus **stubbed** behind `TODO(cpu)`;
+  `LE_OUT` edge polarity is the open `TODO(hw)`.
+- `nd120_tang20k_rig-BUILD.md` — Gowin project setup, device string, bring-up order.
 
 ---
 
@@ -181,6 +193,11 @@ avoid churning a doc another agent may be reading.
 ## 6. What exists vs what is new
 
 **Exists (verified in tree):**
+- **Physical seam / pin lock (2026-07-27):** `nd120_tang20k_rig.cst` (32 signals +
+  clk/rst on real Tang balls), `nd120_tang20k_rig.v` (Tang top skeleton = the
+  emulated latch layer, CPU stubbed `TODO(cpu)`), `nd120_tang20k_rig-BUILD.md`
+  (Gowin setup). Generated from the rig-wiring dupont map; the top's ports ARE the
+  `.cst`'s ports. This is the concrete pin interface Deliverables A/B plug into.
 - Pico-side pin map, identical for PCB and rig — `nd_bus_pins.h`.
 - `rig` HAL skeleton that already states the latch function is meant to live in
   Tang fabric and the pin map is identical to the PCB —

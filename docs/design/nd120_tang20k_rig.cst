@@ -1,0 +1,62 @@
+// ============================================================================
+// nd120_tang20k_rig.cst  -  Gowin constraints for the ND-120 bus BRING-UP RIG
+// Tang Nano 20K (GW2AR-LV18QN88)  <->  Olimex RP2350-PICO2-BB48R over dupont
+//
+// SKELETON - generated from docs/design (see the rig-wiring diagram). The ball
+// numbers are REAL (Sipeed pin-label sheet); the PORT NAMES below are a
+// suggestion and MUST match the Tang latch-model top module once it exists
+// (that gateware lives in the nd-120 repo and is not written yet).
+//
+// Direction is from the FPGA's point of view (opposite the Pico):
+//   i_*  = Pico drives  -> FPGA INPUT      o_*  = Tang drives -> Pico samples (FPGA OUTPUT)
+//   io_* = shared 8-bit data bus (INOUT)
+// All banks LVCMOS33 (3.3 V, no level shifters). PULL_MODE=NONE: point-to-point
+// push-pull on the rig; revisit if a control line needs a fail-safe default.
+// UART/SD balls stay at the board defaults - not constrained here.
+// ============================================================================
+
+// ---- Clock / reset  (needed by the top; not part of the 32 bus wires) ----------------------
+IO_LOC  "clk" 4;                  IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;                  // 27 MHz onboard osc
+IO_LOC  "rst_n" 88;               IO_PORT "rst_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;                // S1 button (active-low)
+
+// ---- Shared data bus  DBUS0..7  (INOUT - the 8-bit latched bus; 220 ohm series on the wire) -
+IO_LOC  "io_dbus[0]" 42;          IO_PORT "io_dbus[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS0        Pico GPIO12
+IO_LOC  "io_dbus[1]" 41;          IO_PORT "io_dbus[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS1        Pico GPIO13
+IO_LOC  "io_dbus[2]" 56;          IO_PORT "io_dbus[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS2        Pico GPIO14
+IO_LOC  "io_dbus[3]" 54;          IO_PORT "io_dbus[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS3        Pico GPIO15
+IO_LOC  "io_dbus[4]" 51;          IO_PORT "io_dbus[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS4        Pico GPIO16
+IO_LOC  "io_dbus[5]" 48;          IO_PORT "io_dbus[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS5        Pico GPIO17
+IO_LOC  "io_dbus[6]" 55;          IO_PORT "io_dbus[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS6        Pico GPIO18
+IO_LOC  "io_dbus[7]" 49;          IO_PORT "io_dbus[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS7        Pico GPIO19
+
+// ---- Trigger sniffs   (FPGA OUTPUT -> Pico samples: BAPR/BIOXE/BDAP/BDRY) -------------------
+IO_LOC  "o_bapr" 15;              IO_PORT "o_bapr" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // /BAPR_IN     Pico GPIO20
+IO_LOC  "o_bioxe" 16;             IO_PORT "o_bioxe" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;    // /BIOXE_IN    Pico GPIO21
+IO_LOC  "o_bdap" 76;              IO_PORT "o_bdap" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // /BDAP_IN     Pico GPIO22
+IO_LOC  "o_bdry_in" 86;           IO_PORT "o_bdry_in" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // /BDRY_IN     Pico GPIO23
+
+// ---- Latch control    (FPGA INPUT  <- Pico drives: 574 /OE + LE, 245 /BD_OE_BUS) ------------
+IO_LOC  "i_oe_in0" 73;            IO_PORT "i_oe_in0" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /OE_IN_0     Pico GPIO26
+IO_LOC  "i_oe_in1" 74;            IO_PORT "i_oe_in1" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /OE_IN_1     Pico GPIO27
+IO_LOC  "i_oe_in2" 75;            IO_PORT "i_oe_in2" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /OE_IN_2     Pico GPIO28
+IO_LOC  "i_le_out0" 77;           IO_PORT "i_le_out0" IO_TYPE=LVCMOS33 PULL_MODE=NONE;          // LE_OUT_0     Pico GPIO29
+IO_LOC  "i_le_out1" 27;           IO_PORT "i_le_out1" IO_TYPE=LVCMOS33 PULL_MODE=NONE;          // LE_OUT_1     Pico GPIO30
+IO_LOC  "i_le_out2" 28;           IO_PORT "i_le_out2" IO_TYPE=LVCMOS33 PULL_MODE=NONE;          // LE_OUT_2     Pico GPIO31
+IO_LOC  "i_bd_oe_bus" 25;         IO_PORT "i_bd_oe_bus" IO_TYPE=LVCMOS33 PULL_MODE=NONE;        // /BD_OE_BUS   Pico GPIO32
+
+// ---- Slow sniffs      (FPGA OUTPUT -> Pico samples: BMEM/BINACK/BMCL/BINPUT/INGRANT/INIDENT) 
+IO_LOC  "o_bmem" 17;              IO_PORT "o_bmem" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // BMEM         Pico GPIO33
+IO_LOC  "o_binack" 18;            IO_PORT "o_binack" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;   // BINACK       Pico GPIO34
+IO_LOC  "o_bmcl" 26;              IO_PORT "o_bmcl" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // BMCL         Pico GPIO35
+IO_LOC  "o_binput" 29;            IO_PORT "o_binput" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;   // BINPUT       Pico GPIO36
+IO_LOC  "o_ingrant" 19;           IO_PORT "o_ingrant" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INGRANT      Pico GPIO37
+IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INIDENT      Pico GPIO38
+
+// ---- Interrupt+control(FPGA INPUT  <- Pico drives: BINT10/11, BAPR/BDRY/BINPUT/BDAP/BREQ out) 
+IO_LOC  "i_bint10" 30;            IO_PORT "i_bint10" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT10      Pico GPIO39
+IO_LOC  "i_bint11" 31;            IO_PORT "i_bint11" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT11      Pico GPIO40
+IO_LOC  "i_bapr_out" 79;          IO_PORT "i_bapr_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BAPR_OUT    Pico GPIO41
+IO_LOC  "i_bdry_out" 72;          IO_PORT "i_bdry_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDRY_OUT    Pico GPIO42
+IO_LOC  "i_binput_out" 71;        IO_PORT "i_binput_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;       // /BINPUT_OUT  Pico GPIO43
+IO_LOC  "i_bdap_out" 53;          IO_PORT "i_bdap_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDAP_OUT    Pico GPIO44
+IO_LOC  "i_breq_out" 52;          IO_PORT "i_breq_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BREQ_OUT    Pico GPIO45
