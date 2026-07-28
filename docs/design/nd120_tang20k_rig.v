@@ -56,23 +56,21 @@ module nd120_tang20k_rig (
     input  wire        i_le_out1,    // LE_OUT_1  ball 27
     input  wire        i_le_out2,    // LE_OUT_2  ball 28
     input  wire        i_bd_oe_bus,  // /BD_OE_BUS (245 master OE onto the ND bus) ball 25
+    input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30
 
-    // ---- interrupt + control drives: Pico drives, FPGA reads ---------------
-    input  wire        i_bint10,     // /BINT10  ball 30
-    input  wire        i_bint11,     // /BINT11  ball 31
-    input  wire        i_bint12,     // /BINT12  ball 80  (ex-SD DAT2 - Tang SD is OFF in rig mode)
-    input  wire        i_bint13,     // /BINT13  ball 85  (ex-SD DAT1 - Tang SD is OFF in rig mode)
+    // ---- control drives: Pico drives, FPGA reads ---------------------------
     input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 79
     input  wire        i_bdry_out,   // /BDRY_OUT   (slave response)      ball 72
     input  wire        i_binput_out, // /BINPUT_OUT ball 71
     input  wire        i_bdap_out,   // /BDAP_OUT   ball 53
     input  wire        i_breq_out    // /BREQ_OUT   (bus request)         ball 52
 
-    // ---- NOT WIRED on this rig: the grant/IDENT DAISY-CHAIN control lines ---
-    //      /OE_DAISY_GRANT, /OE_DAISY_IDENT (card GPIO46/47). No header pins
-    //      remain after BINT10..13, and a single-card rig has no downstream slot
-    //      to forward the grant/IDENT token to, so the daisy cannot be exercised
-    //      anyway. See TANG-RIG-PIN-BUDGET.md.
+    // ---- INTERRUPTS are LATCHED, not individual pins -----------------------
+    //      BINT10..13 come from the interrupt/config latch below (loaded from DBUS
+    //      on LE_INT), NOT from 4 dedicated ports. Freed balls: 31, 80, 85.
+    // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
+    //      a single-card rig has no downstream slot to test the daisy against;
+    //      2 of the freed balls could carry it if wanted. See TANG-RIG-PIN-BUDGET.md.
 );
 
     // ========================================================================
@@ -121,6 +119,19 @@ module nd120_tang20k_rig (
     // TODO(cpu): when (~i_bd_oe_bus), drive emu_bd_out onto the emulated ND bus.
 
     // ========================================================================
+    // INTERRUPT / CONFIG LATCH (the 4th latch): on LE_INT the Pico presents the
+    // 4-bit interrupt mask on DBUS[3:0] (bit n = assert level 10+n; logical
+    // intent, 1 = assert). Capture it; the emulated CPU's active-low BINT10..13
+    // are the inverse. This is how interrupts reach the CPU instead of 4 pins.
+    // DBUS byte layout: PIO-BUS-ARBITER.md 2a (interrupt/config-latch byte).
+    // ------------------------------------------------------------------------
+    reg  [3:0] int_mask;                         // {BINT13,BINT12,BINT11,BINT10}
+    always @(posedge i_le_int or negedge rst_n)
+        if (!rst_n) int_mask <= 4'b0000; else int_mask <= io_dbus[3:0];
+    wire [3:0] emu_bint_n = ~int_mask;           // active-low to the CPU
+    // TODO(cpu): wire emu_bint_n to the ND-120 core's interrupt inputs (10..13).
+
+    // ========================================================================
     // Bidirectional DBUS: FPGA drives the selected input-latch slice ONLY while
     // an /OE_IN is asserted; otherwise high-Z so the Pico may drive it.
     // ------------------------------------------------------------------------
@@ -143,11 +154,12 @@ module nd120_tang20k_rig (
     assign o_inident = 1'b1;
 
     // ========================================================================
-    // Pico-driven control the CPU model must observe (BREQ, BINT10/11, the DMA
-    // master strobes). Collected here; TODO(cpu): feed into the emulated bus.
+    // Pico-driven control the CPU model must observe (BREQ, the DMA master
+    // strobes, the latched interrupt mask). Collected here; TODO(cpu): feed into
+    // the emulated bus.
     // ------------------------------------------------------------------------
-    // (intentionally unused in the skeleton; keeps the ports live)
-    wire _unused_ctrl = &{ i_bint10, i_bint11, i_bint12, i_bint13,
+    // (intentionally unused in the skeleton; keeps the ports/regs live)
+    wire _unused_ctrl = &{ emu_bint_n, i_le_int,
                            i_bapr_out, i_bdry_out, i_binput_out, i_bdap_out,
                            i_breq_out, i_bd_oe_bus, clk, 1'b0 };
 

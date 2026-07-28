@@ -80,11 +80,19 @@
  * See docs/design/BUS-SCENARIOS.md sec 1 (signal legend / wired-OR).     *
  * ===================================================================== */
 
-/* ---- Interrupt drives (open-drain via 74LVC07, drive LOW to assert) ---- */
+/* ---- Interrupt drives (open-drain via 74LVC07, drive LOW to assert) ---- *
+ * DESIGN OPTION (adopted by the Tang rig, docs/design/PIO-BUS-ARBITER.md sec 2a
+ * + nd120_tang20k_rig.*): instead of 4 dedicated BINT pins, LATCH the interrupt
+ * mask - write the 4-bit mask onto DBUS and pulse a 4th latch-enable LE_INT
+ * (repurposes GPIO39), so the interrupt/config latch drives BINT10..13 and
+ * GPIO40/2/3 are freed. That saves 3 header pins on a pin-tight board. It is a
+ * firmware change (nd_bus_gpio.c would drive interrupts via the latch, not these
+ * GPIO) - NOT yet done here; the defines below are the current DIRECT-drive path. */
 #define NDB_PIN_BINT10        39u
 #define NDB_PIN_BINT11        40u
 #define NDB_PIN_BINT12         2u   /* also I2C1_SDA on BB48R (2.2k pull-up ok)  */
 #define NDB_PIN_BINT13         3u   /* also I2C1_SCL on BB48R                    */
+/* #define NDB_PIN_LE_INT     39u      the latched-interrupt option (see above)  */
 
 /* ---- Bus control outputs (open-drain via 74LVC07) --------------------- */
 #define NDB_PIN_BAPR_OUT      41u   /* drive BAPR during DMA address phase       */
