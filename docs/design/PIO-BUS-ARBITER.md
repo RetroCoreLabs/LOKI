@@ -1,12 +1,17 @@
 # PIO bus front-end + the ownership arbiter (anti-collision interlock)
 
-**Status: PLAN + a validated C golden model (2026-07-26).** The C arbiter
-(`src/bus/nd_bus_arbiter.c`) and its host test exist and pass (128 checks); the
-PIO realisation below is a design, not code. §3.1 now carries a reviewable pioasm
-sketch of `SM_ARB` mirroring the C FSM, and §5a defines the conformance-vector
-seam that proves the eventual port against that C model. No `.pio` file is written;
-no Verilog/nd-120 is touched. This is the PIO half of Phase E — the *optimisation*
-that replaces the bit-bang hot path (`nd_bus_gpio.c`) once sequencing is proven.
+**Status: PLAN + a validated C golden model (updated 2026-07-28).** The C arbiter
+(`src/bus/nd_bus_arbiter.c`) and its host test exist and pass (233 checks); the
+PIO realisation is a design, not code.
+
+**ARCHITECTURE DECISION — read §2a first.** The arbiter and every FSM (slave,
+master, and the `nd_devices` routing) stay **in C**; **PIO is only the tiny
+edge-triggered pin capture/drive front-end**. This supersedes the earlier
+"arbiter as a PIO `SM_ARB`" idea of §3 (kept as the interlock-reasoning reference,
+with the §3.1 pioasm sketch and §5a conformance-vector seam still useful for any
+PIO SM that drives the bus). No `.pio` file is written; no Verilog/nd-120 is
+touched. This is the PIO half of Phase E — the *optimisation* that replaces the
+bit-bang hot path (`nd_bus_gpio.c`) once sequencing is proven.
 Prereqs read: `PHASE-E-PIO-BACKEND.md`, `ND-100-BUS-PROTOCOL.md`,
 `TANG-LATCH-EMULATION.md`, `nd_bus_pins.h`.
 
@@ -76,7 +81,94 @@ ownership.
 
 ---
 
+## 2a. ARCHITECTURE (REVISED 2026-07-28) — policy in C, PIO is the pin front-end
+
+**Decision (Ronny):** keep the **arbiter and every FSM in C**, and make PIO only the
+**thin, edge-triggered capture/drive front-end**. This supersedes the "put the
+arbiter in a PIO SM" plan of §3 (kept below as the interlock-reasoning reference).
+
+**Why this is the stronger split:**
+- The whole policy layer is **already written and host-tested in C** — `nd_bus_arbiter`
+  (233 checks + adversarial collisions), `nd_bus_slave`, `nd_bus_master`, and the
+  **device registry `nd_devices`** (`test_dispatch.c`, `test_bus_integration.c`).
+  Re-implementing any of it inside a 32-instruction PIO budget throws that away.
+- **PIO can't hold it anyway** (one PIO block = 32 instructions shared, and IRQ
+  flags are per-block so tightly-coupled SMs must share a block). The only way to
+  respect that is: **PIO does timing, C does policy.**
+- The **8 µs bus cycle** gives C ample time to run the FSMs between the fast edges.
+
+### The layer stack (all policy in C, all host-tested)
+
+| Layer | Module | Job |
+|---|---|---|
+| pin front-end | **PIO** (tiny SMs) | capture the cycle off the pins on the bus edges; drive data/strobes on command. No addresses, no thumbwheels, no decisions. |
+| handshake | `nd_bus_slave` | IOX-read / IOX-write / IDENT protocol FSM |
+| DMA engine | `nd_bus_master` / `nd_dma_engine` | request/grant/address/data master cycle |
+| **anti-collision** | `nd_bus_arbiter` | SLAVE vs MASTER ownership of the shared BD (co-exist IOX/IDENT with DMA) |
+| **routing** | **`nd_devices`** | dispatch decoded IOX/IDENT to the enabled controller that **claims the address** (base derived from its **thumbwheel**); **multiple instances active at once** (terminals already register 4 at consecutive bases); aggregate `interrupt_bits`; first-answerer IDENT match |
+| device logic | NDDeviceCore cores | floppy / SMD / terminal / LP / tape |
+
+So the "route IOX to the right controller by thumbwheel/base, many active" requirement
+is **not the arbiter** — it is `nd_devices_dispatch()`, and it already works. Nothing
+about it lands in the PIO program.
+
+### PIO SM roles (tiny, same block, IRQ-coordinated by a C-fed FIFO)
+
+| SM | Does | Notes |
+|---|---|---|
+| **capture** | `wait` BAPR → read the 3 latched chunks → push `{op, 24-bit addr}` to the RX FIFO → IRQ C | reads **RAW** (see inversion rule) |
+| **data-phase** | `wait` BDAP/BDRY → capture write-data / present read-data | sequential `wait`s model the phases |
+| **`SM_LATCH`** (drive) | pop a command from C's TX FIFO → drive DBUS + pulse the addressed `LE` / `/BD_OE_BUS` | **the single owner of *all* latches**: BD chunks, the ident-code latch, and the **interrupt/config latch** (`LE_INT`) are all just commands. A 3→8 `latch-select` decode (3 pins + strobe → one-of-eight LE) keeps the pin count down. |
+
+Interrupt set/clear, the ident-code drive, and every output write flow through
+`SM_LATCH` as FIFO commands; C decides *what*, PIO does the *timing*.
+
+### Interrupts, IDENT, DMA — where each lives
+
+- **DMA co-exist:** `nd_bus_arbiter` (SLAVE ⟂ MASTER). Never both driving BD.
+- **IDENT (incoming poll):** `nd_bus_slave` runs the handshake under SLAVE ownership;
+  `nd_devices` routes the poll to the device whose **level + thumbwheel** match and
+  drives its identity code (via `SM_LATCH`).
+- **Interrupt setting:** device cores raise `interrupt_bits`; `nd_devices` aggregates;
+  C writes the 4-bit mask to the interrupt/config latch (`LE_INT`) — the pin-saving
+  option (see TANG-RIG-PIN-BUDGET.md). Direct BINT pins remain the alternative.
+
+### Safety without a hardware interlock
+
+With the arbiter in C, the guarantee is a C invariant, not a PIO `wait irq`. Keep it
+sound by: **C only ever issues a drive command when `nd_bus_arbiter` says it owns the
+bus** (that arbiter is the host-tested one). Optional 1–2-instruction PIO guard: the
+drive SM refuses `/BD_OE_BUS` while an incoming BAPR-from-CPU strobe is active. Start
+with the C invariant; add the guard only if the rig shows a real need.
+
+### Inversion rule (verified against nd_bus_gpio.c / nd_bus_slave.c)
+
+- The **8-bit DBUS reads in one op** (`gpio_get_all()>>12 & 0xFF`), natural order
+  (DBUS0=GPIO12→bit0 … DBUS7=GPIO19→bit7).
+- The **574/245 DBUS buffers are non-inverting**, so the raw byte is the active-low
+  **wire level**; the logical `~` inversion is done **in C** (`nd_bus_slave`).
+- **Rule: PIO reads/writes RAW; C owns the `~`.** Moving the invert into PIO/pads is
+  possible (per-pin `GPIOx_CTRL.INOVER`/`OUTOVER`, free in the IO block, or PIO
+  `MOV ~`) **but** (a) it would double-invert unless the `~` is removed from the shared
+  portable core (which also feeds the nd-120 gate), and (b) **DBUS (non-inverting) and
+  the trigger sniffs (74LVC14 inverting) have opposite polarity**, so any hardware
+  invert must be **per-pin**, not a blanket word invert. **[TODO(hw)]** confirm the
+  sniff-buffer part — `74LVC17` (non-inverting Schmitt) is very likely what's intended,
+  not `74LVC14`.
+
+### PIO ↔ C seam
+
+RX FIFO(s): captured `{op, addr, data}` → C. TX FIFO: C's drive/latch commands →
+`SM_LATCH`. C runs slave/master/arbiter/`nd_devices` between FIFO events. This is the
+same "non-blocking SPSC seam" discipline the core-0/core-1 split already uses.
+
+---
+
 ## 3. Mapping the arbiter into PIO (the interlock)
+
+> **SUPERSEDED for arbiter placement by §2a** (arbiter stays in C; PIO is the pin
+> front-end). Kept below because the `wait irq` interlock reasoning and the
+> conformance-vector idea still apply to any PIO SM that drives the bus.
 
 Today the arbiter is C, called each iteration by the core-1 loop. The **preferred
 end state (Ronny)** is for the interlock to live in PIO with inter-SM signalling,
