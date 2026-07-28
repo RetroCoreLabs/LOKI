@@ -123,6 +123,61 @@ about it lands in the PIO program.
 Interrupt set/clear, the ident-code drive, and every output write flow through
 `SM_LATCH` as FIFO commands; C decides *what*, PIO does the *timing*.
 
+### DBUS is time-multiplexed — what each latch carries
+
+The 8 DBUS wires (GPIO12–19) are **not just data** — they are a shared payload bus,
+and **which latch-enable is pulsed selects what the 8 bits mean.** The `latch-select`
+(3 bits → a 74x138 3→8 decoder, or the Tang decodes internally) routes the byte to the
+addressed register:
+
+| `latch-select` | Strobe | DBUS[7:0] carries | Dir |
+|---|---|---|---|
+| 0 | `LE_OUT_0` / `/OE_IN_0` | **BD[7:0]** (data chunk, low byte) | out / in |
+| 1 | `LE_OUT_1` / `/OE_IN_1` | **BD[15:8]** | out / in |
+| 2 | `LE_OUT_2` / `/OE_IN_2` | **BD[23:16]** | out / in |
+| 3 | `LE_INT` (config latch) | **the interrupt mask + slow config bits** (below) | out |
+| 4–7 | reserved | future (e.g. a status-read latch) | — |
+
+So a "data" write is `latch-select 0/1/2` (three of them build the 24-bit BD word);
+an **interrupt / config** write is `latch-select 3` with a completely different byte
+meaning. The DBUS wires are identical — only the pulsed strobe differs.
+
+**The interrupt / config-latch byte (`latch-select 3`, `LE_INT`):**
+
+| bit | signal | meaning (1 = assert / active) |
+|---|---|---|
+| 0 | `BINT10` | assert level-10 interrupt |
+| 1 | `BINT11` | assert level-11 interrupt |
+| 2 | `BINT12` | assert level-12 interrupt |
+| 3 | `BINT13` | assert level-13 interrupt |
+| 4 | `OE_DAISY_GRANT` | break the grant daisy (if the daisy is latched, not direct) |
+| 5 | `OE_DAISY_IDENT` | break the IDENT daisy |
+| 6–7 | reserved | future slow config (never per-cycle handshake bits) |
+
+**Polarity:** the byte is written as the **logical intent** (1 = assert). The drive
+stage applies the same active-low mapping BD uses (`~` for BINT/daisy, which are
+active-low wired-OR lines) — so, like BD, **C works in logical values and the invert
+happens at the pin/latch, in one place** (see the inversion rule below).
+
+**What may NOT ride this latch:** only *slow, rarely-changing* outputs. The live
+handshake drives (`BAPR/BDRY/BINPUT/BDAP/BREQ _OUT`) and the latch-control lines
+(`/OE_IN`, `LE_OUT`, `/BD_OE_BUS`) stay **dedicated pins** — they toggle *during* a
+cycle, and DBUS is busy with data then.
+
+**Command word (C → `SM_LATCH` TX FIFO):**
+
+```
+ bits [11]    R/W        0 = write (drive DBUS, pulse the selected LE)
+                         1 = read  (enable the selected /OE, capture DBUS -> RX FIFO)
+ bits [10:8]  latch-select   0..7 (decoded to one LE/OE)
+ bits [7:0]   DBUS payload   write data (ignored on read)
+```
+
+So "assert interrupt level 12" is one FIFO word: `{R/W=0, sel=3, data=mask|0x04}` →
+`SM_LATCH` drives the mask on DBUS and pulses `LE_INT`, arbitrated to a bus-idle
+window by the arbiter (`OWN_CFG`). One uniform path for BD chunks, ident codes,
+interrupts, and any future latched config.
+
 ### Interrupts, IDENT, DMA — where each lives
 
 - **DMA co-exist:** `nd_bus_arbiter` (SLAVE ⟂ MASTER). Never both driving BD.
