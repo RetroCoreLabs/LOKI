@@ -103,21 +103,40 @@ static void __not_in_flash_func(bd_release)(void)
 /* Trigger sniffs are active-LOW (74LVC14 buffers, bus lines negated HIGH). */
 static inline bool trig_active(unsigned pin) { return gpio_get(pin) == 0; }
 
-/* --- interrupt lines ---------------------------------------------------- */
+/* --- interrupt lines: LATCHED via LE_INT -------------------------------- *
+ * The 4 BINT levels are not dedicated GPIO. We keep the mask here (bit n = level
+ * 10+n asserted), write it onto DBUS and pulse LE_INT to capture it into the 4th
+ * 74LVC574; that latch drives BINT10..13 through the open-drain buffers. See the
+ * DBUS interrupt/config-latch byte in docs/design/PIO-BUS-ARBITER.md sec 2a.
+ *
+ * NOTE: this shares the DBUS with the BD-drive path. A flush here must not race a
+ * data cycle - on the single-threaded slow rig the poll loop and set_int() do not
+ * overlap; a PIO SM_LATCH will arbitrate this via the ownership referee. */
+static uint8_t g_int_mask = 0u;         /* current interrupt mask (levels 10..13) */
+
+/* Push the current mask through the LE_INT latch: drive DBUS, pulse LE_INT
+ * (LOW->HIGH->LOW, capture on the rising edge like the LE_OUT latches), then
+ * release DBUS back to input so it does not fight a later read. */
+static void __not_in_flash_func(int_latch_flush)(void)
+{
+    dbus_dir_out();
+    dbus_put(g_int_mask);                       /* low nibble = the 4 levels */
+    gpio_put(NDB_PIN_LE_INT, 1);
+    gpio_put(NDB_PIN_LE_INT, 0);
+    dbus_dir_in();                              /* free the shared DBUS */
+}
 
 void nd_bus_gpio_set_int(uint16_t level, bool assert)
 {
-    unsigned pin;
-    switch (level)
-    {
-    case 10: pin = NDB_PIN_BINT10; break;
-    case 11: pin = NDB_PIN_BINT11; break;
-    case 12: pin = NDB_PIN_BINT12; break;
-    case 13: pin = NDB_PIN_BINT13; break;
-    default: return;
-    }
-    /* Open-drain via 74LVC07: GPIO LOW -> bus asserted LOW; GPIO HIGH -> released. */
-    gpio_put(pin, assert ? 0 : 1);
+    uint8_t bit;
+    if (level < 10u || level > 13u)             /* only 10..13 exist */
+        return;
+    bit = (uint8_t)(1u << (level - 10u));       /* level 10 -> bit0 ... 13 -> bit3 */
+
+    if (assert) g_int_mask |= bit;
+    else        g_int_mask &= (uint8_t)~bit;
+
+    int_latch_flush();
 }
 
 /* --- init: everything to its SAFE state -------------------------------- */
@@ -164,9 +183,11 @@ void nd_bus_gpio_init(void)
     init_out(NDB_PIN_BINPUT_OUT, 1); init_out(NDB_PIN_BDAP_OUT, 1);
     init_out(NDB_PIN_BREQ_OUT, 1);
 
-    /* Interrupts: all released. */
-    init_out(NDB_PIN_BINT10, 1); init_out(NDB_PIN_BINT11, 1);
-    init_out(NDB_PIN_BINT12, 1); init_out(NDB_PIN_BINT13, 1);
+    /* Interrupts: LE_INT idle LOW (no capture); mask cleared, then latch it so
+     * the interrupt latch powers up with everything released. */
+    init_out(NDB_PIN_LE_INT, 0);
+    g_int_mask = 0u;
+    int_latch_flush();
 
     /* Daisy chains: default LOW = hardware pass-through ENABLED (never block the
      * chain unless we are deliberately capturing an IDENT/GRANT). */

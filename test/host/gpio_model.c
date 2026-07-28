@@ -23,6 +23,7 @@ static int inv_[GM_NPINS];     /* level the external ND-bus side drives (0/1) */
 
 static int latch_in_[3];       /* 3x 74LVC574 input latch bytes (raw BD)     */
 static int latch_out_[3];      /* 3x 74LVC574 output latch bytes (Pico->BD)  */
+static int int_latch_;         /* 4th 74LVC574: interrupt mask (bit n=lvl 10+n) */
 
 /* --- helpers ----------------------------------------------------------- */
 
@@ -97,6 +98,9 @@ void gpio_put(unsigned pin, int level)
         if      (pin == NDB_PIN_LE_OUT_0) latch_out_[0] = dbus_pico_byte();
         else if (pin == NDB_PIN_LE_OUT_1) latch_out_[1] = dbus_pico_byte();
         else if (pin == NDB_PIN_LE_OUT_2) latch_out_[2] = dbus_pico_byte();
+        /* 4th latch: LE_INT captures the low nibble of DBUS = the interrupt mask
+         * (bit n = BINT level 10+n). */
+        else if (pin == NDB_PIN_LE_INT)  int_latch_ = dbus_pico_byte() & 0x0F;
     }
 }
 
@@ -146,6 +150,7 @@ void gm_reset(void)
     }
     latch_in_[0]  = latch_in_[1]  = latch_in_[2]  = 0xFF;   /* released BD */
     latch_out_[0] = latch_out_[1] = latch_out_[2] = 0x00;
+    int_latch_ = 0x00;                                       /* all interrupts released */
 }
 
 void gm_set_pin(unsigned pin, int level)
@@ -166,6 +171,13 @@ uint32_t gm_output_latch(void)
     return ((uint32_t)(latch_out_[2] & 0xFF) << 16) |
            ((uint32_t)(latch_out_[1] & 0xFF) <<  8) |
             (uint32_t)(latch_out_[0] & 0xFF);
+}
+
+/* The 4-bit interrupt mask currently held in the LE_INT latch (bit n = level
+ * 10+n asserted). This is what the FPGA would invert onto BINT10..13. */
+uint8_t gm_int_latch(void)
+{
+    return (uint8_t)(int_latch_ & 0x0F);
 }
 
 int gm_bus_driven(void)

@@ -139,5 +139,42 @@ int main(void)
     poll_cycle(REL, REL, REL, REL, INV(0011u));         /* OUTIDENT rising: release */
     CHECK(!gm_bus_driven(), "ident: bus released after the poll");
 
+    /* ===================== INTERRUPTS via LE_INT ===================== *
+     * BINT10..13 are LATCHED, not dedicated pins: nd_bus_gpio_set_int writes a
+     * 4-bit mask onto DBUS and pulses LE_INT, capturing it into the 4th 574.
+     * gm_int_latch() returns what that latch holds (bit n = level 10+n). This
+     * proves the mask maintenance + the DBUS+strobe path (not 4 GPIO). */
+    CHECK_EQ(gm_int_latch(), 0x0u, "int: all released after init");
+
+    nd_bus_gpio_set_int(11u, true);                     /* assert level 11 -> bit1 */
+    CHECK_EQ(gm_int_latch(), 0x2u, "int: level 11 asserted (bit1) via LE_INT latch");
+
+    nd_bus_gpio_set_int(13u, true);                     /* add level 13 -> bit3 */
+    CHECK_EQ(gm_int_latch(), 0xAu, "int: levels 11+13 held together (mask 0b1010)");
+
+    nd_bus_gpio_set_int(10u, true);                     /* add level 10 -> bit0 */
+    nd_bus_gpio_set_int(12u, true);                     /* add level 12 -> bit2 */
+    CHECK_EQ(gm_int_latch(), 0xFu, "int: all four levels asserted (mask 0b1111)");
+
+    nd_bus_gpio_set_int(11u, false);                    /* clear just level 11 */
+    CHECK_EQ(gm_int_latch(), 0xDu, "int: clearing level 11 leaves 10+12+13 (0b1101)");
+
+    /* Out-of-range levels are ignored, mask unchanged. */
+    nd_bus_gpio_set_int(9u,  true);
+    nd_bus_gpio_set_int(14u, true);
+    CHECK_EQ(gm_int_latch(), 0xDu, "int: levels outside 10..13 ignored");
+
+    /* A latch write must not leave the shared DBUS driven (else it fights a
+     * later read/BD-drive). After set_int, poll a normal read and confirm it
+     * still reassembles correctly. */
+    nd_bus_gpio_set_int(12u, false);
+    CHECK_EQ(gm_int_latch(), 0x9u, "int: down to 10+13 (0b1001)");
+    poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));
+    poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+    CHECK_EQ(gm_output_latch(), INV(DEV_RD_DATA),
+             "int: DBUS free after LE_INT - a later read still reassembles");
+    CHECK_EQ(gm_int_latch(), 0x9u, "int: mask unchanged by an intervening read");
+    poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));   /* release */
+
     TD_DONE();
 }

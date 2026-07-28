@@ -45,6 +45,10 @@ void     gm_set_input_latch(uint32_t bd_raw24);
  * loaded via LE_OUT_0/1/2). Valid to read whether or not the drivers are on. */
 uint32_t gm_output_latch(void);
 
+/* The 4-bit interrupt mask held in the LE_INT latch (bit n = level 10+n
+ * asserted) - what the Pico last wrote via DBUS + LE_INT. */
+uint8_t  gm_int_latch(void);
+
 /* Non-zero when /BD_OE_BUS is asserted, i.e. the 74LVT245 is driving BD. */
 int      gm_bus_driven(void);
 
