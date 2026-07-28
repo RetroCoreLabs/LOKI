@@ -12,7 +12,20 @@
 //   io_* = shared 8-bit data bus (INOUT)
 // All banks LVCMOS33 (3.3 V, no level shifters). PULL_MODE=NONE: point-to-point
 // push-pull on the rig; revisit if a control line needs a fail-safe default.
-// UART/SD balls stay at the board defaults - not constrained here.
+//
+// PIN BUDGET (see TANG-RIG-PIN-BUDGET.md): the Tang 0.1" header exposes 34 signal
+// balls; the full bus is 36. To keep ALL FOUR interrupt levels (BINT10..13), the
+// two GRANT/IDENT DAISY-CHAIN control lines (/OE_DAISY_GRANT, /OE_DAISY_IDENT) are
+// **NOT WIRED** on this rig - there are no pins left for them, and a single-card
+// rig cannot exercise the daisy pass-through anyway (no downstream slot).
+//
+// BINT12/BINT13 use balls 80/85 = the microSD DAT2/DAT1 lines. SAFE because in
+// RIG / INTERFACE MODE the Tang does NOT use its onboard microSD at all: the Pico
+// IS the device set, and the PICO's SD card streams the data across the bus. So
+// the Tang SD engine is idle/disabled in this mode and every SD line - including
+// DAT1/DAT2 (85/80) - is free. RULE: the rig gateware build must NOT run the Tang
+// SD reader while the Pico interface is active (and pull/ignore any Tang SD card),
+// so 80/85 stay free for BINT12/13. UART balls stay default.
 // ============================================================================
 
 // ---- Clock / reset  (needed by the top; not part of the 32 bus wires) ----------------------
@@ -52,9 +65,15 @@ IO_LOC  "o_binput" 29;            IO_PORT "o_binput" IO_TYPE=LVCMOS33 PULL_MODE=
 IO_LOC  "o_ingrant" 19;           IO_PORT "o_ingrant" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INGRANT      Pico GPIO37
 IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INIDENT      Pico GPIO38
 
-// ---- Interrupt+control(FPGA INPUT  <- Pico drives: BINT10/11, BAPR/BDRY/BINPUT/BDAP/BREQ out) 
+// ---- Interrupt+control(FPGA INPUT  <- Pico drives: BINT10..13, BAPR/BDRY/BINPUT/BDAP/BREQ out)
 IO_LOC  "i_bint10" 30;            IO_PORT "i_bint10" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT10      Pico GPIO39
 IO_LOC  "i_bint11" 31;            IO_PORT "i_bint11" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT11      Pico GPIO40
+IO_LOC  "i_bint12" 80;            IO_PORT "i_bint12" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT12      Pico GPIO2  (ball 80 = ex-SDIO_D2)
+IO_LOC  "i_bint13" 85;            IO_PORT "i_bint13" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // /BINT13      Pico GPIO3  (ball 85 = ex-SDIO_D1)
+
+// ---- Daisy-chain OE (/OE_DAISY_GRANT, /OE_DAISY_IDENT) : NOT AVAILABLE on this rig ----------
+//      No header pins remain after wiring BINT10..13; see the PIN BUDGET note above.
+//      On the full PCB these are Pico GPIO46/47; a single-card rig cannot test them.
 IO_LOC  "i_bapr_out" 79;          IO_PORT "i_bapr_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BAPR_OUT    Pico GPIO41
 IO_LOC  "i_bdry_out" 72;          IO_PORT "i_bdry_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDRY_OUT    Pico GPIO42
 IO_LOC  "i_binput_out" 71;        IO_PORT "i_binput_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;       // /BINPUT_OUT  Pico GPIO43

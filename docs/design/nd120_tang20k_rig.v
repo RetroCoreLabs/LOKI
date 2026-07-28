@@ -60,11 +60,19 @@ module nd120_tang20k_rig (
     // ---- interrupt + control drives: Pico drives, FPGA reads ---------------
     input  wire        i_bint10,     // /BINT10  ball 30
     input  wire        i_bint11,     // /BINT11  ball 31
+    input  wire        i_bint12,     // /BINT12  ball 80  (ex-SD DAT2 - Tang SD is OFF in rig mode)
+    input  wire        i_bint13,     // /BINT13  ball 85  (ex-SD DAT1 - Tang SD is OFF in rig mode)
     input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 79
     input  wire        i_bdry_out,   // /BDRY_OUT   (slave response)      ball 72
     input  wire        i_binput_out, // /BINPUT_OUT ball 71
     input  wire        i_bdap_out,   // /BDAP_OUT   ball 53
     input  wire        i_breq_out    // /BREQ_OUT   (bus request)         ball 52
+
+    // ---- NOT WIRED on this rig: the grant/IDENT DAISY-CHAIN control lines ---
+    //      /OE_DAISY_GRANT, /OE_DAISY_IDENT (card GPIO46/47). No header pins
+    //      remain after BINT10..13, and a single-card rig has no downstream slot
+    //      to forward the grant/IDENT token to, so the daisy cannot be exercised
+    //      anyway. See TANG-RIG-PIN-BUDGET.md.
 );
 
     // ========================================================================
@@ -139,9 +147,9 @@ module nd120_tang20k_rig (
     // master strobes). Collected here; TODO(cpu): feed into the emulated bus.
     // ------------------------------------------------------------------------
     // (intentionally unused in the skeleton; keeps the ports live)
-    wire _unused_ctrl = &{ i_bint10, i_bint11, i_bapr_out, i_bdry_out,
-                           i_binput_out, i_bdap_out, i_breq_out, i_bd_oe_bus,
-                           clk, 1'b0 };
+    wire _unused_ctrl = &{ i_bint10, i_bint11, i_bint12, i_bint13,
+                           i_bapr_out, i_bdry_out, i_binput_out, i_bdap_out,
+                           i_breq_out, i_bd_oe_bus, clk, 1'b0 };
 
 endmodule
 
