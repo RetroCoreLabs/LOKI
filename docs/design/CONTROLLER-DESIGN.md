@@ -659,7 +659,18 @@ The BB48R uses SPI1 hardware peripheral for the SD card:
 // https://github.com/raspberrypi/pico-extras/tree/master/src/rp2_common/pico_sd_card
 ```
 
-The default mode is **SPI mode**. The schematic notes "Option for 1-bit MMC Data was added too" -- so SDIO mode could be enabled if higher throughput is needed in the future.
+The mode is **SPI mode — and that is the ONLY mode this board can do. 4-bit SDIO is
+physically impossible on the BB48R.** TRIPLE-VERIFIED 29-JUL-2026 (firmware pin map ->
+schematic net trace -> official Olimex pinout `docs/olimex/RP2350-PICO2-BB48-pinout.png`):
+the microSD socket (`MICRO_SD1` in `docs/olimex/PICO2-BB48_Rev_A.kicad_sch`) brings out
+only CLK/CMD/DAT0 + CS. Socket pin 2 `CD/DAT3/CS` is repurposed as the SPI chip-select
+(-> GPIO9); pins 8 `DAT1` and 1 `DAT2` dead-end at 10k pull-ups **R22 / R23** with **no
+path to any RP2350 GPIO**. The schematic's "Option for 1-bit MMC Data" note is about a
+1-bit MMC variant (still a single data line), NOT 4-bit — do not read it as "SDIO could be
+enabled later." Even with board rework the RP2350 has no hardware SDIO peripheral, so 4-bit
+would need a bit-banged PIO-SDIO driver competing with the card's core-1 PIO. The 4-bit /
+high-speed SD reader discussed elsewhere is the **Tang FPGA's** `sd_file_reader` (a separate
+Verilog path), never the Pico's SD.
 
 ---
 
