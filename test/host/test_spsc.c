@@ -85,10 +85,51 @@ static void test_wrap_around(void)
     }
 }
 
+/* The header's CENTRAL claim is that head/tail are free-running 32-bit counters
+ * whose only wrap is at 2^32, so (head-tail) unsigned arithmetic stays correct
+ * and head==tail is unambiguously "empty" even at a wrapped value. That boundary
+ * is unreachable by iteration in finite test time, so we SEED the counters right
+ * before 2^32 and drive a fill/drain straddling the wrap. Writing head/tail
+ * directly is legitimate here: this test IS the golden model for those fields,
+ * and the header documents them as plain free-running counters. */
+static void test_counter_wrap_at_2p32(void)
+{
+    uint32_t storage[4];
+    nd_spsc  q;
+    uint32_t v;
+    int      i;
+
+    nd_spsc_init(&q, storage, sizeof(uint32_t), 4);
+    q.head = 0xFFFFFFFEu;             /* two adds from the 2^32 wrap */
+    q.tail = 0xFFFFFFFEu;
+
+    CHECK_EQ(nd_spsc_level(&q), 0, "empty when head==tail at a pre-wrap value");
+
+    /* Fill across the boundary: head runs FFFFFFFE, FFFFFFFF, 0, 1 -> 2. */
+    for (i = 0; i < 4; i++) {
+        v = (uint32_t)(0x900 + i);
+        CHECK(nd_spsc_try_add(&q, &v), "add straddling the 2^32 wrap");
+    }
+    /* level = (0x00000002 - 0xFFFFFFFE) = 4 by unsigned wrap - NOT a huge number. */
+    CHECK_EQ(nd_spsc_level(&q), 4, "full detected via unsigned (head-tail) across wrap");
+
+    v = 0xBEEF;
+    CHECK(!nd_spsc_try_add(&q, &v), "full still rejects when counters straddle wrap");
+
+    /* Drain: FIFO order must survive the head/tail passing through 0. */
+    for (i = 0; i < 4; i++) {
+        CHECK(nd_spsc_try_remove(&q, &v), "drain across the wrap");
+        CHECK_EQ(v, (uint32_t)(0x900 + i), "FIFO order preserved across 2^32 wrap");
+    }
+    CHECK_EQ(nd_spsc_level(&q), 0, "empty again with both counters past the wrap");
+    CHECK(!nd_spsc_try_remove(&q, &v), "remove on empty post-wrap returns false");
+}
+
 int main(void)
 {
     test_basic_add_remove();
     test_full_and_fifo();
     test_wrap_around();
+    test_counter_wrap_at_2p32();
     TD_DONE();
 }
