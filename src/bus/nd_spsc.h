@@ -5,8 +5,9 @@
 ** is explicit: "Core 0 <-> core 1 uses a lock-free SPSC ring buffer, NOT  **
 ** a FreeRTOS queue." It must ALSO not be a pico-sdk queue_t: queue_t takes **
 ** a hardware spinlock and does save_and_disable_interrupts() on every      **
-** add/remove, which on the bare-metal core-1 bus loop would blow the       **
-** 100 ns IDENT budget (CONTROLLER-DESIGN.md) and serialise the two cores.  **
+** add/remove, which on the core-1 bus task would serialise the two cores   **
+** and stall the hot bus loop - and on core 1 must never be taken (it       **
+** deadlocks against core 0's spinlocks; see FreeRTOSConfig.h).             **
 **                                                                        **
 ** WHY A PLAIN VOLATILE RING IS NOT ENOUGH ACROSS CORES:                   **
 ** ndm_dbglog.c has a volatile SPSC ring, but its writer and reader are     **

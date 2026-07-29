@@ -2,8 +2,8 @@
 ** ND TERMINAL BACKEND - the host side of the nd_char seam for terminals **
 **                                                                        **
 ** nd_terminal.c (the portable device core) drives the nd_char seam on     **
-** CORE 1 (the bare-metal bus loop). The actual bytes, though, live on the  **
-** CONSOLE, which is USB-CDC on CORE 0. So this backend is a cross-core     **
+** CORE 1 (the core-1-pinned bus task). The actual bytes, though, live on   **
+** the CONSOLE, which is USB-CDC on CORE 0. So this backend is a cross-core  **
 ** bridge, exactly like nd_core1_bridge but bidirectional and per-channel:  **
 **                                                                        **
 **   TX (ND -> host): the device PUTs a byte on core 1; we push (channel,   **

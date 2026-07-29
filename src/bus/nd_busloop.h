@@ -3,8 +3,9 @@
 **                                                                        **
 ** Phase A runs this as an ordinary core-0 FreeRTOS task over the VIRTUAL  **
 ** transport, so injected cycles exercise the real device cores with no    **
-** pins. Phase D moves the identical loop body to bare-metal core 1; Phase  **
-** E swaps the virtual transport for the gpio one. Nothing in the loop      **
+** pins. Phase D moves the identical loop body to a core-1-pinned SMP task  **
+** (see nd_busloop.c); Phase E swaps the virtual transport for the gpio one.**
+** Nothing in the loop                                                      **
 ** changes across those moves - only which transport it is handed.         **
 **                                                                        **
 ** Ronny Hansen                                                           **
@@ -21,7 +22,7 @@ extern "C" {
 void nd_busloop_start(void);
 
 /** Core-1 loop-iteration counter (diagnostic): read from core 0 to confirm the
- *  bare-metal bus loop is actually running. A value that never changes means
+ *  core-1 bus task is actually running. A value that never changes means
  *  core 1 did not launch. */
 uint32_t nd_busloop_core1_heartbeat(void);
 

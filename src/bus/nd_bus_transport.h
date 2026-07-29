@@ -61,8 +61,8 @@ typedef struct
 /** The transport a bus loop drives.
  *
  * TIMING [core-1 requirement, see docs/design/VIRTUAL-BUS-HARNESS.md §6a]: the
- * gpio backend's sample()/drive() run every bus cycle on the bare-metal core-1
- * loop, so they MUST be placed in SRAM - define them with
+ * gpio backend's sample()/drive() run every bus cycle on the core-1 bus task
+ * (pinned, high-priority, never blocks), so they MUST be placed in SRAM - define them with
  * `__time_critical_func(name)` (or `__not_in_flash_func`) so they never stall on
  * a flash-XIP miss, and keep their hot state in SRAM / `__scratch_x` - NEVER in
  * PSRAM. The virtual backend (core 0, non-critical) does not need this. */
