@@ -72,5 +72,27 @@ int main(void)
     CHECK(r.valid, "out-of-range unit still parses structurally");
     CHECK_EQ(r.unit, 99, "unit 99 parsed (caller rejects the range)");
 
+    /* --- value-content behaviour (load-bearing: paths carry '#' and '=') --- *
+     * Only a LEADING '#' is a comment. A '#' inside a value is NOT stripped -
+     * so a filename may legitimately contain one. Pinning this makes any future
+     * "inline comment" support a conscious change, not a silent regression. */
+    r = parse(buf, "floppy.0=DISK#1.IMG");
+    CHECK(r.valid, "inline '#' does not comment out the line");
+    CHECK(strcmp(r.value, "DISK#1.IMG") == 0, "inline '#' kept in the value");
+
+    /* Trailing " # ..." is likewise part of the value (ends only whitespace-
+     * trimmed), confirming there is NO inline-comment stripping. */
+    r = parse(buf, "floppy.0=A.IMG # not a comment");
+    CHECK(r.valid, "value with trailing '#' text valid");
+    CHECK(strcmp(r.value, "A.IMG # not a comment") == 0,
+          "trailing '#' text stays in the value (no inline comments)");
+
+    /* The split is on the FIRST '=' only; any later '=' stays in the value, so a
+     * value may itself contain '=' (e.g. an option string or a path). */
+    r = parse(buf, "smd.2=key=val=x");
+    CHECK(r.valid, "value with '=' valid");
+    CHECK(strcmp(r.ctrl_name, "smd") == 0, "ctrl name from before the first '='");
+    CHECK(strcmp(r.value, "key=val=x") == 0, "later '=' preserved in the value");
+
     TD_DONE();
 }
