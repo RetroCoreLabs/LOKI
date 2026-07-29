@@ -34,7 +34,7 @@ static const uint8_t FAKE_CSD[16] = {
 static card_profile g_prof;
 static bool         g_card_present;   /* false -> CMD0 never returns idle      */
 static bool         g_bad_voltage;    /* true  -> CMD8 echoes the wrong pattern */
-static uint8_t      g_ring[1024];
+static uint8_t      g_ring[4096];   /* big enough to stream several data blocks */
 static uint32_t     g_rhead, g_rtail;
 static int          g_arg_left;   /* bytes remaining in the current cmd frame */
 static uint8_t      g_cmd;        /* current command index                    */
@@ -44,11 +44,11 @@ static uint32_t     g_last_arg;   /* its arg (for LBA-addressing checks)       *
 static uint8_t      g_block[512]; /* data the fake returns for a block read     */
 static uint32_t     g_ticks;      /* monotonically increasing ms counter        */
 
-static void rpush(uint8_t b) { g_ring[g_rtail & 1023u] = b; g_rtail++; }
+static void rpush(uint8_t b) { g_ring[g_rtail & 4095u] = b; g_rtail++; }
 static uint8_t rpop(void)
 {
     if (g_rhead == g_rtail) return 0xFFu;      /* empty -> card idle/ready */
-    return g_ring[g_rhead++ & 1023u];
+    return g_ring[g_rhead++ & 4095u];
 }
 
 /* A command frame just completed: queue the card's response bytes. */
@@ -96,6 +96,19 @@ static void complete_command(uint8_t cmd, uint32_t arg)
         rpush(0x00); rpush(0xFE);
         for (i = 0; i < 512; i++) rpush(g_block[i]);
         rpush(0xFF); rpush(0xFF);
+        break;
+    case 18: /* READ_MULTIPLE_BLOCK: R1, then stream 2 blocks (this test reads 2),
+              * each token + 512 data + 2 CRC. The card streams until CMD12. */
+        rpush(0x00);
+        {
+            int b;
+            for (b = 0; b < 2; b++)
+            {
+                rpush(0xFE);
+                for (i = 0; i < 512; i++) rpush(g_block[i]);
+                rpush(0xFF); rpush(0xFF);
+            }
+        }
         break;
     default: rpush(0x00); break;                       /* generic OK              */
     }
@@ -230,6 +243,31 @@ int main(void)
     g_bad_voltage = true;
     CHECK(!sd_proto_init(&FAKE, &type, &sectors),
           "bad voltage: CMD8 echo mismatch -> init fails");
+
+    /* --- multi-block read: CMD18 streams N blocks, then CMD12 stops ---- */
+    reset_card(PROF_SDHC);
+    (void)sd_proto_init(&FAKE, &type, &sectors);
+    {
+        uint8_t two[1024];
+        memset(two, 0, sizeof two);
+        CHECK(sd_proto_read_blocks(&FAKE, SD_TYPE_SDHC, two, 20u, 2u),
+              "SDHC: 2-block read succeeds (CMD18 stream)");
+        /* CMD12 completing last (not two CMD17s) proves the multi-block path. */
+        CHECK_EQ(g_last_cmd, 12u, "multi read: STOP_TRANSMISSION (CMD12) issued");
+        CHECK(memcmp(two, g_block, 512) == 0, "multi read: block 0 data correct");
+        CHECK(memcmp(two + 512, g_block, 512) == 0, "multi read: block 1 data correct");
+    }
+
+    /* --- multi-block write: ACMD23 pre-erase + CMD25 + STOP token ------ */
+    reset_card(PROF_SDHC);
+    (void)sd_proto_init(&FAKE, &type, &sectors);
+    {
+        uint8_t two[1024];
+        memset(two, 0x5A, sizeof two);
+        CHECK(sd_proto_write_blocks(&FAKE, SD_TYPE_SDHC, two, 30u, 2u),
+              "SDHC: 2-block write succeeds (CMD25 + STOP token)");
+        CHECK_EQ(g_last_cmd, 25u, "multi write: WRITE_MULTIPLE_BLOCK (CMD25) issued");
+    }
 
     TD_DONE();
 }
