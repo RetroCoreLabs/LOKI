@@ -32,6 +32,17 @@ int main(void)
     csd[7] = 0x00; csd[8] = 0x3B; csd[9] = 0x37;   /* 0x3B37 = 15159 */
     CHECK_EQ(sd_decode_capacity(csd), 15523840u, "CSD v2: 15160*1024 sectors");
 
+    /* A large-SDXC v2 vector that EXERCISES the high C_SIZE byte (csd[7]) - the
+     * two vectors above leave it 0, so nothing pins the <<16 or the &0x3F mask.
+     * csd[7]=0x42: the 0x40 bit MUST be masked off (only bits 5:0 are C_SIZE),
+     * leaving 0x02 -> C_SIZE = 0x020000 = 131072. Sectors = 131073*1024. */
+    memset(csd, 0, sizeof csd);
+    csd[0] = 0x40;
+    csd[7] = 0x42;           /* top two bits are reserved -> masked; C_SIZE[21:16]=0x02 */
+    csd[8] = 0x00; csd[9] = 0x00;
+    CHECK_EQ(sd_decode_capacity(csd), 134218752u,
+             "CSD v2: high C_SIZE byte + 0x3F mask (131073*1024 sectors)");
+
     /* --- CSD v1 (SDSC): (C_SIZE+1) << (C_SIZE_MULT+2 + READ_BL_LEN - 9) - *
      * READ_BL_LEN = 10  (csd[5]&0x0F)                                       *
      * C_SIZE       = 3751 (csd[6..8] fields)                                *
