@@ -1,15 +1,16 @@
 /**************************************************************************
 ** CORE-1 <-> CORE-0 BRIDGE - the two seams the bus loop cannot cross     **
 **                                                                        **
-** Phase D of docs/design/VIRTUAL-BUS-HARNESS.md: the bus loop moves to    **
-** bare-metal core 1, which must NEVER call FatFs/SD (ndm_media_read/write) **
-** or printf/newlib. Those two are bridged to core 0 over pico-sdk queue_t  **
-** (hardware spinlock, non-blocking - safe from core 1, NOT a FreeRTOS      **
-** queue per FreeRTOSConfig.h):                                            **
+** Phase D of docs/design/VIRTUAL-BUS-HARNESS.md: the bus loop runs on      **
+** core 1 (now an SMP FreeRTOS task pinned there - see nd_busloop.c), which  **
+** must NEVER call FatFs/SD (ndm_media_read/write) or printf/newlib. Those   **
+** two are bridged to core 0 over the lock-free nd_spsc ring (__dmb         **
+** barriers, NOT a pico queue_t spinlock and NOT a FreeRTOS queue per        **
+** FreeRTOSConfig.h - core 1 must not enter the kernel on the hot path):     **
 **                                                                        **
-**   STORAGE  core 1 nd_storage_dev.start()  -> request queue  -> core 0    **
+**   STORAGE  core 1 nd_storage_dev.start()  -> request ring   -> core 0    **
 **            core 0 does ndm_media_read/write into the device's SRAM       **
-**            block buffer -> reply queue -> core 1 nd_storage_dev.poll()    **
+**            block buffer -> reply ring  -> core 1 nd_storage_dev.poll()    **
 **            (ndm_media_present/size/readonly are SRAM-only - no SD I/O -   **
 **            so .info() stays synchronous on core 1.)                      **
 **   CHAR OUT core 1 hands a printed byte to core 0, which printf's it.     **
