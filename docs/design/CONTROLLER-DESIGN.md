@@ -5018,6 +5018,16 @@ When the controller card is powered up, the RP2350 takes ~50-200 ms to boot, con
 
 This is achieved by carefully placing **pull-up and pull-down resistors** on the buffer chip enable pins and MCU GPIO lines. The pull resistors ensure the correct default state at power-up before the MCU takes control.
 
+> 🛑 **RP2350-E9 — every "10K" PULL-DOWN in this section must be 4.7 kΩ (not 10 kΩ).**
+> The bench board is **A2 silicon, where erratum E9 IS PRESENT** (measured 17-JUL-2026): a
+> GPIO input with a pull-down can latch at ~2.0–2.2 V instead of 0 V, so the firmware could
+> read a "floating during reset" pin as HIGH and mis-default. There is **no software
+> workaround** (pico-sdk #1914); the fix is an external pull-down **≤ 8.2 kΩ — use 4.7 kΩ**.
+> This applies to ALL pull-DOWN rows below (daisy-chain /OE_*_PASS, LE_OUT_0/1/2, SPI_SCK,
+> LATCH_OUT, BUS_DRIVE_OK). **Pull-UPS are UNAFFECTED — leave them 10 kΩ.** Change this
+> before schematic capture. See the board header `boards/olimex_rp2350_pico2_bb48r.h` and
+> the `chip` console command (decodes E9 status live).
+
 ### Pull Resistor Strategy by Signal Type
 
 #### Daisy-chain pass-through (74LVC125 /OE pins)
@@ -5121,16 +5131,20 @@ The pull resistors automatically achieve safe state during the brief window when
 
 ### Pull Resistor Summary Table
 
+> 🛑 **RP2350-E9: every Pull-DOWN value below is 4.7 kΩ, NOT 10 kΩ** (see the E9 banner at
+> the top of this section). Pull-UPS stay 10 kΩ. "Mixed" SPI strobes: the pull-DOWN member
+> (SPI_SCK, LATCH_OUT) is 4.7 kΩ, the pull-UP member stays 10 kΩ.
+
 | Signal Group | Pull Type | Value | Quantity | Total |
 |--------------|-----------|-------|----------|-------|
-| Daisy-chain enables | Pull-down | 10K | 2 | 2 |
+| Daisy-chain enables | Pull-down | **4.7K (E9)** | 2 | 2 |
 | BD output enable | Pull-up | 10K | 1 | 1 |
-| Output latch strobes (D2) | Pull-down | 10K | 3 | 3 |
+| Output latch strobes (D2) | Pull-down | **4.7K (E9)** | 3 | 3 |
 | Input latch /OE (D2) | Pull-up | 10K | 3 | 3 |
 | Wired-OR drivers | Pull-up | 10K | 7 | 7 |
-| SPI strobes (D3 only) | Mixed | 10K | 4 | 4 |
+| SPI strobes (D3 only) | Mixed | 10K / **4.7K (E9)** | 4 | 4 |
 | SD card /CS | Pull-up | 10K | 1 | 1 |
-| BUS_DRIVE_OK (master) | Pull-down | 10K | 1 | 1 |
+| BUS_DRIVE_OK (master) | Pull-down | **4.7K (E9)** | 1 | 1 |
 
 **Total pull resistors per design**:
 - Design 1 (Direct GPIO): ~12 resistors
