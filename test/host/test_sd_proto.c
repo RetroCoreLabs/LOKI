@@ -32,6 +32,8 @@ static const uint8_t FAKE_CSD[16] = {
 #define FAKE_SECTORS  7864320u
 
 static card_profile g_prof;
+static bool         g_card_present;   /* false -> CMD0 never returns idle      */
+static bool         g_bad_voltage;    /* true  -> CMD8 echoes the wrong pattern */
 static uint8_t      g_ring[1024];
 static uint32_t     g_rhead, g_rtail;
 static int          g_arg_left;   /* bytes remaining in the current cmd frame */
@@ -58,11 +60,16 @@ static void complete_command(uint8_t cmd, uint32_t arg)
 
     switch (cmd)
     {
-    case 0:  rpush(0x01); break;                       /* CMD0  -> idle          */
+    case 0:  rpush(g_card_present ? 0x01u : 0xFFu); break;  /* CMD0 -> idle / no card */
     case 8:  /* CMD8: v2 echoes 0x1AA; v1/MMC reject as illegal command */
         if (g_prof == PROF_SDHC || g_prof == PROF_SD2)
         {
-            rpush(0x01); rpush(0x00); rpush(0x00); rpush(0x01); rpush(0xAA);
+            /* R1_IDLE then the 4-byte echo; a bad-voltage card echoes zeros so
+             * the ocr[2]==0x01 && ocr[3]==0xAA check fails. */
+            rpush(0x01);
+            rpush(0x00); rpush(0x00);
+            rpush(g_bad_voltage ? 0x00u : 0x01u);
+            rpush(g_bad_voltage ? 0x00u : 0xAAu);
         }
         else
         {
@@ -124,7 +131,10 @@ static void fk_read(void *ctx, uint8_t *dst, uint32_t n)
 
 static void fk_write(void *ctx, const uint8_t *src, uint32_t n)
 {
-    (void)ctx; (void)src; (void)n;              /* card sinks written data        */
+    (void)ctx; (void)src; (void)n;              /* card sinks the written block   */
+    /* write_data() next clocks 2 dummy CRC bytes then reads the DATA RESPONSE.
+     * Queue two fillers + an accepted token (xxx0_0101 -> &0x1F == 0x05). */
+    rpush(0x00); rpush(0x00); rpush(0xE5);
 }
 
 static void fk_cs(void *ctx, bool select)
@@ -143,6 +153,8 @@ static void reset_card(card_profile p)
 {
     int i;
     g_prof = p;
+    g_card_present = true;
+    g_bad_voltage  = false;
     g_rhead = g_rtail = 0;
     g_arg_left = 0;
     g_cmd = g_cmd_arg = 0;
@@ -195,6 +207,29 @@ int main(void)
     CHECK(sd_proto_read_blocks(&FAKE, SD_TYPE_SD2, buf, 5u, 1u),
           "SDv2: single-block read succeeds");
     CHECK_EQ(g_last_arg, 5u * 512u, "SDv2 read: LBA passed as a BYTE address (sector*512)");
+
+    /* --- write path: single block (CMD24 + data-response accepted) ----- */
+    reset_card(PROF_SDHC);
+    (void)sd_proto_init(&FAKE, &type, &sectors);
+    memset(buf, 0xA5, sizeof buf);
+    CHECK(sd_proto_write_blocks(&FAKE, SD_TYPE_SDHC, buf, 9u, 1u),
+          "SDHC: single-block write accepted (data-response 0b***0_0101)");
+    CHECK_EQ(g_last_cmd, 24u, "SDHC write: issued CMD24");
+    CHECK_EQ(g_last_arg, 9u, "SDHC write: LBA passed as a BLOCK address");
+
+    /* --- error path: no card (CMD0 never leaves idle) ------------------ */
+    reset_card(PROF_SDHC);
+    g_card_present = false;
+    type = SD_TYPE_SDHC; sectors = 12345u;
+    CHECK(!sd_proto_init(&FAKE, &type, &sectors), "no card: init fails");
+    CHECK_EQ(type, SD_TYPE_NONE, "no card: type reset to NONE");
+    CHECK_EQ(sectors, 0u, "no card: sector count reset to 0");
+
+    /* --- error path: CMD8 voltage-range mismatch ---------------------- */
+    reset_card(PROF_SDHC);
+    g_bad_voltage = true;
+    CHECK(!sd_proto_init(&FAKE, &type, &sectors),
+          "bad voltage: CMD8 echo mismatch -> init fails");
 
     TD_DONE();
 }
