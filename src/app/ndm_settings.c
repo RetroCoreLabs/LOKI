@@ -94,9 +94,16 @@ bool ndm_settings_save(const ndm_settings *in)
     memset(page, 0xFF, sizeof(page));
     memcpy(page, &rec, sizeof(rec));
 
-    /* Core 1 is parked in the default build, so masking core-0 interrupts is
-     * sufficient to keep anything from executing/reading flash mid-op. See the
-     * header note for when the bus loop is added. */
+    /* HAZARD (multicore flash safety): save_and_disable_interrupts() masks only
+     * THIS core (core 0). It does NOT stop core 1. In the DEFAULT build
+     * (NDM_ENABLE_BUSSIM) main.c calls nd_busloop_start(), which pins a bus task
+     * to core 1 - so core 1 is NO LONGER "parked" the way this code originally
+     * assumed. While flash_range_erase/program runs, the RP2350 XIP window is
+     * unreadable; if core 1's bus loop executes from flash during that window it
+     * faults/hangs. The header note calls this out: once the core-1 bus loop
+     * exists this MUST move to flash_safe_execute() / multicore lockout so core 1
+     * is held off (or made to run entirely from RAM) for the duration. Until then
+     * a settings save while core 1 is live is unsafe. TODO(multicore-flash). */
     ints = save_and_disable_interrupts();
     flash_range_erase(NDM_SETTINGS_OFFSET, FLASH_SECTOR_SIZE);
     flash_range_program(NDM_SETTINGS_OFFSET, page, FLASH_PAGE_SIZE);
