@@ -1,6 +1,6 @@
 # Host testability — running firmware logic off the Pico
 
-**Status: LIVE scaffold + roadmap (2026-07-23).** Goal: unit-test as much of the
+**Status: LIVE scaffold + roadmap (updated 2026-07-29).** Goal: unit-test as much of the
 firmware as possible on the host, not on the RP2350. The device cores in
 `lib/NDDeviceCore` are already host-tested; this extends the same discipline to the
 firmware integration layer under `src/`.
@@ -54,11 +54,23 @@ a silent test can fail silently), identical to the NDDeviceCore suite. Shared
 
 ## What is covered today
 
+13 host tests, all gated on `TB_RESULT: PASS`, all green (2026-07-29):
+
 | Test | Exercises | Firmware source run on host |
 |---|---|---|
 | `host_spsc` | lock-free cross-core ring: empty/full/FIFO/wrap arithmetic | `src/bus/nd_spsc.h` (header-only) |
 | `host_ndmem` | virtual ND memory + the DMA start/poll/busy HAL contract, bounds → DMA error | `src/bus/nd_ndmem.c` |
+| `host_bus_slave` | the ND-100 bus-slave IOX/IDENT handshake FSM, scripted like `nd_bus_slave_tb.v` | `src/bus/nd_bus_slave.c` |
+| `host_bus_master` | the DMA bus master FSM against a BCU+memory model (incl. early-release read skew) | `src/bus/nd_bus_master.c` |
+| `host_bus_master_hal` | a device DMA word through the real master handshake into the shared `nd_ndmem` window | `nd_bus_master_hal.c`, `nd_bus_master.c`, `nd_ndmem.c` |
+| `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN sequencing, `/BD_OE_BUS` gating, the LE_INT interrupt latch | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c` |
+| `host_bus_arbiter` | the ownership arbiter: IOX/IDENT/DMA/interrupt/grant + collision scenarios, safety invariant every step | `src/bus/nd_bus_arbiter.c` |
+| `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master, deriving inputs from actual FSM state | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
+| `host_media_parse` | the `/ndm.cfg` line parser (pure string logic) — **roadmap item 3** | `src/fs/ndm_media_parse.c` |
+| `host_sd_csd` | SD CSD v1/v2 capacity bit-math extracted from `sd_spi.c` | `src/fs/sd_csd.c` |
+| `host_dbg_fmt` | the bus-debug event BODY decode (octal radix, packed-field splits) — **roadmap item 4** | `src/dbg/ndm_dbg_fmt.c` |
 | `host_dispatch` | **the device registry + `nd_devices_dispatch()`**: address claim routing, response class tagging, interrupt aggregation, IDENT answering — driving the REAL line-printer + terminal cores | `src/bus/nd_devices.c`, `src/bus/nd_terminal_backend.c` |
+| `host_bus_integration` | full path: `nd_bus_slave` → the real registry adapter → real cores | `nd_bus_slave.c`, `nd_devices.c`, `nd_terminal_backend.c` |
 
 `host_dispatch` is the headline: the registry/dispatch integration logic (which core
 claims which address, how IDENT/interrupt levels aggregate) previously ran only on the
@@ -88,13 +100,19 @@ mandates.
    byte-transport function pointer so the R1/R7 response state machine can be driven by a
    fake transport on the host.
 
-3. **`ndm_media.c` — the config parser.** `parse_cfg_line()` / `apply_defaults()` are
-   pure string parsing but call FatFs `f_open` inline. Split parsing from `media_open()`
-   so the `[controller][unit]` table logic is testable without a filesystem.
+3. **`ndm_media.c` — the config parser. ✅ DONE (2026-07-23).** The pure string handling of
+   `parse_cfg_line()` was lifted verbatim into `src/fs/ndm_media_parse.c`
+   (`ndm_media_parse_cfg_line()`); the on-device `parse_cfg_line()` (`ndm_media.c:285`) now
+   calls that exact function, then applies the parsed fields against FatFs. Host-tested by
+   **`host_media_parse`**. (Note: `apply_defaults()` / the `[controller][unit]` table logic
+   is still FatFs-coupled — only the line parse was extracted, which was the risky bit.)
 
-4. **`ndm_dbg.c` — event formatting/filter.** The colourise/filter logic is reusable but
-   tangled with `queue_t` + `time_us_64` + `get_core_num`. Extract a pure
-   `format_event(event, char *out, size_t)` and test its output strings.
+4. **`ndm_dbg.c` — event formatting. ✅ DONE (2026-07-23).** The pure payload→text BODY decode
+   was extracted into `src/dbg/ndm_dbg_fmt.c` (`ndm_dbg_fmt_body()`); the on-device formatter
+   (`ndm_dbg.c:305`) calls that exact function. Host-tested by **`host_dbg_fmt`**, which pins
+   the wire-format render of every `ndm_msg_type` (octal radix, direction char, packed-field
+   splits). (The `queue_t` / `time_us_64` / `get_core_num` colourise+filter plumbing around it
+   stays on-device; only the format body — the part with real decode logic — was lifted.)
 
 5. **Full virtual-bus loop on the host.** `nd_busloop.c` is a FreeRTOS task, but its core
    is `sample() -> nd_devices_dispatch() -> drive()`. A host driver could replace the task
