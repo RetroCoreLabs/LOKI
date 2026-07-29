@@ -3673,6 +3673,14 @@ This makes the design **fully buildable with V1 firmware** while leaving the har
 
 ### Critical Design Analysis -- Priorities and Timing
 
+> ⚠️ **SUPERSEDED (do not act on the CPLD conclusion below).** This section treats the
+> **100 ns IDENT window as a hard deadline** and concludes a **CPLD is required**. That
+> premise is WRONG and was overturned by **"### IDENT Cycle Reality Check: It's Just a Bus
+> Cycle"** (above) and **"### IDENT Timing Solutions Without CPLD"**: the ND-100 bus is
+> asynchronous and the only HARD limit is the **8 µs total cycle** (BCU timeout); the 100 ns
+> figure is a soft manufacturer target, not enforced. **There is no CPLD in the design.**
+> Kept for reasoning history only. See README open issue #1. Text below is the stale analysis.
+
 This section analyzes the design against the explicit priorities for the controller card and identifies critical issues that need resolution before PCB.
 
 #### Priority 1: IOX Read/Write + Interrupt Signaling + IDENT Response
@@ -4044,9 +4052,13 @@ This handles the case where multiple emulated devices share the same interrupt l
 
 ### Critical Issues Summary
 
+> ⚠️ **SUPERSEDED row: "IDENT 100 ns timing / Add CPLD".** The 100 ns window is a SOFT
+> target, not a hard deadline (see "IDENT Cycle Reality Check" above), so **no CPLD is
+> needed or present**. The rest of this table still stands. README open issue #1.
+
 | Issue | Severity | Solution |
 |-------|----------|----------|
-| **IDENT 100 ns timing** | **CRITICAL** | Add CPLD comparator (Option B) for hardware-level ident decision |
+| ~~**IDENT 100 ns timing**~~ | ~~**CRITICAL**~~ | ~~Add CPLD comparator (Option B)~~ **SUPERSEDED: soft target, no CPLD (see banner)** |
 | Bus phase race conditions | High | Single bus_phase variable on Core 0, mutual exclusion |
 | Multi-device contention | High | Bus operation queue, single drive path through Core 0 |
 | Memory emulation complexity | Medium | Defer to phase 2, remove from initial design |
@@ -4056,8 +4068,8 @@ This handles the case where multiple emulated devices share the same interrupt l
 ### Updated Architecture Recommendation
 
 **For initial board (Phase 1)**:
-1. **Add a CPLD** (ATF1502 or similar small, programmable logic) for IDENT fast-path comparator. This is the only way to reliably meet the 100 ns IDENT window.
-2. **Implement Priority 1 (IOX + interrupts + IDENT)** with CPLD-assisted IDENT
+1. ~~**Add a CPLD** (ATF1502 or similar) for IDENT fast-path comparator. This is the only way to reliably meet the 100 ns IDENT window.~~ **SUPERSEDED — NO CPLD.** The 100 ns window is a soft target, not a hard deadline; IDENT is a normal 8 µs bus cycle handled entirely in PIO + software (see "IDENT Cycle Reality Check" and "IDENT Timing Solutions Without CPLD"). README open issue #1.
+2. **Implement Priority 1 (IOX + interrupts + IDENT)** — IDENT in PIO + software, no CPLD
 3. **Implement Priority 2 (controller DMA)** with software pipelining for SMD throughput
 4. **Defer memory emulation** -- hardware supports it, firmware doesn't implement initially
 5. **Implement bus phase tracking** with operation queue for multi-device coordination
