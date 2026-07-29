@@ -54,7 +54,7 @@ a silent test can fail silently), identical to the NDDeviceCore suite. Shared
 
 ## What is covered today
 
-13 host tests, all gated on `TB_RESULT: PASS`, all green (2026-07-29):
+14 host tests, all gated on `TB_RESULT: PASS`, all green (2026-07-29):
 
 | Test | Exercises | Firmware source run on host |
 |---|---|---|
@@ -68,6 +68,7 @@ a silent test can fail silently), identical to the NDDeviceCore suite. Shared
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master, deriving inputs from actual FSM state | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
 | `host_media_parse` | the `/ndm.cfg` line parser (pure string logic) — **roadmap item 3** | `src/fs/ndm_media_parse.c` |
 | `host_sd_csd` | SD CSD v1/v2 capacity bit-math extracted from `sd_spi.c` | `src/fs/sd_csd.c` |
+| `host_sd_proto` | SD-over-SPI init FSM (CMD0/CMD8/ACMD41/CMD58/CMD16), card-type detect + LBA byte-vs-block, vs a scripted fake card | `src/fs/sd_proto.c` |
 | `host_dbg_fmt` | the bus-debug event BODY decode (octal radix, packed-field splits) — **roadmap item 4** | `src/dbg/ndm_dbg_fmt.c` |
 | `host_dispatch` | **the device registry + `nd_devices_dispatch()`**: address claim routing, response class tagging, interrupt aggregation, IDENT answering — driving the REAL line-printer + terminal cores | `src/bus/nd_devices.c`, `src/bus/nd_terminal_backend.c` |
 | `host_bus_integration` | full path: `nd_bus_slave` → the real registry adapter → real cores | `nd_bus_slave.c`, `nd_devices.c`, `nd_terminal_backend.c` |
@@ -95,10 +96,17 @@ mandates.
    `nd_bus_slave_tb.v`) and **`host_bus_integration`** (real registry + real cores). Only the
    physical input-latch capture timing (address vs data phase) remains `TODO(hw)` for the rig.
 
-2. **`sd_spi.c` — the SD/MMC init state machine.** CMD0/CMD8/ACMD41/CMD58 + card-type
-   detection is classic protocol logic interleaved with every SPI transfer. Introduce a
-   byte-transport function pointer so the R1/R7 response state machine can be driven by a
-   fake transport on the host.
+2. **`sd_spi.c` — the SD/MMC init state machine. ✅ DONE (2026-07-29).** The whole protocol
+   core (CMD0/CMD8/ACMD41/CMD58/CMD16 init + block-I/O sequences) was lifted VERBATIM into
+   the portable `src/fs/sd_proto.c` behind an `sd_transport` byte-transport vtable
+   (`xchg`/`read`/`write`/`cs`/`ticks_ms`); `sd_spi.c` is now just the real transport
+   (spi_/gpio_/pico-time) + public API calling `sd_proto_init()`/`sd_proto_read_blocks()`.
+   Host-tested by **`host_sd_proto`**, which drives the real FSM against a scripted fake
+   card: card-type detection (SDHC/SDv2/SDv1/MMC), the CSD capacity read, and byte-vs-block
+   LBA addressing - all on the host, no Pico. Stays SPI 1-bit (the board's only mode -
+   4-bit is physically impossible, see the sd_spi.h header). **On-device behaviour is
+   byte-identical** (same command order/CRCs/retries); a one-time real-card check on the Pi
+   (`dos` mode: capacity + `dir`) confirms the physical SPI path, which host tests cannot.
 
 3. **`ndm_media.c` — the config parser. ✅ DONE (2026-07-23).** The pure string handling of
    `parse_cfg_line()` was lifted verbatim into `src/fs/ndm_media_parse.c`

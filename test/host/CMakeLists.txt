@@ -116,6 +116,14 @@ target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)
 
+# 2e2. SD-over-SPI protocol FSM (CMD0/CMD8/ACMD41/CMD58/CMD16 init + block
+#      addressing), extracted from sd_spi.c into the portable sd_proto.c and
+#      driven against a scripted fake card - card-type detection and LBA
+#      byte-vs-block addressing proven on the host with no Pico (roadmap item 2).
+ndm_host_test(host_sd_proto test_sd_proto.c
+    ${REPO_ROOT}/src/fs/sd_proto.c ${REPO_ROOT}/src/fs/sd_csd.c)
+target_include_directories(host_sd_proto PRIVATE ${REPO_ROOT}/src/fs)
+
 # 2f. The pure bus-debug event BODY decode (extracted from the ~1850-line
 #     ndm_dbg.c). Pins the wire-format render of every ndm_msg_type - octal
 #     radix, direction char, and the packed-payload field splits. Needs the
