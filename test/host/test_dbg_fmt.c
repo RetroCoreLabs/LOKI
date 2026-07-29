@@ -57,6 +57,12 @@ int main(void)
     ndm_dbg_fmt_body(&m, b, sizeof b);
     CHECK_STR_EQ(b, "WRITE  = 177777", "DATA_WRITE: octal 16-bit (all ones)");
 
+    /* The 16-bit mask on DATA: junk in the high half of the payload must NOT
+     * leak into the rendered word (parallel to the ADDR_LATCH mask check). */
+    m = mk(NDM_MSG_DATA_READ, 0, 0xDEAD0001u);
+    ndm_dbg_fmt_body(&m, b, sizeof b);
+    CHECK_STR_EQ(b, "READ   = 000001", "DATA_READ masks to 16 bits");
+
     /* 3: PIN_CHANGE - state in low 16, changed-mask in high 16, both hex. */
     m = mk(NDM_MSG_PIN_CHANGE, 0, (0x00A5u << 16) | 0x1234u);
     ndm_dbg_fmt_body(&m, b, sizeof b);
@@ -72,6 +78,13 @@ int main(void)
     m = mk(NDM_MSG_IDENT, 0, (13u << 16) | 0x0023u);
     ndm_dbg_fmt_body(&m, b, sizeof b);
     CHECK_STR_EQ(b, "IDENT  lvl=13 ident=43", "IDENT: level dec + code octal");
+
+    /* IDENT field masks: the level reads bits 16-23 (&0xFF) and the code the low
+     * 16, so bits 24-31 must not bleed into the level. Set the top byte to 0xFF
+     * and level 13: level must still render 13, code still octal. */
+    m = mk(NDM_MSG_IDENT, 0, (0xFFu << 24) | (13u << 16) | 0x0023u);
+    ndm_dbg_fmt_body(&m, b, sizeof b);
+    CHECK_STR_EQ(b, "IDENT  lvl=13 ident=43", "IDENT: level masks off bits 24-31");
 
     /* 6: DEV_EVENT - four packed bytes code|a<<8|b<<16|c<<24, all decimal. */
     m = mk(NDM_MSG_DEV_EVENT, 0, (4u << 24) | (3u << 16) | (2u << 8) | 1u);
