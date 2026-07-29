@@ -76,10 +76,52 @@ static void test_dma_write_and_error(void)
     CHECK(err, "OOB access flags a DMA error");
 }
 
+/* Two things the tests above leave open: the EXACT DMA bounds edge (a >= vs >
+ * off-by-one would survive an OOB test that uses WORDS+1), and that the error
+ * flag is PER-TRANSFER, not sticky (a `g_err |= ...` slip would leak one OOB
+ * error into every later transfer). Pin both. */
+static void test_dma_bounds_edge_and_err_reset(void)
+{
+    const nd_bus_hal *hal = nd_ndmem_dma_hal();
+    uint16_t rdata = 0;
+    bool     err   = false;
+
+    nd_ndmem_init();
+
+    /* Last VALID word: address == WORDS-1 must NOT error. */
+    CHECK(hal->dma_start(NULL, ND_NDMEM_WORDS - 1, /*is_write=*/false, 0),
+          "start at last valid word accepted");
+    CHECK(hal->dma_poll(NULL, &rdata, &err), "poll acks last-valid read");
+    CHECK(!err, "last valid word (WORDS-1) does NOT flag error");
+
+    /* First INVALID word: address == WORDS must error (boundary of the >=). */
+    err = false;
+    CHECK(hal->dma_start(NULL, ND_NDMEM_WORDS, false, 0), "start at first OOB word accepted");
+    CHECK(hal->dma_poll(NULL, &rdata, &err), "poll acks first-OOB read");
+    CHECK(err, "first invalid word (WORDS) flags error - >= boundary is exact");
+
+    /* An OOB WRITE also errors and must not corrupt in-range memory. */
+    err = false;
+    nd_ndmem_write(0x20, 0x7777);
+    CHECK(hal->dma_start(NULL, ND_NDMEM_WORDS + 3, /*is_write=*/true, 0xFFFF),
+          "OOB write start accepted");
+    CHECK(hal->dma_poll(NULL, NULL, &err), "OOB write poll acks");
+    CHECK(err, "OOB write flags error");
+    CHECK_EQ(nd_ndmem_read(0x20), 0x7777, "OOB write left in-range memory intact");
+
+    /* NOW an in-range transfer: the error flag must clear (not be sticky). */
+    err = true;
+    CHECK(hal->dma_start(NULL, 0x20, false, 0), "in-range read after OOB accepted");
+    CHECK(hal->dma_poll(NULL, &rdata, &err), "in-range poll acks");
+    CHECK(!err, "error flag is per-transfer - cleared after a prior OOB error");
+    CHECK_EQ(rdata, 0x7777, "in-range read still returns the right word");
+}
+
 int main(void)
 {
     test_memory_model();
     test_dma_read();
     test_dma_write_and_error();
+    test_dma_bounds_edge_and_err_reset();
     TD_DONE();
 }
