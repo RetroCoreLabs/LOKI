@@ -1,10 +1,12 @@
 /**************************************************************************
 ** ND BUS VIRTUAL BACKEND - see nd_bus_virtual.h.                         **
 **                                                                        **
-** A pico-sdk queue_t of bus_cycle carries injected cycles from the        **
-** console (core 0) to the bus loop. drive() emits the matching debug       **
-** events (address latch + data / ident) tagged with the answering device, **
-** so the existing logger/dashboard is the harness's scope.                **
+** A lock-free nd_spsc ring of bus_cycle carries injected cycles from the   **
+** console (core 0 producer) to the bus loop (core 1 consumer) - NOT a      **
+** pico queue_t (that would take a spinlock and enter the kernel on core 1).**
+** drive() emits the matching debug events (address latch + data / ident)   **
+** tagged with the answering device, so the existing logger/dashboard is    **
+** the harness's scope.                                                     **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
