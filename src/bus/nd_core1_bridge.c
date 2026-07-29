@@ -3,10 +3,14 @@
 **                                                                        **
 ** The block buffer a storage request points at lives in the device's     **
 ** SRAM (nd_floppy_dma.block_buf). Ownership is handed core1->core0 by the  **
-** request queue and back by the reply queue; the queue's spinlock provides **
-** the memory ordering, so core 0 filling the buffer happens-before core 1  **
-** reads it on poll(). Exactly the nd_storage async contract, just with the **
-** two sides on different cores.                                           **
+** request ring and back by the reply ring. Memory ordering comes from the  **
+** SPSC ring's __dmb() barriers (nd_spsc.h), NOT a spinlock - this bridge   **
+** uses the lock-free nd_spsc, not a pico queue_t. On the reply ring core 0 **
+** issues a release barrier (its buffer writes land BEFORE it publishes the **
+** reply head) and core 1's poll() issues the matching acquire barrier      **
+** (it observes the head BEFORE reading the buffer), so core 0 filling the  **
+** buffer happens-before core 1 reads it on poll(). Exactly the nd_storage  **
+** async contract, just with the two sides on different cores.             **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
