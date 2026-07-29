@@ -91,9 +91,10 @@ volatile uint32_t g_dbg_active = 0;              /* the producer gate           
 static queue_t        g_queue;      /* CORE-0 emits only (single-core queue_t)     */
 
 #if NDM_ENABLE_BUSSIM
-/* CORE-1 emits go here instead of g_queue. The bus loop runs bare-metal on core
- * 1 and MUST NOT take the queue_t hardware spinlock (it deadlocks against core
- * 0's queue/FreeRTOS spinlocks - the exact hazard FreeRTOSConfig.h calls out).
+/* CORE-1 emits go here instead of g_queue. The bus loop is a core-1-pinned SMP
+ * task (see nd_busloop.c) and MUST NOT take the queue_t hardware spinlock (it
+ * deadlocks against core 0's queue/FreeRTOS spinlocks - the exact hazard
+ * FreeRTOSConfig.h calls out).
  * So core-1 events cross to core 0 over a lock-free SPSC ring (single producer =
  * core 1, single consumer = the debug consumer task on core 0). Depth matches
  * g_queue so a burst survives an equal stall. */
@@ -352,7 +353,7 @@ void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
     m.payload  = payload;
 
 #if NDM_ENABLE_BUSSIM
-    /* CORE 1 (the bare-metal bus loop) must never touch the queue_t spinlock -
+    /* CORE 1 (the core-1-pinned bus task) must never touch the queue_t spinlock -
      * route its events over the lock-free SPSC ring instead. get_core_num() is
      * a plain SIO read, safe on either core. */
     if (get_core_num() != 0u)
