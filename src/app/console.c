@@ -87,8 +87,11 @@ static void consoleTask(void *pvParameters)
          * and Ctrl-\ detaches. Local echo is on so the operator sees their
          * typing - there is no ND CPU to echo it back yet. */
         {
-            int line = nd_terminal_backend_connected();
-            if (line >= 0)
+            /* NB: name is 'cline', NOT 'line' - the outer command buffer is also
+             * called line[]; a same-named int here would shadow it (a real
+             * maintenance trap, and a -Wshadow warning). */
+            int cline = nd_terminal_backend_connected();
+            if (cline >= 0)
             {
                 if (c == PICO_ERROR_TIMEOUT)
                 {
@@ -100,12 +103,12 @@ static void consoleTask(void *pvParameters)
                 if (c == TERM_DETACH_KEY)
                 {
                     nd_terminal_backend_connect(-1);
-                    printf("\r\n-- detached from terminal %d --\r\n", line + 1);
+                    printf("\r\n-- detached from terminal %d --\r\n", cline + 1);
                     len = 0;                 /* drop any half-typed command line */
                     showPrompt();
                     continue;
                 }
-                nd_terminal_backend_rx_push((uint8_t)line, (uint8_t)c);
+                nd_terminal_backend_rx_push((uint8_t)cline, (uint8_t)c);
                 putchar(c);                  /* local echo */
                 fflush(stdout);
                 continue;
