@@ -1689,6 +1689,63 @@ static void dbg_floppytest(const char *args)
     printf("  verify: 'mem dump %lo %u', 'state' (BINT11), 'ident 11' (-> 021)\r\n",
            (unsigned long)MT, (unsigned)words);
 }
+
+/* `stress [iterations]` - hammer the floppy DMA path to hunt the historical
+ * core-1 DMA-FIFO corruption (GAP B). This is dbg_floppytest's core in a TIGHT
+ * core-0 loop with NO printf/console latency between iterations: core 0 keeps
+ * REWRITING the command block in ND memory (CB @ 000100) while core 1's DMA
+ * engine is still walking the PREVIOUS one - the exact core0-writes / core1-reads
+ * overlap the race needs, which console-spaced commands (ms apart) cannot hit
+ * because an SRAM DMA drains in us. Run `guard off` first so the DWT watchpoint
+ * on g_dma_engine._head/_tail can latch the writer's PC; check `info` after for a
+ * GUARD trip, a WATCHPT hit, or a frozen CORE1 heartbeat (a wedge). Default 1e5
+ * iterations (seconds); repeat for a longer soak. */
+static void dbg_stress(const char *args)
+{
+    const uint32_t CB = 000100;
+    const uint32_t MT = 001000;
+    uint32_t       iters = 100000u;
+    uint32_t       n;
+    bus_cycle      go1, go2, go3;
+
+    if (args != NULL && args[0] != '\0')
+    {
+        long v = atol(args);
+        if (v >= 1 && v <= 100000000L)
+            iters = (uint32_t)v;
+    }
+
+    /* Pre-build the three GO IOX cycles once; only the CB rewrite varies. */
+    memset(&go1, 0, sizeof go1);
+    go1.op = BUS_IOX_WRITE; go1.is_write = true;
+    go2 = go1; go3 = go1;
+    go1.address = 001565; go1.wdata = (uint16_t)(CB >> 16);
+    go2.address = 001567; go2.wdata = (uint16_t)(CB & 0xFFFF);
+    go3.address = 001563; go3.wdata = 0x0102;
+
+    printf("stress: %lu iterations, floppy DMA re-launch (CB @ %06lo) ...\r\n",
+           (unsigned long)iters, (unsigned long)CB);
+
+    for (n = 0; n < iters; n++)
+    {
+        /* Core 0 rewrites the command block (races core 1 reading it). */
+        nd_ndmem_write(CB + 0, 0x0000);
+        nd_ndmem_write(CB + 1, 0x0000);
+        nd_ndmem_write(CB + 2, 0x0000);
+        nd_ndmem_write(CB + 3, (uint16_t)MT);
+        nd_ndmem_write(CB + 4, 0x8000);
+        nd_ndmem_write(CB + 5, 64u);          /* max sane chunk - long core-1 walk */
+
+        /* Fire GO (injects drop harmlessly if core 1 is behind - that is fine). */
+        nd_bus_virtual_inject(&go1);
+        nd_bus_virtual_inject(&go2);
+        nd_bus_virtual_inject(&go3);
+    }
+
+    printf("stress: done (%lu iterations). Now run 'exit' then 'info' - check\r\n"
+           "  GUARD / WATCHPT / CORE1 heartbeat for a trip or wedge.\r\n",
+           (unsigned long)iters);
+}
 #endif /* NDM_ENABLE_FAT */
 #endif /* NDM_ENABLE_BUSSIM */
 
@@ -1741,6 +1798,7 @@ static void dash_exec(char *line)
     else if (strcasecmp(name, "mem") == 0)      dbg_mem(args);
 #if NDM_ENABLE_FAT
     else if (strcasecmp(name, "floppytest") == 0) dbg_floppytest(args);
+    else if (strcasecmp(name, "stress") == 0)     dbg_stress(args);
 #endif
 #endif
     else
@@ -1767,6 +1825,7 @@ static const command DEBUG_COMMANDS[] = {
     { "mem",     "ND memory: mem dump <waddr> [n] | mem write ...", dbg_mem    },
 #if NDM_ENABLE_FAT
     { "floppytest", "DMA-read the attached floppy: floppytest [words]", dbg_floppytest },
+    { "stress",  "hammer the floppy DMA path (GAP-B hunt): stress [iters]", dbg_stress },
 #endif
 #endif
     { "set",     "force a bus pin: set <name> <0|1>",             dbg_set     },
