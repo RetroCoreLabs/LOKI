@@ -303,6 +303,15 @@ The BB48R is a daughterboard. It plugs into **two female sockets** on the contro
 
 ### J3 = BB48R EXT2 socket (right edge)
 
+> **⚠ DESIGN UPDATE — /BINT drive is LATCHED via LE_INT (stale rows below).** No PCB has been
+> fabricated yet (design phase). The /BINT 10/11/12/13 rows in this capture (GPIO39/40 below,
+> GPIO2/3 above) show the **superseded direct-drive** scheme (each level open-drain through
+> U8/U9). **Current design:** the 4 levels are LATCHED — a 4-bit mask is written onto DBUS and
+> strobed by **LE_INT = GPIO39** into a 4th 74LVC574 that drives /BINT 10..13 through the
+> open-drain buffers, freeing GPIO40/2/3. Firmware authority `src/hal/rp2350-card/nd_bus_pins.h`;
+> behaviour in `BUS-SCENARIOS.md` §6; rationale + pin-map in `CONTROLLER-DESIGN.md` (matching
+> DESIGN UPDATE banner). The schematic capture must add the 4th latch + LE_INT strobe.
+
 | J3 Pin | BB48R label | GPIO | Controller use | Net name |
 |--------|-------------|------|----------------|----------|
 | 1 | VBUS | -- | +5 V from BB48R USB-C (output when USB plugged in) | `5V_USB` |
