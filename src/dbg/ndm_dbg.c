@@ -1747,58 +1747,105 @@ static void dbg_stress(const char *args)
            (unsigned long)iters);
 }
 
-/* `smdtest [words]` - program a real SMD DMA READ end to end (the SMD sibling
- * of floppytest). The SMD is REGISTER-loaded (not command-block driven like the
- * floppy): inject the IOX writes that load core address / word count / block
- * address (C/H/S = 0/0/0 -> LBA 0), then GO with opcode M0 (READ). The SMD core
- * fetches sector 0 from the attached /smd image via ndm_media and DMAs it into
- * ND memory through the SAME shared bus master the floppy uses. Verify with
- * `mem dump 2000 <words>` and `state` (should tag SMD/0, BINT11). Needs an SMD
- * image attached; with none, the SMD reports not-ready (no data) - the point is
- * exercising the second controller's DMA path. */
-static void dbg_smdtest(const char *args)
+/* SMD DMA target ND-memory word address (distinct from floppytest's 001000 so
+ * both controllers can be driven without overlap). */
+#define SMD_DMA_TARGET 002000u
+
+/* Parse up to 4 unsigned decimals from a space-separated arg string into out[];
+ * returns how many were found. Missing tokens leave out[] untouched. */
+static int dbg_parse_uints(const char *args, uint32_t *out, int max)
 {
-    const uint32_t SB = 001540;   /* SMD thumbwheel-0 base (octal)            */
-    const uint32_t MT = 002000;   /* DMA target word address (distinct from   */
-                                  /*   floppytest's 001000 so both can run)   */
-    uint32_t       words = 16;
-    bus_cycle      c;
-    uint32_t       i;
-
-    if (args != NULL && args[0] != '\0')
+    int n = 0;
+    if (args == NULL)
+        return 0;
+    while (*args && n < max)
     {
-        int w = atoi(args);
-        if (w >= 1 && w <= 256)
-            words = (uint32_t)w;
+        while (*args == ' ' || *args == '\t') args++;
+        if (*args < '0' || *args > '9') break;
+        out[n++] = (uint32_t)atoi(args);
+        while (*args >= '0' && *args <= '9') args++;
     }
+    return n;
+}
 
-    for (i = 0; i < words; i++)              /* clear target so the fill shows */
-        nd_ndmem_write(MT + i, 0);
-
-    /* One injected IOX write cycle helper (inline). Offsets from the SMD base:
-     *   +1 Load Core Address (HI then LO)   +7 Load Word Counter (HI then LO)
-     *   +3 Load Block Address I/II          +5 Load Control Word (GO/opcode)   */
+/* Program + GO one SMD transfer (register-loaded, not command-block like the
+ * floppy): select unit 0, load core address / word count / block address
+ * (C/H/S), then fire the control word. `go_ctrl` is the GO word: 0x0005 =
+ * ACTIVE|int-enable, op M0 READ; 0x0805 = same with op M1 WRITE. Injected as
+ * real IOX write cycles into the virtual bus, so the SMD core runs its real
+ * DMA path through the shared bus master. */
+static void smd_program_go(uint32_t mem, uint32_t words,
+                           uint32_t cyl, uint32_t head, uint32_t sector,
+                           uint16_t go_ctrl)
+{
+    const uint32_t SB = 001540;       /* SMD thumbwheel-0 base (octal)         */
+    bus_cycle      c;
     memset(&c, 0, sizeof c);
     c.op = BUS_IOX_WRITE; c.is_write = true;
     #define SMD_W(off, val) do { c.address = SB + (off); c.wdata = (uint16_t)(val); \
                                  nd_bus_virtual_inject(&c); } while (0)
-
-    SMD_W(5, 0x0000);                 /* control: select unit 0, CWR=0         */
-    SMD_W(1, (MT >> 16) & 0xFFu);     /* core address HI (maw flip-flop)       */
-    SMD_W(1, MT & 0xFFFFu);           /* core address LO                       */
-    SMD_W(7, 0x0000);                 /* word count HI (wcw flip-flop)         */
-    SMD_W(7, words);                  /* word count LO                         */
-    SMD_W(3, 0x0000);                 /* block address I: head 0, sector 0     */
-    SMD_W(5, 0x8000);                 /* control: CWR=1                        */
-    SMD_W(3, 0x0000);                 /* block address II: cylinder 0          */
-    SMD_W(5, 0x0000);                 /* control: CWR=0                        */
-    SMD_W(5, 0x0005);                 /* GO: ACTIVE(b2)|int-enable(b0), op M0=READ */
+    SMD_W(5, 0x0000);                              /* select unit 0, CWR=0     */
+    SMD_W(1, (mem >> 16) & 0xFFu);                 /* core address HI          */
+    SMD_W(1, mem & 0xFFFFu);                       /* core address LO          */
+    SMD_W(7, 0x0000);                              /* word count HI            */
+    SMD_W(7, words);                               /* word count LO            */
+    SMD_W(3, ((head & 0xFFu) << 8) | (sector & 0xFFu)); /* block addr I: H/S   */
+    SMD_W(5, 0x8000);                              /* CWR=1                    */
+    SMD_W(3, cyl & 0xFFFFu);                        /* block addr II: cylinder  */
+    SMD_W(5, 0x0000);                              /* CWR=0                    */
+    SMD_W(5, go_ctrl);                             /* GO                       */
     #undef SMD_W
+}
 
-    printf("smdtest: READ %u words, C/H/S 0/0/0 -> ND mem %06lo (SMD base %06lo)\r\n",
-           (unsigned)words, (unsigned long)MT, (unsigned long)SB);
-    printf("  verify: 'mem dump %lo %u', 'state' (SMD/0, BINT11), 'ident 11' (-> 017)\r\n",
-           (unsigned long)MT, (unsigned)words);
+/* `smdtest [words] [cyl] [head] [sector]` - real SMD DMA READ (sibling of
+ * floppytest). Reads the given C/H/S (default 0/0/0 -> LBA 0) from the attached
+ * /smd image and DMAs it into ND mem 002000 through the shared bus master.
+ * Non-zero C/H/S exercises the CHS->LBA math on real hardware. Verify with
+ * `mem dump 2000 <words>` and `state` (SMD/0, BINT11). */
+static void dbg_smdtest(const char *args)
+{
+    uint32_t p[4] = { 16, 0, 0, 0 };  /* words, cyl, head, sector */
+    uint32_t i;
+    dbg_parse_uints(args, p, 4);
+    if (p[0] < 1 || p[0] > 256) p[0] = 16;
+
+    for (i = 0; i < p[0]; i++)                      /* clear target           */
+        nd_ndmem_write(SMD_DMA_TARGET + i, 0);
+
+    smd_program_go(SMD_DMA_TARGET, p[0], p[1], p[2], p[3], 0x0005 /* M0 READ */);
+
+    printf("smdtest: READ %u words, C/H/S %lu/%lu/%lu -> ND mem %06lo\r\n",
+           (unsigned)p[0], (unsigned long)p[1], (unsigned long)p[2],
+           (unsigned long)p[3], (unsigned long)SMD_DMA_TARGET);
+    printf("  verify: 'mem dump %lo %u', 'state' (SMD/0, BINT11)\r\n",
+           (unsigned long)SMD_DMA_TARGET, (unsigned)p[0]);
+}
+
+/* `smdwrite [words] [cyl] [head] [sector]` - real SMD DMA WRITE (memory->disk).
+ * Fills ND mem 002000 with a recognisable pattern (0x5xxx by word index), then
+ * DMAs it TO the given C/H/S of the attached /smd image via the SMD's write
+ * path (opcode M1). MODIFIES THE IMAGE at that sector. Round-trip check: run
+ * `smdwrite N c h s` then `smdtest N c h s` + `mem dump 2000 N` - the read-back
+ * should show the 0x5xxx pattern, proving the full memory->disk->memory path. */
+static void dbg_smdwrite(const char *args)
+{
+    uint32_t p[4] = { 16, 0, 0, 0 };  /* words, cyl, head, sector */
+    uint32_t i;
+    dbg_parse_uints(args, p, 4);
+    if (p[0] < 1 || p[0] > 256) p[0] = 16;
+
+    for (i = 0; i < p[0]; i++)                      /* known pattern in mem   */
+        nd_ndmem_write(SMD_DMA_TARGET + i, (uint16_t)(0x5000u | (i & 0x0FFFu)));
+
+    smd_program_go(SMD_DMA_TARGET, p[0], p[1], p[2], p[3], 0x0805 /* M1 WRITE */);
+
+    printf("smdwrite: WRITE %u words (0x5xxx pattern) from ND mem %06lo -> "
+           "C/H/S %lu/%lu/%lu\r\n",
+           (unsigned)p[0], (unsigned long)SMD_DMA_TARGET,
+           (unsigned long)p[1], (unsigned long)p[2], (unsigned long)p[3]);
+    printf("  round-trip: 'smdtest %u %lu %lu %lu' then 'mem dump 2000 %u'\r\n",
+           (unsigned)p[0], (unsigned long)p[1], (unsigned long)p[2],
+           (unsigned long)p[3], (unsigned)p[0]);
 }
 #endif /* NDM_ENABLE_FAT */
 #endif /* NDM_ENABLE_BUSSIM */
@@ -1853,6 +1900,7 @@ static void dash_exec(char *line)
 #if NDM_ENABLE_FAT
     else if (strcasecmp(name, "floppytest") == 0) dbg_floppytest(args);
     else if (strcasecmp(name, "smdtest") == 0)    dbg_smdtest(args);
+    else if (strcasecmp(name, "smdwrite") == 0)   dbg_smdwrite(args);
     else if (strcasecmp(name, "stress") == 0)     dbg_stress(args);
 #endif
 #endif
@@ -1880,7 +1928,8 @@ static const command DEBUG_COMMANDS[] = {
     { "mem",     "ND memory: mem dump <waddr> [n] | mem write ...", dbg_mem    },
 #if NDM_ENABLE_FAT
     { "floppytest", "DMA-read the attached floppy: floppytest [words]", dbg_floppytest },
-    { "smdtest", "DMA-read the attached SMD disk: smdtest [words]", dbg_smdtest },
+    { "smdtest", "DMA-read the SMD disk: smdtest [words] [cyl] [head] [sector]", dbg_smdtest },
+    { "smdwrite","DMA-write the SMD disk: smdwrite [words] [cyl] [head] [sector]", dbg_smdwrite },
     { "stress",  "hammer the floppy DMA path (GAP-B hunt): stress [iters]", dbg_stress },
 #endif
 #endif
