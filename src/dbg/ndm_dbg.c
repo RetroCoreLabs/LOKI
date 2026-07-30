@@ -38,6 +38,8 @@
 #include "ndm_dbglog.h"         /* /log.txt file sink (PSRAM-cached) */
 #include "ndm_dbg_fmt.h"        /* pure payload->text body decode (host-tested) */
 #include "nd_core1_bridge.h"    /* iolog: enable the core-0 disk-op emitter */
+#include "nd_spsc.h"            /* iolog console echo: bounded row ring (drop-on-full) */
+#include "tusb.h"               /* tud_cdc_write_available/connected - CDC-ready gate */
 #if NDM_ENABLE_FAT
 #include "ff.h"                 /* /debug.cfg colour-theme loader */
 #include "ndm_fs.h"
@@ -101,6 +103,22 @@ static bool g_iolog    = false;
  * it. Low risk (core 1 untouched, queue drops are wait-free), but printf to
  * USB-CDC can lag/stall the console under sustained heavy disk I/O. */
 static bool g_iolog_console = false;
+
+/* iolog console-echo ring: rows are queued here by the consumer task and printed
+ * by a LOWEST-priority drain task (ioecho_task) that only runs when core 0 has
+ * nothing better to do ("print when the CPU is idle"). The drain prints a row
+ * ONLY when USB-CDC actually has room for it - otherwise the row WAITS in this
+ * ring (no blocking, no loss). The single place a row is ever dropped is when
+ * this fixed-size ring is FULL (the producer's try_add fails) - so memory is
+ * bounded no matter how hard the disks are hammered. Single producer (the
+ * consumer task) + single consumer (the drain task), both core-0 -> nd_spsc. */
+#define IOECHO_RING_LEN   64     /* rows; power of two; 64 * sizeof(ndm_msg) ~ 1.5 KB */
+#define IOECHO_BURST       8     /* max rows flushed per wake (fairness cap)          */
+#define IOECHO_PERIOD_MS  20     /* drain wake period                                 */
+#define IOECHO_STACK    3072     /* bytes; printf is stack-hungry                     */
+static ndm_msg  g_ioecho_buf[IOECHO_RING_LEN];
+static nd_spsc  g_ioecho;
+static uint32_t g_ioecho_dropped = 0;   /* rows lost to a FULL ring (never to CDC)    */
 #define CC(code) (g_colour ? "\x1b[" code "m" : "")
 #define CRST     (g_colour ? "\x1b[0m" : "")
 
@@ -693,13 +711,16 @@ static void dbg_consume_one(const ndm_msg *m, bool *dirty)
 
             /* iolog console echo: only when a disk-op row is wanted on the
              * console AND no interactive view owns the screen (a `dump` already
-             * prints IO_OP; a `dash` would be corrupted by a stray line). */
+             * prints IO_OP; a `dash` would be corrupted by a stray line). We do
+             * NOT print here - printing on this task is what could block on a
+             * busy CDC. Instead queue the row into the bounded echo ring; the
+             * lowest-priority drain task prints it when the CPU is idle and CDC
+             * has room. Drop (counted) ONLY if the ring is full - never a stall. */
             if (m->msg_type == NDM_MSG_IO_OP && g_iolog_console &&
                 g_sink == SINK_NONE)
             {
-                char line[96];
-                fmt_event(m, line, sizeof line);
-                printf("%s%s%s\r\n", dev_color(m->dev_type), line, CRST);
+                if (!nd_spsc_try_add(&g_ioecho, m))   /* single producer */
+                    g_ioecho_dropped++;
             }
         }
 
@@ -1624,6 +1645,8 @@ static void dbg_iolog(const char *args)
     {
         printf("iolog: file %s  ->  /log.txt   console %s\r\n",
                g_iolog ? "ON" : "off", g_iolog_console ? "ON" : "off");
+        printf("  console echo: idle-drained, CDC-gated; %u row(s) dropped (ring full)\r\n",
+               (unsigned)g_ioecho_dropped);
         printf("  usage: iolog on|off (file) | iolog con on|off (console)\r\n");
         printf("  row: 'SMD /0  IO  RD lba=1234 n=512w'\r\n");
     }
@@ -2086,6 +2109,58 @@ void handle_debug(const char *args)
 
 /* --- init -------------------------------------------------------------- */
 
+/* Lowest-priority console-echo drain. Runs only when core 0 is otherwise idle
+ * (priority tskIDLE_PRIORITY, round-robin with the idle task), so it never
+ * competes with real work. A row is printed ONLY when the CDC is connected and
+ * has room for the WHOLE line - otherwise the formatted line stays pending and
+ * we retry next wake. No blocking (we never printf into a full CDC) and no loss
+ * here (the only drop is the ring-full test in the producer). The per-wake burst
+ * cap keeps the drain fair even when the ring is backed up. */
+static void ioecho_task(void *pv)
+{
+    static char  pending[96];         /* one formatted line awaiting CDC room     */
+    static size_t pending_len = 0;    /* 0 = nothing pending                       */
+    ndm_msg m;
+    (void)pv;
+
+    for (;;)
+    {
+        int budget = IOECHO_BURST;
+        while (budget-- > 0)
+        {
+            /* Format the next row into `pending` if the slot is free. */
+            if (pending_len == 0)
+            {
+                char body[64];
+                if (!nd_spsc_try_remove(&g_ioecho, &m))   /* single consumer */
+                    break;                                 /* ring empty */
+                fmt_event(&m, body, sizeof body);
+                int k = snprintf(pending, sizeof pending, "%s%s%s\r\n",
+                                 dev_color(m.dev_type), body, CRST);
+                pending_len = (k > 0 && (size_t)k < sizeof pending) ? (size_t)k : 0;
+            }
+
+            /* Emit only when CDC is up AND can take the whole line right now. If
+             * not, stop this cycle and keep the line pending (no drop, no block). */
+            if (pending_len > 0)
+            {
+                if (tud_cdc_connected() &&
+                    tud_cdc_write_available() >= pending_len)
+                {
+                    fwrite(pending, 1, pending_len, stdout);
+                    fflush(stdout);
+                    pending_len = 0;
+                }
+                else
+                {
+                    break;   /* CDC busy/absent - wait for room, row stays pending */
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(IOECHO_PERIOD_MS));
+    }
+}
+
 void ndm_dbg_init(void)
 {
     if (g_inited)
@@ -2105,9 +2180,17 @@ void ndm_dbg_init(void)
 #if NDM_ENABLE_BUSSIM
     nd_spsc_init(&g_c1evt, g_c1evt_buf, sizeof(ndm_msg), NDM_DBG_RING_LEN);
 #endif
+    nd_spsc_init(&g_ioecho, g_ioecho_buf, sizeof(ndm_msg), IOECHO_RING_LEN);
     g_inited = true;
 
     xTaskCreate(dbg_consumer_task, "dbg",
                 NDM_DBG_TASK_STACK / sizeof(StackType_t),
                 NULL, NDM_DBG_TASK_PRIO, NULL);
+
+    /* Lowest-priority console-echo drain, pinned to core 0 (USB-CDC lives there,
+     * so the tud_cdc_* readiness checks and the printf both stay on-core). At
+     * tskIDLE_PRIORITY it runs only in core-0 idle time - "print when idle". */
+    xTaskCreateAffinitySet(ioecho_task, "ioecho",
+                           IOECHO_STACK / sizeof(StackType_t),
+                           NULL, tskIDLE_PRIORITY, (1u << 0), NULL);
 }

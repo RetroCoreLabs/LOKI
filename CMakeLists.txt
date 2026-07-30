@@ -365,6 +365,7 @@ target_compile_definitions(ndmodule_core PUBLIC
 
 target_link_libraries(ndmodule_core PUBLIC
     pico_stdlib
+    pico_stdio_usb        # iolog console echo: tud_cdc_* CDC-ready gate + stdio_usb_connected
     pico_multicore        # core 1 runs the bus loop bare-metal
     pico_unique_id        # board id in `chip`
     pico_aon_timer        # wall clock (POWMAN AON timer) for log timestamps
