@@ -704,6 +704,9 @@ static const command DOS_COMMANDS[] = {
     { "copy",   "copy <source> <dest>",               dos_copy    },
     { "rename", "rename <oldname> <newname>",         dos_rename  },
     { "delete", "delete <file|dir>",                  dos_delete  },
+    { "del",    "alias for delete <file|dir>",        dos_delete  },
+    { "erase",  "alias for delete <file|dir>",        dos_delete  },
+    { "rm",     "alias for delete <file|dir>",        dos_delete  },
     { "type",   "print a text file <file>",           dos_type    },
 #if NDM_ENABLE_NDFS
     { "ndfs",   "open an ND filesystem image <file>",  handle_ndfs },
