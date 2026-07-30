@@ -106,8 +106,11 @@ mandates.
    card: card-type detection (SDHC/SDv2/SDv1/MMC), the CSD capacity read, and byte-vs-block
    LBA addressing - all on the host, no Pico. Stays SPI 1-bit (the board's only mode -
    4-bit is physically impossible, see the sd_spi.h header). **On-device behaviour is
-   byte-identical** (same command order/CRCs/retries); a one-time real-card check on the Pi
-   (`dos` mode: capacity + `dir`) confirms the physical SPI path, which host tests cannot.
+   byte-identical** (same command order/CRCs/retries). **✅ Confirmed on real hardware
+   (2026-07-30):** `dos` on the A2 board reported CARD SDHC/SDXC, CAPACITY 29.72 GB
+   (62333952 sectors), FAT32 mounted with correct label/serial and FREE/TOTAL - so the
+   physical SPI path (init + CSD decode + block reads via FatFs) works end to end, not just
+   the host fake.
 
 3. **`ndm_media.c` — the config parser. ✅ DONE (2026-07-23).** The pure string handling of
    `parse_cfg_line()` was lifted verbatim into `src/fs/ndm_media_parse.c`
