@@ -129,9 +129,8 @@ static void report_card(void)
 
     printf("\r\n");
     printf("CARD      %s\r\n", sd_type_name());
-    printf("BUS       SPI 1-bit @ %lu kHz  (4-bit impossible: only SD_DAT0 is\r\n",
+    printf("BUS       SPI 1-bit @ %lu kHz\r\n",
            (unsigned long)(sd_get_clk_hz() / 1000));
-    printf("          wired on the BB48R - verified in Olimex's schematic)\r\n");
 
     if (sd_sector_count() != 0)
     {
