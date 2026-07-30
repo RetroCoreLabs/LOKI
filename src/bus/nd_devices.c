@@ -35,6 +35,7 @@
 #include "nd_dma.h"
 #include "nd_storage.h"
 #include "nd_floppy_dma.h"
+#include "nd_smd.h"
 #include "nd_ndmem.h"
 #include "ndm_media.h"
 #if NDM_DMA_VIA_MASTER
@@ -46,10 +47,12 @@
 #include "ndm_dbg.h"
 #define LP_DEVCLASS      NDM_DEV_LINEPRINTER
 #define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
+#define SMD_DEVCLASS     NDM_DEV_SMD
 #define TERM_DEVCLASS    NDM_DEV_TERMINAL
 #else
 #define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
 #define FLOPPY_DEVCLASS  1u
+#define SMD_DEVCLASS     2u
 #define TERM_DEVCLASS    4u
 #endif
 
@@ -212,9 +215,15 @@ static nd_terminal   g_terms[NDM_TERM_LINES];
  * start/poll marshal the block op to a core-0 service. (info() = SRAM-only
  * ndm_media lookups, so it stays synchronous - handled inside the bridge.) */
 
+/* ONE shared DMA engine (single bus master). Each block controller gets its OWN
+ * nd_storage_queue bound to a controller-specific bridge backend, so a storage
+ * request routes to the right image; the bridge still single-slots the SD, so
+ * the one SD/FatFs stack stays serialised. */
 static nd_dma_engine    g_dma_engine;
-static nd_storage_queue g_store_q;
+static nd_storage_queue g_floppy_q;
 static nd_floppy_dma    g_floppy;
+static nd_storage_queue g_smd_q;
+static nd_smd           g_smd;
 
 #endif /* NDM_ENABLE_FAT */
 
@@ -351,11 +360,29 @@ void nd_devices_init(void)
 #else
     nd_dma_engine_init(&g_dma_engine, nd_ndmem_dma_hal(), NULL);
 #endif
-    nd_storage_queue_init(&g_store_q, nd_core1_bridge_storage_dev());
-    if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_store_q))
+    /* Floppy: its own queue on the FLOPPY media backend, sharing the one engine. */
+    nd_storage_queue_init(&g_floppy_q,
+                          nd_core1_bridge_storage_dev((uint8_t)NDM_CTRL_FLOPPY));
+    if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_floppy_q))
     {
         g_devs[g_dev_count].dev      = nd_floppy_dma_device(&g_floppy);
         g_devs[g_dev_count].dev_type = FLOPPY_DEVCLASS;
+        g_devs[g_dev_count].unit     = 0;
+        g_dev_count++;
+    }
+
+    /* SMD disk controller (thumbwheel 0 -> base 01540, ident 017, level 11):
+     * its own queue on the SMD media backend, but the SAME shared g_dma_engine -
+     * so floppy and SMD contend for the single bus master (FIFO-arbitrated) while
+     * each reads/writes its OWN image. This is the multi-controller wire-in the
+     * DMA-STORAGE-CONCURRENCY roadmap (GAP A) asked for. */
+    nd_storage_queue_init(&g_smd_q,
+                          nd_core1_bridge_storage_dev((uint8_t)NDM_CTRL_SMD));
+    if (g_dev_count < ND_MAX_DEVICES &&
+        nd_smd_init(&g_smd, 0, &g_hal, NULL, &g_dma_engine, &g_smd_q))
+    {
+        g_devs[g_dev_count].dev      = nd_smd_device(&g_smd);
+        g_devs[g_dev_count].dev_type = SMD_DEVCLASS;
         g_devs[g_dev_count].unit     = 0;
         g_dev_count++;
     }
@@ -558,7 +585,8 @@ void nd_devices_tick(void)
             nd_dma_engine_tick(&g_dma_engine);
     }
     DEV_STAGE(1400);
-    nd_storage_queue_tick(&g_store_q);
+    nd_storage_queue_tick(&g_floppy_q);   /* advance each controller's storage */
+    nd_storage_queue_tick(&g_smd_q);      /* queue (both single-slot the SD)    */
 #endif
     DEV_STAGE(1999);
 }

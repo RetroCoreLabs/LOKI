@@ -36,7 +36,12 @@ void nd_core1_bridge_init(void);
 #include "nd_storage.h"   /* nd_storage_dev */
 /** The storage backend the device registry hands to nd_storage_queue_init.
  *  Its start/poll marshal to core 0; info() reads ndm_media synchronously. */
-const nd_storage_dev *nd_core1_bridge_storage_dev(void);
+/* Storage backend for ONE controller's media. `ctrl` is an ndm_ctrl (uint8_t
+ * to avoid pulling ndm_media.h into this header): NDM_CTRL_FLOPPY, _SMD, ...
+ * Each controller inits its own nd_storage_queue with its own dev, but all devs
+ * share the single core-0 SD worker (one op in flight), so the SD stays
+ * serialised while info()/read/write route to the right image. */
+const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl);
 #endif
 
 /** CORE 1: hand a printed byte to core 0 for display. Non-blocking (drops on
