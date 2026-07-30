@@ -37,6 +37,7 @@
 #include "ndm_buscmd.h"         /* reverse channel: force pins / DMA */
 #include "ndm_dbglog.h"         /* /log.txt file sink (PSRAM-cached) */
 #include "ndm_dbg_fmt.h"        /* pure payload->text body decode (host-tested) */
+#include "nd_core1_bridge.h"    /* iolog: enable the core-0 disk-op emitter */
 #if NDM_ENABLE_FAT
 #include "ff.h"                 /* /debug.cfg colour-theme loader */
 #include "ndm_fs.h"
@@ -81,6 +82,18 @@ static bool g_colour = true;
  * drown the meaningful ops). When off they still update the header/state; when
  * on they also appear in the log/stream, for detailed analysis. */
 static bool g_log_pins = false;
+
+/* Two INDEPENDENT file-capture intents that happen to share /log.txt:
+ *   g_log_full  - `log on`   : the FULL bus trace (LATCH/READ/WRITE/IDENT/...).
+ *   g_iolog     - `iolog on` : ONLY resolved disk block ops (NDM_MSG_IO_OP rows).
+ * The file is opened when EITHER goes on and closed only when BOTH are off, so a
+ * user can watch clean per-op rows without drowning them in the full bus trace,
+ * or turn both on to get everything. g_dbg_active (the producer gate for the
+ * core-1 bus loop) follows g_log_full, NOT the file being open - iolog rows are
+ * emitted straight from the core-0 bridge (see dbg_consume_one / nd_core1_bridge)
+ * and do not need the bus loop's macro gate. */
+static bool g_log_full = false;
+static bool g_iolog    = false;
 #define CC(code) (g_colour ? "\x1b[" code "m" : "")
 #define CRST     (g_colour ? "\x1b[0m" : "")
 
@@ -177,7 +190,7 @@ static char g_dev_color[NDM_DEV_COUNT][12] = {
 
 /* Message-type → short name, indexed by ndm_msg_type (1-based; 0 unused). */
 static const char *MSG_NAMES[] = {
-    "?", "LATCH", "READ", "WRITE", "PIN", "IRQ", "IDENT", "DEV", "MARK"
+    "?", "LATCH", "READ", "WRITE", "PIN", "IRQ", "IDENT", "DEV", "MARK", "IO"
 };
 
 /* ND-bus control-signal bit positions in the `pins` bitmask. This is the
@@ -654,13 +667,22 @@ static void dbg_consume_one(const ndm_msg *m, bool *dirty)
         bool show  = g_log_pins || !noisy;
 
         /* File sink is INDEPENDENT of the interactive view: it captures whenever
-         * `log on`, whether or not dump/dash is up. Same show-filter as the
-         * screen so /log.txt matches what you'd see. */
-        if (show && ndm_dbglog_active())
+         * the file is open, whether or not dump/dash is up. There are two
+         * independent capture intents (see g_log_full / g_iolog):
+         *   - IO_OP rows go to the file when `iolog` is on (a clean one-line-per
+         *     disk-op trace, with NONE of the bus firehose).
+         *   - every other event goes to the file only under a FULL `log on`, and
+         *     with the same show-filter as the screen so /log.txt matches it.
+         * Either intent is enough to have opened the file (ndm_dbglog_active). */
         {
-            char line[128];
-            fmt_event_log(m, line, sizeof line);
-            ndm_dbglog_write(line);
+            bool to_file = (m->msg_type == NDM_MSG_IO_OP) ? g_iolog
+                                                          : (g_log_full && show);
+            if (to_file && ndm_dbglog_active())
+            {
+                char line[128];
+                fmt_event_log(m, line, sizeof line);
+                ndm_dbglog_write(line);
+            }
         }
 
         if (g_sink == SINK_STREAM)
@@ -934,7 +956,11 @@ static void dash_command_mode(void)
  * the dash must not stop an active file log. */
 static void dbg_refresh_active(void)
 {
-    g_dbg_active = (g_sink != SINK_NONE || ndm_dbglog_active()) ? 1u : 0u;
+    /* The bus loop's producer gate follows the FULL-trace intent (and any live
+     * view). iolog alone leaves it OFF: those rows come from the core-0 bridge
+     * via ndm_dbg_emit() directly, not through the g_dbg_active-gated macro, so
+     * enabling iolog must NOT wake the whole bus-event firehose. */
+    g_dbg_active = (g_sink != SINK_NONE || g_log_full) ? 1u : 0u;
 }
 
 /* --- the reusable "run a view until a key" loop ------------------------ *
@@ -1467,11 +1493,13 @@ static void dbg_logfile(const char *args)
 #if NDM_ENABLE_FAT
     if (args != NULL && strcasecmp(args, "on") == 0)
     {
-        if (ndm_dbglog_start())
+        /* Already open (e.g. iolog started it)? Just raise the full-trace intent. */
+        if (ndm_dbglog_active() || ndm_dbglog_start())
         {
+            g_log_full = true;
             dbg_sync_clock();     /* wall-clock stamps even with no view open */
             dbg_refresh_active();
-            printf("log: capturing to /log.txt\r\n");
+            printf("log: capturing FULL bus trace to /log.txt\r\n");
         }
         else
         {
@@ -1480,9 +1508,12 @@ static void dbg_logfile(const char *args)
     }
     else if (args != NULL && strcasecmp(args, "off") == 0)
     {
-        ndm_dbglog_stop();
+        g_log_full = false;
+        if (!g_iolog)             /* keep the file open if iolog still wants it */
+            ndm_dbglog_stop();
         dbg_refresh_active();
-        printf("log: stopped\r\n");
+        printf("log: full-trace capture stopped%s\r\n",
+               g_iolog ? " (iolog still capturing disk ops)" : "");
     }
     else
     {
@@ -1497,6 +1528,54 @@ static void dbg_logfile(const char *args)
 #else
     (void)args;
     printf("log: unavailable (build without NDM_ENABLE_FAT)\r\n");
+#endif
+}
+
+/* `iolog on|off` (or bare for status): capture ONE line per resolved disk block
+ * op - floppy/SMD, drive id, read/write, sector (LBA) and word count - to
+ * /log.txt. The rows come from the core-0 bridge (nd_core1_bridge_service, the
+ * single funnel EVERY controller's SD I/O passes through), so this costs the
+ * 8 us core-1 bus deadline nothing. Independent of the full `log`: turning iolog
+ * on does NOT dump the whole bus trace, and turning it off leaves a separate
+ * `log on` capture running. Shares the /log.txt file + PSRAM ring. */
+static void dbg_iolog(const char *args)
+{
+#if NDM_ENABLE_FAT && NDM_ENABLE_DEBUG
+    if (args != NULL && strcasecmp(args, "on") == 0)
+    {
+        /* Open the file if nobody has yet; a full `log on` may already own it. */
+        if (ndm_dbglog_active() || ndm_dbglog_start())
+        {
+            g_iolog = true;
+            nd_core1_bridge_iolog_enable(true);   /* start the bridge emitter */
+            dbg_sync_clock();
+            dbg_refresh_active();
+            printf("iolog: capturing disk read/write ops to /log.txt\r\n");
+        }
+        else
+        {
+            printf("iolog: could not open /log.txt (is a card inserted?)\r\n");
+        }
+    }
+    else if (args != NULL && strcasecmp(args, "off") == 0)
+    {
+        g_iolog = false;
+        nd_core1_bridge_iolog_enable(false);
+        if (!g_log_full)          /* keep the file open if `log on` still wants it */
+            ndm_dbglog_stop();
+        dbg_refresh_active();
+        printf("iolog: disk-op capture stopped%s\r\n",
+               g_log_full ? " (full `log` still capturing)" : "");
+    }
+    else
+    {
+        printf("iolog: %s  ->  /log.txt   (one row per floppy/SMD block op)\r\n",
+               g_iolog ? "ON" : "off");
+        printf("  usage: iolog on|off   (row: 'SMD /0  IO  RD lba=1234 n=512w')\r\n");
+    }
+#else
+    (void)args;
+    printf("iolog: unavailable (needs NDM_ENABLE_FAT + NDM_ENABLE_DEBUG)\r\n");
 #endif
 }
 
@@ -1892,6 +1971,7 @@ static void dash_exec(char *line)
     else if (strcasecmp(name, "colour") == 0)   dbg_colour(args);
     else if (strcasecmp(name, "logpins") == 0)  dbg_log_pins(args);
     else if (strcasecmp(name, "log") == 0)      dbg_logfile(args);
+    else if (strcasecmp(name, "iolog") == 0)    dbg_iolog(args);
     else if (strcasecmp(name, "theme") == 0)    dbg_theme(args);
 #if NDM_ENABLE_BUSSIM
     else if (strcasecmp(name, "iox") == 0)      dbg_iox(args);
@@ -1921,6 +2001,7 @@ static const command DEBUG_COMMANDS[] = {
     { "colour",  "colour on|off",                                 dbg_colour  },
     { "logpins", "on|off - log pin/irq changes (default off)",    dbg_log_pins },
     { "log",     "file log: log on|off | status (-> /log.txt)",   dbg_logfile },
+    { "iolog",   "disk R/W ops -> /log.txt: iolog on|off",        dbg_iolog   },
     { "theme",   "colours from /debug.cfg: theme [reload|show]",  dbg_theme   },
 #if NDM_ENABLE_BUSSIM
     { "iox",     "inject IOX: iox read|write <addr> [val] (octal)", dbg_iox   },

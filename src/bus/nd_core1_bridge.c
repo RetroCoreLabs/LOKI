@@ -26,7 +26,18 @@
 #if NDM_ENABLE_FAT
 #include "ndm_media.h"
 #endif
+#if NDM_ENABLE_DEBUG
+#include "ndm_dbg.h"           /* iolog: emit NDM_MSG_IO_OP per resolved block op */
+#endif
 #include "nd_core1_bridge.h"
+
+/* iolog on/off flag. Written by the console task (nd_core1_bridge_iolog_enable),
+ * read by the core-0 bridge service task. A plain bool is fine: it is a hint, a
+ * torn read merely logs/skips one op, never corrupts anything. */
+static bool g_iolog_on = false;
+
+void nd_core1_bridge_iolog_enable(bool on) { g_iolog_on = on; }
+bool nd_core1_bridge_iolog_enabled(void)   { return g_iolog_on; }
 
 #define ND_BRIDGE_CHAR_DEPTH  64  /* printed bytes buffered before drop (pow2) */
 
@@ -166,6 +177,57 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
 
 #endif /* NDM_ENABLE_FAT */
 
+#if NDM_ENABLE_FAT && NDM_ENABLE_DEBUG
+/* --- iolog helpers (core 0) -------------------------------------------- *
+ * Turn a controller's BYTE position into a sector (LBA) for the log. The bridge
+ * only ever sees byte positions (block size is "the driver's business" per
+ * nd_storage.h), so we reconstruct the sector size here, per controller, from
+ * the SAME rules the drivers use - cited so the two never drift:
+ *   - SMD  : every SMD sector is 1024 bytes (nd_smd.c: ND_SMD_SECTOR_BYTES).
+ *   - FLOPPY: 512 vs 1024 B/sector is chosen purely from the image size, exactly
+ *             like nd_floppy_dma.c read_format_bits() (>= 1261568 B -> 1024, the
+ *             5.25" 1.2 MB DS/DD geometry; else the 8" 512 B/sector geometry).
+ *   - others (SCSI/WD, later): default 512 until wired + verified. */
+static uint32_t iolog_sector_bytes(ndm_ctrl ctrl, uint8_t unit)
+{
+    if (ctrl == NDM_CTRL_SMD)
+        return 1024u;
+    if (ctrl == NDM_CTRL_FLOPPY)
+        return (ndm_media_size(ctrl, unit) >= 1261568u) ? 1024u : 512u;
+    return 512u;
+}
+
+/* Map a storage controller id onto the debug logger's device class (for the
+ * "SMD /0" tag + per-device colour). Only floppy/SMD/SCSI have a class today. */
+static uint8_t iolog_dev_class(ndm_ctrl ctrl)
+{
+    switch (ctrl)
+    {
+    case NDM_CTRL_FLOPPY: return (uint8_t)NDM_DEV_FLOPPY;
+    case NDM_CTRL_SMD:    return (uint8_t)NDM_DEV_SMD;
+    case NDM_CTRL_SCSI:   return (uint8_t)NDM_DEV_SCSI;
+    default:              return (uint8_t)NDM_DEV_BUS;
+    }
+}
+
+/* Emit ONE resolved block op to the debug pipe (consumer formats + writes it to
+ * /log.txt). Called on core 0, which is where ndm_dbg_emit routes through the
+ * multi-producer queue_t spinlock - safe from this task. See the IO_OP packing
+ * contract in ndm_dbg.h (LBA in bits 11-31, word count in bits 0-10). */
+static void iolog_emit(const bridge_stor_req *sm, bool ok)
+{
+    ndm_ctrl ctrl  = (ndm_ctrl)sm->ctrl;
+    uint32_t sb    = iolog_sector_bytes(ctrl, sm->unit);
+    uint32_t lba   = (sb != 0u) ? (sm->position / sb) : 0u;
+    uint32_t words = sm->byte_count >> 1;   /* bytes -> ND 16-bit words */
+    uint8_t  flags = (uint8_t)((sm->op == ND_STORAGE_WRITE_BLOCK ? NDM_F_WRITE : 0u) |
+                               (ok ? 0u : NDM_F_ERROR));
+    uint32_t payload = ((lba & 0x1FFFFFu) << 11) | (words & 0x7FFu);
+
+    ndm_dbg_emit(NDM_MSG_IO_OP, iolog_dev_class(ctrl), sm->unit, flags, payload);
+}
+#endif /* NDM_ENABLE_FAT && NDM_ENABLE_DEBUG */
+
 /* --- public ------------------------------------------------------------- */
 
 void nd_core1_bridge_init(void)
@@ -209,6 +271,14 @@ void nd_core1_bridge_service(void)
                                      sm.buffer, sm.byte_count);
             r.id = sm.id;
             r.ok = ok ? 1u : 0u;
+
+#if NDM_ENABLE_DEBUG
+            /* iolog: one row per resolved block op (controller, unit, R/W, LBA,
+             * count). Emitted here - the single funnel every controller's SD I/O
+             * crosses - so it costs the core-1 8 us bus deadline nothing. */
+            if (g_iolog_on)
+                iolog_emit(&sm, ok);
+#endif
             /* Reply MUST reach core 1. The ring holds ND_BRIDGE_STOR_DEPTH and
              * only one op is ever outstanding, so this spin effectively never
              * turns - but bound it and yield the bus while it does (core 0). */

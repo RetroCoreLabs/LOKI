@@ -24,6 +24,7 @@
 #define ND_CORE1_BRIDGE_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,6 +52,14 @@ void nd_core1_bridge_char_out(uint8_t dev_type, uint8_t unit, uint8_t byte);
 /** CORE 0: service both bridges - do the SD I/O + reply, and printf queued
  *  characters. Call frequently from a core-0 task. */
 void nd_core1_bridge_service(void);
+
+/** iolog: when enabled, nd_core1_bridge_service() emits one NDM_MSG_IO_OP debug
+ *  event per resolved disk block op (controller, unit, R/W, LBA, word count) as
+ *  it drains each storage request on core 0 - the single funnel every
+ *  controller's SD I/O passes through. Off by default; the `iolog` console
+ *  command toggles it. No-op / always-off when DEBUG or FAT is compiled out. */
+void nd_core1_bridge_iolog_enable(bool on);
+bool nd_core1_bridge_iolog_enabled(void);
 
 #ifdef __cplusplus
 }

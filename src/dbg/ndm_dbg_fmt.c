@@ -50,6 +50,17 @@ void ndm_dbg_fmt_body(const ndm_msg *m, char *b, size_t n)
     case NDM_MSG_MARK:
         snprintf(b, n, "MARK");
         break;
+    case NDM_MSG_IO_OP:
+        /* One resolved disk block op: direction, sector (LBA) and word count.
+         * The device class + unit ("SMD /0") are already added by fmt_event, so
+         * the row reads e.g. "SMD /0  IO  RD lba=1234 n=512w". LBA is decimal
+         * (a linear block number, not an ND address), count is ND words. See the
+         * IO_OP packing contract in ndm_dbg.h. */
+        snprintf(b, n, "IO  %s lba=%lu n=%uw",
+                 (m->flags & NDM_F_WRITE) ? "WR" : "RD",
+                 (unsigned long)((m->payload >> 11) & 0x1FFFFFu),
+                 (unsigned)(m->payload & 0x7FFu));
+        break;
     default:
         snprintf(b, n, "? type=%u", m->msg_type);
         break;

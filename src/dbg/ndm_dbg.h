@@ -43,7 +43,8 @@ typedef enum
     NDM_MSG_IRQ_CHANGE,     /* summed interrupt state (levels 10-13) changed   */
     NDM_MSG_IDENT,          /* OUTIDENT on a level → ident code returned       */
     NDM_MSG_DEV_EVENT,      /* device-internal event (seek, char, error, …)    */
-    NDM_MSG_MARK            /* text/user marker                                */
+    NDM_MSG_MARK,           /* text/user marker                                */
+    NDM_MSG_IO_OP           /* resolved disk block I/O op (floppy/SMD read/write) */
 } ndm_msg_type;
 
 /* Device class - the ONE canonical list, shared by emitter and receiver.
@@ -81,6 +82,15 @@ enum
  *   IDENT      : code(low16) | level(bits 16-23)
  *   DEV_EVENT  : code | a<<8 | b<<16 | c<<24
  *   MARK       : four packed chars
+ *   IO_OP      : lba(bits 11-31, 21 bits) | words(bits 0-10, 11 bits).
+ *                dev_type = ndm_dev_class (FLOPPY/SMD/…), dev_unit = drive,
+ *                flags: NDM_F_WRITE = write op, NDM_F_ERROR = the op failed.
+ *                Packing limits: LBA <= 2^21-1 sectors (2 GiB at 1 KiB/sector -
+ *                covers the 825 MB SMD with margin) and words <= 2047 (one
+ *                storage chunk is <= one ND page = 1024 words, so it fits). A
+ *                transfer larger than one chunk emits one IO_OP row PER chunk -
+ *                each row is exactly one SD/FatFs block op, which is what the
+ *                bridge actually performs. See nd_core1_bridge.c (the packer).
  */
 typedef struct
 {

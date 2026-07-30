@@ -96,7 +96,25 @@ int main(void)
     ndm_dbg_fmt_body(&m, b, sizeof b);
     CHECK_STR_EQ(b, "MARK", "MARK: fixed text, payload ignored");
 
-    /* 8: unknown type -> the diagnostic fallback (proves default arm). */
+    /* 8: IO_OP - disk block op. payload = lba(bits 11-31) | words(bits 0-10);
+     *    direction from NDM_F_WRITE. lba 1234, 512 words, READ. */
+    m = mk(NDM_MSG_IO_OP, 0, (1234u << 11) | (512u & 0x7FFu));
+    ndm_dbg_fmt_body(&m, b, sizeof b);
+    CHECK_STR_EQ(b, "IO  RD lba=1234 n=512w", "IO_OP read: lba + word count");
+
+    /* write flag flips the direction to WR; unpack the same fields. */
+    m = mk(NDM_MSG_IO_OP, NDM_F_WRITE, (1234u << 11) | (512u & 0x7FFu));
+    ndm_dbg_fmt_body(&m, b, sizeof b);
+    CHECK_STR_EQ(b, "IO  WR lba=1234 n=512w", "IO_OP write: direction char");
+
+    /* field split: the 11-bit word count and 21-bit LBA must not bleed into each
+     *  other. Max count 2047 (0x7FF) with a large LBA (0xCE000 ~ the 825 MB SMD
+     *  top sector) - both must decode exactly. */
+    m = mk(NDM_MSG_IO_OP, 0, (0xCE000u << 11) | 0x7FFu);
+    ndm_dbg_fmt_body(&m, b, sizeof b);
+    CHECK_STR_EQ(b, "IO  RD lba=843776 n=2047w", "IO_OP: lba|words field split");
+
+    /* 9: unknown type -> the diagnostic fallback (proves default arm). */
     m = mk(99, 0, 0);
     ndm_dbg_fmt_body(&m, b, sizeof b);
     CHECK_STR_EQ(b, "? type=99", "unknown type: fallback string");
