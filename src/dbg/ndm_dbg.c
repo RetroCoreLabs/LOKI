@@ -94,6 +94,13 @@ static bool g_log_pins = false;
  * and do not need the bus loop's macro gate. */
 static bool g_log_full = false;
 static bool g_iolog    = false;
+/* iolog console echo (`iolog con on`): print each disk-op row live to the USB
+ * console, independent of the /log.txt file. Only echoes when NO interactive
+ * view owns the screen (g_sink == SINK_NONE) - a `dump` already prints IO_OP
+ * rows, and a `dash` repaints the whole screen so a stray printf would corrupt
+ * it. Low risk (core 1 untouched, queue drops are wait-free), but printf to
+ * USB-CDC can lag/stall the console under sustained heavy disk I/O. */
+static bool g_iolog_console = false;
 #define CC(code) (g_colour ? "\x1b[" code "m" : "")
 #define CRST     (g_colour ? "\x1b[0m" : "")
 
@@ -682,6 +689,17 @@ static void dbg_consume_one(const ndm_msg *m, bool *dirty)
                 char line[128];
                 fmt_event_log(m, line, sizeof line);
                 ndm_dbglog_write(line);
+            }
+
+            /* iolog console echo: only when a disk-op row is wanted on the
+             * console AND no interactive view owns the screen (a `dump` already
+             * prints IO_OP; a `dash` would be corrupted by a stray line). */
+            if (m->msg_type == NDM_MSG_IO_OP && g_iolog_console &&
+                g_sink == SINK_NONE)
+            {
+                char line[96];
+                fmt_event(m, line, sizeof line);
+                printf("%s%s%s\r\n", dev_color(m->dev_type), line, CRST);
             }
         }
 
@@ -1538,16 +1556,51 @@ static void dbg_logfile(const char *args)
  * 8 us core-1 bus deadline nothing. Independent of the full `log`: turning iolog
  * on does NOT dump the whole bus trace, and turning it off leaves a separate
  * `log on` capture running. Shares the /log.txt file + PSRAM ring. */
+#if NDM_ENABLE_FAT && NDM_ENABLE_DEBUG
+/* The core-0 bridge emits IO_OP events whenever EITHER the file OR the console
+ * sink wants them. Recompute after any iolog toggle. No new buffer is created:
+ * the events ride the existing fixed-size debug queue (NDM_DBG_RING_LEN, drop-
+ * on-full and counted), so this can never grow memory. */
+static void iolog_sync_emitter(void)
+{
+    nd_core1_bridge_iolog_enable(g_iolog || g_iolog_console);
+}
+#endif
+
 static void dbg_iolog(const char *args)
 {
 #if NDM_ENABLE_FAT && NDM_ENABLE_DEBUG
-    if (args != NULL && strcasecmp(args, "on") == 0)
+    /* `iolog con [on|off]` - the live console echo, independent of the file. */
+    if (args != NULL && (strcasecmp(args, "con") == 0 ||
+                         strncasecmp(args, "con ", 4) == 0))
+    {
+        const char *rest = args + 3;
+        while (*rest == ' ') rest++;
+        if (strcasecmp(rest, "on") == 0)
+        {
+            g_iolog_console = true;
+            iolog_sync_emitter();
+            printf("iolog: console echo ON (rows print live; may lag under load)\r\n");
+        }
+        else if (strcasecmp(rest, "off") == 0)
+        {
+            g_iolog_console = false;
+            iolog_sync_emitter();
+            printf("iolog: console echo off\r\n");
+        }
+        else
+        {
+            printf("iolog: console echo is %s   (usage: iolog con on|off)\r\n",
+                   g_iolog_console ? "ON" : "off");
+        }
+    }
+    else if (args != NULL && strcasecmp(args, "on") == 0)
     {
         /* Open the file if nobody has yet; a full `log on` may already own it. */
         if (ndm_dbglog_active() || ndm_dbglog_start())
         {
             g_iolog = true;
-            nd_core1_bridge_iolog_enable(true);   /* start the bridge emitter */
+            iolog_sync_emitter();          /* start the bridge emitter */
             dbg_sync_clock();
             dbg_refresh_active();
             printf("iolog: capturing disk read/write ops to /log.txt\r\n");
@@ -1560,18 +1613,19 @@ static void dbg_iolog(const char *args)
     else if (args != NULL && strcasecmp(args, "off") == 0)
     {
         g_iolog = false;
-        nd_core1_bridge_iolog_enable(false);
+        iolog_sync_emitter();     /* emitter stays on if console echo still wants it */
         if (!g_log_full)          /* keep the file open if `log on` still wants it */
             ndm_dbglog_stop();
         dbg_refresh_active();
-        printf("iolog: disk-op capture stopped%s\r\n",
+        printf("iolog: file capture stopped%s\r\n",
                g_log_full ? " (full `log` still capturing)" : "");
     }
     else
     {
-        printf("iolog: %s  ->  /log.txt   (one row per floppy/SMD block op)\r\n",
-               g_iolog ? "ON" : "off");
-        printf("  usage: iolog on|off   (row: 'SMD /0  IO  RD lba=1234 n=512w')\r\n");
+        printf("iolog: file %s  ->  /log.txt   console %s\r\n",
+               g_iolog ? "ON" : "off", g_iolog_console ? "ON" : "off");
+        printf("  usage: iolog on|off (file) | iolog con on|off (console)\r\n");
+        printf("  row: 'SMD /0  IO  RD lba=1234 n=512w'\r\n");
     }
 #else
     (void)args;
@@ -2001,7 +2055,7 @@ static const command DEBUG_COMMANDS[] = {
     { "colour",  "colour on|off",                                 dbg_colour  },
     { "logpins", "on|off - log pin/irq changes (default off)",    dbg_log_pins },
     { "log",     "file log: log on|off | status (-> /log.txt)",   dbg_logfile },
-    { "iolog",   "disk R/W ops -> /log.txt: iolog on|off",        dbg_iolog   },
+    { "iolog",   "disk R/W ops: iolog on|off (file) | con on|off", dbg_iolog  },
     { "theme",   "colours from /debug.cfg: theme [reload|show]",  dbg_theme   },
 #if NDM_ENABLE_BUSSIM
     { "iox",     "inject IOX: iox read|write <addr> [val] (octal)", dbg_iox   },
