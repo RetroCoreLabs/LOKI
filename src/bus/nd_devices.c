@@ -360,17 +360,29 @@ void nd_devices_init(void)
      * later "0 hits" is trustworthy. Arm on THIS core (core 0); core 1 arms its
      * own per-core DWT at the top of busloop_task. */
     nd_wp_selftest();
-    if (g_dev_count > 0)
-    {
-        nd_wp_arm_write(0u, (void *)&g_devs[0].dev->vt);
-        nd_wp_arm_write(1u, (void *)&g_devs[0].dev);
-    }
+    nd_wp_arm_write(0u, nd_devices_watch_vt_addr());
+    nd_wp_arm_write(1u, nd_devices_watch_dev_addr());
 }
 
 /* Addresses of the two words the task-#4 DWT traps guard, exposed so the core-1
- * bus task can arm its own (per-core) DWT on the same targets. */
+ * bus task can arm its own (per-core) DWT on the same targets.
+ *
+ * RE-TARGETED 2026-07-19: the earlier targets (device 0's vtable field + array
+ * slot) proved SILENT under the repeated-floppytest race and the guard confirms
+ * those pointers stay intact - so the wedge is NOT a device-pointer clobber. The
+ * race is in the FLOPPY DMA path (core 0's dbg_floppytest builds a command block
+ * in nd_ndmem while core 1's DMA engine walks it). A hang there most plausibly
+ * comes from a corrupt DMA-FIFO linkage, so watch the engine's private FIFO
+ * pointers: comp0 = _head (the ACTIVE request the tick dereferences), comp1 =
+ * _tail. Either going bad makes nd_dma_engine_tick() follow a wild pointer -
+ * exactly a hardfault/hang - and the DWT latches the WRITER's PC. */
+#if NDM_ENABLE_FAT
+void *nd_devices_watch_vt_addr(void)  { return (void *)&g_dma_engine._head; }
+void *nd_devices_watch_dev_addr(void) { return (void *)&g_dma_engine._tail; }
+#else
 void *nd_devices_watch_vt_addr(void)  { return (void *)&g_devs[0].dev->vt; }
 void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
+#endif
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
 {
