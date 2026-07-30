@@ -52,7 +52,7 @@ the released/idle BD value is `0xFFFFFF` (`ND_BUS_RELEASED`, `nd_bus_slave.c:16`
 | `ingrant_n` / `outgrant_n` | grant daisy token in/out | BCU → us → next module | `nd_bus_master.c:220-227` daisy pass-through |
 | `bd_out_n` / `bd_in_n` | BD 0..23, raw active-low | see per-scenario | `bd_in_n` = driven back to CPU (slave) / read data (master); `bd_out_n` = driven by CPU (slave) / by us (master) |
 | `bmcl_n` / `berror_n` | master clear / bus error (**wired-OR**) | any card | not exercised in the scenarios below; listed for completeness |
-| `BINT10..13` | interrupt request lines (**wired-OR**) | us | open-drain via 74LVC07, **never gated by ownership** (`nd_bus_arbiter.c:93-96`) |
+| `BINT10..13` | interrupt request lines (**wired-OR**) | us | open-drain via 74LVC07, driven from the **LE_INT latch** (mask flushed over DBUS, not dedicated GPIO — see §6), **never gated by ownership** (`nd_bus_arbiter.c:93-96`) |
 
 The lines marked **wired-OR** above (BAPR, BDRY, BINPUT, BDAP, BREQ, BMCL, BERROR, BINT10-13)
 are the ones the card both **drives and receives** across different cycles — e.g. BDRY is
@@ -340,28 +340,41 @@ scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge order.
 Interrupts are **orthogonal** to bus ownership: BINT10-13 are their own open-drain wires
 (74LVC07) and are **never gated** by the arbiter (`nd_bus_arbiter.c:93-96`, `int_drive =
 int_pending` passthrough). The core-1 loop watches the aggregate interrupt bits each iteration
-and reports changes; the level→pin drive is `nd_bus_gpio_set_int()`.
+and reports changes; the level→bus drive is `nd_bus_gpio_set_int()`.
 
-Source: `nd_busloop.c:238-251` (`nd_devices_int_bits()`, change detection), `nd_bus_gpio.c:107-120`
-(`nd_bus_gpio_set_int`), `nd_bus_pins.h:64-68` (BINT10..13 pins; assert = drive GPIO LOW).
+**The four levels are NOT dedicated GPIO** (changed 2026-07-28, commit 1894caa): the backend
+keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared **DBUS**, and pulses
+**LE_INT** (GPIO39) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
+through the open-drain buffers. Each flush drives DBUS then returns it to input so it cannot
+fight a later read / BD-drive. This matches the latched-interrupt design in
+`docs/design/PIO-BUS-ARBITER.md` §2a and the Tang rig (and frees GPIO40/2/3, formerly the
+dedicated BINT pins).
+
+Source: `nd_busloop.c:222-235` (`nd_devices_int_bits()`, change detection; the level→sum/level
+map is now `nd_intmap_sum`/`nd_intmap_lowest_level`), `nd_bus_gpio.c:107-140`
+(`nd_bus_gpio_set_int` + `int_latch_flush`), `nd_bus_pins.h` (`NDB_PIN_LE_INT=39`; the mask
+rides DBUS, assert = set mask bit then flush).
 
 ```mermaid
 sequenceDiagram
     participant DEV as device core
     participant LOOP1 as bus loop (core 1)
-    participant FE as nd_bus_gpio (74LVC07)
+    participant FE as nd_bus_gpio
+    participant L4 as LE_INT latch (74LVC574)
     participant CPU as ND-100 CPU
 
     DEV->>LOOP1: interrupt_bits sets bit N (level 10..13)
     Note over LOOP1: bits = nd_devices_int_bits()<br/>if bits != prev_bits -> emit dbg event
     LOOP1->>FE: nd_bus_gpio_set_int(level, assert=true)
-    Note over FE: open-drain: gpio_put(BINTn, 0) = drive LOW = asserted
-    FE->>CPU: BINT level pulled low
+    Note over FE: mask |= 1<<(level-10)<br/>drive DBUS = mask, pulse LE_INT, free DBUS
+    FE->>L4: capture mask on LE_INT rising edge
+    L4->>CPU: BINT level pulled low (open-drain)
     CPU->>CPU: takes interrupt, later runs IDENT poll (sec 5)
     Note over LOOP1: when device clears its bit
     LOOP1->>FE: nd_bus_gpio_set_int(level, assert=false)
-    Note over FE: gpio_put(BINTn, 1) = float = released (bus pull-up wins)
-    FE->>CPU: BINT level released
+    Note over FE: mask &= ~bit, re-flush through LE_INT
+    FE->>L4: capture cleared mask
+    L4->>CPU: BINT level released (bus pull-up wins)
 ```
 
 ```mermaid
@@ -370,8 +383,8 @@ flowchart TD
     TICK --> BITS["bits = nd_devices_int_bits()"]
     BITS --> CH{"bits != prev_bits?"}
     CH -->|"no"| CONT["continue loop"]
-    CH -->|"yes"| EMIT["emit IRQ_CHANGE + PIN_CHANGE dbg events<br/>(int_sum: levels 10-13 -> bits 0-3)"]
-    EMIT --> SET["per level 10..13:<br/>set bit -> drive GPIO LOW (assert)<br/>clear bit -> drive GPIO HIGH (release)"]
+    CH -->|"yes"| EMIT["emit IRQ_CHANGE + PIN_CHANGE dbg events<br/>(nd_intmap_sum: levels 10-13 -> bits 0-3)"]
+    EMIT --> SET["per level 10..13:<br/>set/clear mask bit -> int_latch_flush()<br/>drive DBUS=mask, pulse LE_INT, free DBUS"]
     SET --> PREV["prev_bits = bits"]
     PREV --> CONT
 ```
@@ -666,7 +679,7 @@ cannot enable the 74LVT245 without the grant.
 | IOX read | `nd_bus_slave` | `bapr_fall`, `bioxe_fall` READ, `binack_fall` READ, `bioxe_rise` | `nd_devices_dispatch` (BUSSIM) / `nd_bus_gpio_poll` (BUSGPIO, unvalidated) |
 | IOX write | `nd_bus_slave` | `bapr_fall` WRITE, `bioxe_fall` WRITE, `bioxe_rise` | same |
 | IDENT | `nd_bus_slave` | `outident_fall` (table decode), `binack_fall` ident, `outident_rise` | same |
-| Interrupt assert | `nd_busloop` + `nd_bus_gpio` | `nd_devices_int_bits`, `nd_bus_gpio_set_int` | BINT pins (open-drain), ungated by arbiter |
+| Interrupt assert | `nd_busloop` + `nd_bus_gpio` | `nd_devices_int_bits`, `nd_bus_gpio_set_int` (mask → LE_INT latch) | BINT via LE_INT latch (open-drain), ungated by arbiter |
 | DMA read | `nd_bus_master` | REQ→ADDR→DATA(read)→END | `nd_bus_master_hal` co-sim (NDM_DMA_VIA_MASTER); no real-pins master yet |
 | DMA write | `nd_bus_master` | REQ→ADDR(drive wdata)→DATA(write)→END | same |
 | Ownership | `nd_bus_arbiter` | `nd_bus_arbiter_step` owner gating | host tests only (not yet a runtime gate) |
