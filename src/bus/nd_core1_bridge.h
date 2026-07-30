@@ -61,6 +61,11 @@ void nd_core1_bridge_service(void);
 void nd_core1_bridge_iolog_enable(bool on);
 bool nd_core1_bridge_iolog_enabled(void);
 
+/** Monotonic count of storage block ops the bridge has completed (all
+ *  controllers, independent of iolog). The always-on "disk activity" signal the
+ *  LED machine polls; the caller compares successive values for CHANGE. */
+uint32_t nd_core1_bridge_io_count(void);
+
 #ifdef __cplusplus
 }
 #endif

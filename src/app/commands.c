@@ -40,6 +40,7 @@ static uint32_t sram_heap_free(void)
 #include "chipinfo.h"
 #include "timekeep.h"
 #include "buildinfo.h"
+#include "ndm_led.h"          /* `led` command: on-board LED mode machine */
 
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
@@ -65,6 +66,9 @@ static uint32_t sram_heap_free(void)
 static void handle_connect(const char *args);
 static void handle_guard(const char *args);
 #endif
+
+/* Forward decl: defined near the bottom, referenced in the ROOT table. */
+static void handle_led(const char *args);
 
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
@@ -93,6 +97,7 @@ static const command ROOT_COMMANDS[] = {
     { "connect","attach console to a terminal line: connect <n>", handle_connect },
     { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard },
 #endif
+    { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };
 
@@ -280,6 +285,31 @@ void handle_reset(const char *args)
     printf("\r\nRebooting into BOOTSEL...\r\n");
     sleep_ms(100);
     reset_usb_boot(0, 0);
+}
+
+/* `led auto|keepalive|io|on|off` - pick how the on-board LED behaves; bare `led`
+ * shows the current mode. Not persisted: a reset returns to AUTO (keepalive until
+ * the first disk op, then I/O-activity, falling back after 30 s idle). */
+static void handle_led(const char *args)
+{
+    if (args != NULL && *args != '\0')
+    {
+        if      (strcasecmp(args, "auto")      == 0) ndm_led_set_mode(NDM_LED_AUTO);
+        else if (strcasecmp(args, "keepalive") == 0) ndm_led_set_mode(NDM_LED_KEEPALIVE);
+        else if (strcasecmp(args, "blink")     == 0) ndm_led_set_mode(NDM_LED_KEEPALIVE); /* alias */
+        else if (strcasecmp(args, "io")        == 0) ndm_led_set_mode(NDM_LED_IO);
+        else if (strcasecmp(args, "on")        == 0) ndm_led_set_mode(NDM_LED_ON);
+        else if (strcasecmp(args, "off")       == 0) ndm_led_set_mode(NDM_LED_OFF);
+        else
+        {
+            printf("led: unknown mode '%s'  (auto|keepalive|io|on|off)\r\n", args);
+            return;
+        }
+    }
+
+    printf("led: %s%s   (usage: led auto|keepalive|io|on|off)\r\n",
+           ndm_led_mode_name(ndm_led_get_mode()),
+           ndm_led_showing_io() ? " - showing I/O activity" : "");
 }
 
 #if NDM_ENABLE_BUSSIM

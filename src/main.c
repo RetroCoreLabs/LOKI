@@ -24,6 +24,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#include "ndm_led.h"                    /* on-board LED: keepalive + I/O-activity */
+
 /* --- crash post-mortem ---------------------------------------------------
  * A fatal fault (stack overflow, hard fault, malloc-fail) records a reason code
  * in a watchdog SCRATCH register - which survives a watchdog reboot - then
@@ -89,31 +91,13 @@ void ndm_live_fault_scratch(uint32_t out[4])
 #include "nd_busloop.h"
 #endif
 
-#define BLINK_TASK_PRIORITY  (tskIDLE_PRIORITY + 1)
-#define BLINK_TASK_STACK     512
-
 /*
- * Heartbeat on the module's on-board LED (GPIO25, "User_Led" per the BB48R
- * user manual - PICO_DEFAULT_LED_PIN in our board header).
- *
- * This is the whole of rung 1's hardware surface: one output pin that is NOT
- * on the ND bus.
+ * The on-board LED (GPIO25, "User_Led" per the BB48R user manual -
+ * PICO_DEFAULT_LED_PIN in our board header) is now driven by the ndm_led state
+ * machine (keepalive heartbeat that switches to disk-I/O-activity indication;
+ * see ndm_led.c). It is the whole of rung 1's hardware surface: one output pin
+ * that is NOT on the ND bus.
  */
-static void blinkTask(void *pvParameters)
-{
-    (void)pvParameters;
-
-    gpio_init(PICO_DEFAULT_LED_PIN);
-    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
-
-    for (;;)
-    {
-        gpio_put(PICO_DEFAULT_LED_PIN, 1);
-        vTaskDelay(pdMS_TO_TICKS(500));
-        gpio_put(PICO_DEFAULT_LED_PIN, 0);
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
-}
 
 int main(void)
 {
@@ -162,9 +146,9 @@ int main(void)
     nd_busloop_start();
 #endif
 
-    xTaskCreate(blinkTask, "blink",
-                BLINK_TASK_STACK / sizeof(StackType_t),
-                NULL, BLINK_TASK_PRIORITY, NULL);
+    /* On-board LED: keepalive heartbeat that switches to disk-I/O activity on the
+     * first block op and falls back after 30 s idle (see ndm_led.c). */
+    ndm_led_start();
 
     vTaskStartScheduler();
 

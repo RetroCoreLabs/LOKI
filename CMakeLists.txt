@@ -194,6 +194,7 @@ add_library(ndmodule_core STATIC
     src/app/chipinfo.c
     src/app/console.c
     src/app/commands.c
+    src/app/ndm_led.c            # on-board LED: keepalive + disk-I/O activity
     src/app/timekeep.c
     src/app/buildinfo.c
     src/app/ndm_settings.c

@@ -39,6 +39,14 @@ static bool g_iolog_on = false;
 void nd_core1_bridge_iolog_enable(bool on) { g_iolog_on = on; }
 bool nd_core1_bridge_iolog_enabled(void)   { return g_iolog_on; }
 
+/* Monotonic count of storage block ops completed by the bridge (core 0). Bumped
+ * on EVERY op regardless of iolog - it is the always-on "disk activity" signal
+ * the LED machine (ndm_led.c) watches. A single aligned 32-bit load is atomic on
+ * the M33; wrap is harmless (the reader only compares for CHANGE, not value). */
+static volatile uint32_t g_stor_op_count = 0;
+
+uint32_t nd_core1_bridge_io_count(void) { return g_stor_op_count; }
+
 #define ND_BRIDGE_CHAR_DEPTH  64  /* printed bytes buffered before drop (pow2) */
 
 /* Printed byte (core 1 PRODUCER -> core 0 CONSUMER). */
@@ -271,6 +279,8 @@ void nd_core1_bridge_service(void)
                                      sm.buffer, sm.byte_count);
             r.id = sm.id;
             r.ok = ok ? 1u : 0u;
+
+            g_stor_op_count++;   /* always-on disk-activity tick (LED machine) */
 
 #if NDM_ENABLE_DEBUG
             /* iolog: one row per resolved block op (controller, unit, R/W, LBA,
