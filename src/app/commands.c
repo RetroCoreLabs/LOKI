@@ -138,9 +138,15 @@ void handle_help(const char *args)
         printf("NDModulE - ND Controller card Emulator   HAL: %s\r\n\r\n", NDM_HAL_NAME);
 
     /* Walks the ACTIVE table - so `help` inside dos mode lists dos commands,
-     * with no second help implementation to keep in sync. */
+     * with no second help implementation to keep in sync. A NULL helpText marks
+     * a HIDDEN row (an alias): still dispatchable by name, but kept out of the
+     * listing so aliases don't clutter help. */
     for (size_t i = 0; i < g_count; i++)
+    {
+        if (g_tbl[i].helpText == NULL)
+            continue;
         printf("  %-8s %s\r\n", g_tbl[i].name, g_tbl[i].helpText);
+    }
 
     printf("\r\n");
 }

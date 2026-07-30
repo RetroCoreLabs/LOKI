@@ -31,7 +31,7 @@ typedef void (*command_handler)(const char *args);
 typedef struct command
 {
     const char    *name;      /**< what the user types                      */
-    const char    *helpText;  /**< one line, shown by `help`                */
+    const char    *helpText;  /**< one line shown by `help`; NULL = hidden alias */
     command_handler handler;   /**< invoked with the argument tail           */
 } command;
 
