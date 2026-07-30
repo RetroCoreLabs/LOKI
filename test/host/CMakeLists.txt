@@ -132,6 +132,10 @@ ndm_host_test(host_dbg_fmt test_dbg_fmt.c ${REPO_ROOT}/src/dbg/ndm_dbg_fmt.c)
 target_include_directories(host_dbg_fmt PRIVATE ${REPO_ROOT}/src/dbg)
 target_compile_definitions(host_dbg_fmt PRIVATE NDM_ENABLE_DEBUG=1)
 
+# 2g. The interrupt-level map (interrupt_bits -> logger 4-bit sum + lowest
+#      level), extracted from nd_busloop.c. Pure C, no shim.
+ndm_host_test(host_intmap test_intmap.c ${SRC_BUS}/nd_intmap.c)
+
 # 3. The device registry + dispatch running the REAL cores. FAT/DEBUG off keeps
 #    the link surface to: the registry, the terminal backend, and two stubbed
 #    RP2350-only seams (host_stubs.c).

@@ -54,7 +54,7 @@ a silent test can fail silently), identical to the NDDeviceCore suite. Shared
 
 ## What is covered today
 
-14 host tests, all gated on `TB_RESULT: PASS`, all green (2026-07-29):
+15 host tests, all gated on `TB_RESULT: PASS`, all green (2026-07-30):
 
 | Test | Exercises | Firmware source run on host |
 |---|---|---|
@@ -69,6 +69,7 @@ a silent test can fail silently), identical to the NDDeviceCore suite. Shared
 | `host_media_parse` | the `/ndm.cfg` line parser (pure string logic) — **roadmap item 3** | `src/fs/ndm_media_parse.c` |
 | `host_sd_csd` | SD CSD v1/v2 capacity bit-math extracted from `sd_spi.c` | `src/fs/sd_csd.c` |
 | `host_sd_proto` | SD-over-SPI init FSM (CMD0/CMD8/ACMD41/CMD58/CMD16), card-type detect + LBA byte-vs-block, vs a scripted fake card | `src/fs/sd_proto.c` |
+| `host_intmap` | interrupt_bits (levels 10..13) → the bus-debug logger's 4-bit sum + lowest-asserted-level, extracted from the busloop task | `src/bus/nd_intmap.c` |
 | `host_dbg_fmt` | the bus-debug event BODY decode (octal radix, packed-field splits) — **roadmap item 4** | `src/dbg/ndm_dbg_fmt.c` |
 | `host_dispatch` | **the device registry + `nd_devices_dispatch()`**: address claim routing, response class tagging, interrupt aggregation, IDENT answering — driving the REAL line-printer + terminal cores | `src/bus/nd_devices.c`, `src/bus/nd_terminal_backend.c` |
 | `host_bus_integration` | full path: `nd_bus_slave` → the real registry adapter → real cores | `nd_bus_slave.c`, `nd_devices.c`, `nd_terminal_backend.c` |
@@ -125,7 +126,11 @@ mandates.
 5. **Full virtual-bus loop on the host.** `nd_busloop.c` is a FreeRTOS task, but its core
    is `sample() -> nd_devices_dispatch() -> drive()`. A host driver could replace the task
    with a plain drain loop over a scripted `nd_bus_virtual` transport and assert the whole
-   decode→device→response path end to end (extends `host_dispatch`).
+   decode→device→response path end to end (extends `host_dispatch`). **Partial (2026-07-30):**
+   the task's pure interrupt-level packing (`int_sum`/`int_level`) was extracted into
+   `src/bus/nd_intmap.c` and host-tested by **`host_intmap`**; the on-device busloop now
+   calls `nd_intmap_sum()`/`nd_intmap_lowest_level()`. The remaining task body is still
+   FreeRTOS-bound (the drain loop over the transport).
 
 Each item is incremental and additive: a new `ndm_host_test(...)` line in
 `test/host/CMakeLists.txt` and (for 1–4) one pure function pulled out behind a seam. No

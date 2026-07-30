@@ -37,6 +37,7 @@
 #include "nd_bus_gpio.h"           /* Phase E: real-pins backend via nd_bus_slave */
 #endif
 #include "nd_devices.h"
+#include "nd_intmap.h"             /* interrupt_bits -> logger sum/level (host-tested) */
 #include "nd_core1_bridge.h"
 #include "nd_terminal_backend.h"   /* drain terminal TX -> console (core 0) */
 #include "nd_watchpoint.h"         /* task #4: arm this core's DWT watchpoint */
@@ -142,27 +143,6 @@ uint32_t nd_busloop_core1_stage(void)
     return g_core1_stage;
 }
 
-/* Map interrupt_bits (bits 10-13) to the logger's 4-bit sum (bits 0-3). */
-static uint8_t int_sum(uint16_t bits)
-{
-    uint8_t sum = 0;
-    int lvl;
-    for (lvl = 10; lvl <= 13; lvl++)
-        if (bits & (uint16_t)(1u << lvl))
-            sum |= (uint8_t)(1u << (lvl - 10));
-    return sum;
-}
-
-/* Lowest asserted level (10-13), or 0 if none - for the IRQ event's level. */
-static uint8_t int_level(uint16_t bits)
-{
-    int lvl;
-    for (lvl = 10; lvl <= 13; lvl++)
-        if (bits & (uint16_t)(1u << lvl))
-            return (uint8_t)lvl;
-    return 0;
-}
-
 /* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
 static void busloop_task(void *pv)
 {
@@ -242,8 +222,8 @@ static void busloop_task(void *pv)
             /* IRQ event drives the header's irq-sum; a PIN event lights the
              * BINT10-13 row (interrupt_bits sit 1:1 on the PIN_BINT10.. bits). */
             ndm_dbg_emit(NDM_MSG_IRQ_CHANGE, NDM_DEV_BUS, 0, 0,
-                         (uint32_t)int_sum(bits) |
-                         ((uint32_t)int_level(bits) << 8));
+                         (uint32_t)nd_intmap_sum(bits) |
+                         ((uint32_t)nd_intmap_lowest_level(bits) << 8));
             ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0,
                          (uint32_t)bits | ((uint32_t)(bits ^ prev_bits) << 16));
 #endif

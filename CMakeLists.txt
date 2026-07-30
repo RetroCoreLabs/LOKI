@@ -271,6 +271,7 @@ if(NDM_ENABLE_BUSSIM)
         src/bus/nd_terminal_backend.c    # console-multiplexed terminal rx/tx bridge
         src/bus/nd_devices.c
         src/bus/nd_busloop.c
+        src/bus/nd_intmap.c              # interrupt_bits -> logger sum/level (host-tested)
         src/bus/nd_watchpoint.c          # task #4: self-hosted DWT write-watchpoint
         src/bus/nd_bus_slave.c           # portable ND-100 IOX/IDENT handshake (host-tested)
         src/bus/nd_bus_master.c          # portable ND-100 DMA request/grant master (host-tested)
