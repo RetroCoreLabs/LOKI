@@ -652,7 +652,7 @@ These pins are exposed via the **pUEXT and Qwiic connectors on the BB48R module 
 | Pins | Locked-in use | Notes |
 |------|---------------|-------|
 | GPIO0, 1 | **Pi Zero handshake INT pair** (`INT_BB48R`, `INT_FROM_ZERO`) | Optional Pi Zero only -- if no Pi Zero is fitted these are spare |
-| GPIO2, 3 | **/BINT 12, /BINT 13 drive** (74LVC07 open-drain) | Always populated. The 2.2 kΩ I2C pull-ups on these pins help the open-drain bus drive |
+| GPIO2, 3 | *(free)* — were /BINT 12, /BINT 13 direct drive, now freed by the LE_INT latch (DESIGN UPDATE banner) | Spare. The 2.2 kΩ I2C pull-ups on these pins remain (Qwiic/pUEXT) |
 | GPIO4, 5, 6, 7 | **SPI0 to Pi Zero** (MISO, CS, SCK, MOSI -- straight wiring) | Optional Pi Zero only. If no Pi Zero, these are spare |
 
 When **Pi Zero is not populated**, GPIO0-1 and GPIO4-7 (6 pins) are spare. The pUEXT/Qwiic connectors on the module remain physically accessible -- you can plug a sensor or debug board straight onto the BB48R while it sits in the controller card socket.
@@ -940,9 +940,8 @@ The non-BD signals use the same layout in all three designs:
 | /OUTGRANT | 1 pin | Out | (via daisy-chain chip) |
 | /INIDENT | 1 pin | In | (via daisy-chain chip) |
 | /OUTIDENT | 1 pin | Out | (via daisy-chain chip) |
-| /BINT 10 | 1 pin | Out | 74LVC07 |
-| /BINT 11 | 1 pin | Out | 74LVC07 |
-| /BINT 12 | 1 pin | Out | 74LVC07 |
+| LE_INT (strobes /BINT 10..13) | 1 pin | Out | -- (into 4th 74LVC574) |
+| /BINT 10..13 | *(no GPIO)* | Out | 74LVC07, fed by the latch — see DESIGN UPDATE banner |
 
 **Common non-BD pins: 16**
 
@@ -2216,12 +2215,14 @@ uint8_t int_get_active_mask(void) {
 }
 
 static void update_int_outputs(void) {
-    // Drive 4 GPIOs (BINT 10/11/12/13) via 74LVC07 open-drain
-    // Set LOW = assert, HIGH = release
-    gpio_put(BINT10_DRIVE_PIN, !(int_active_mask & 0x01));
-    gpio_put(BINT11_DRIVE_PIN, !(int_active_mask & 0x02));
-    gpio_put(BINT12_DRIVE_PIN, !(int_active_mask & 0x04));
-    gpio_put(BINT13_DRIVE_PIN, !(int_active_mask & 0x08));
+    // LATCHED drive (see DESIGN UPDATE banner): the 4-bit mask (bit0=/BINT10 ..
+    // bit3=/BINT13) is written onto DBUS and captured into the 4th 74LVC574 by a
+    // LE_INT strobe; the latch outputs drive /BINT 10..13 via 74LVC07 open-drain.
+    // (Shipping firmware: nd_bus_gpio_set_int() / int_latch_flush() in nd_bus_gpio.c.)
+    dbus_put(int_active_mask & 0x0F);   // low nibble = the 4 levels
+    gpio_put(LE_INT_PIN, 1);            // rising edge captures the mask
+    gpio_put(LE_INT_PIN, 0);
+    dbus_dir_in();                      // free the shared DBUS afterwards
 }
 ```
 
@@ -2343,7 +2344,7 @@ Output: single tagged-event RX FIFO (drained by DMA into circular buffer in PSRA
 |----|------|--------|
 | PIO1.SM0 | BD_DRIVE -- drives 24 BD lines | BD 0-23 + /BD_OE |
 | PIO1.SM1 | CTRL_DRIVE -- drives bus control signals | /BAPR, /BDRY, /BDAP, /BINPUT, /BMEM, /BREQ |
-| PIO1.SM2 | INT_DRIVE -- drives interrupt lines | /BINT 10, /BINT 11, /BINT 12 |
+| PIO1.SM2 | INT_LATCH -- strobes the /BINT mask into the 4th 74LVC574 via LE_INT | /BINT 10..13 (latched, DESIGN UPDATE banner) |
 | PIO1.SM3 | DAISY_CTRL -- controls daisy-chain bypass | /OE_DAISY_PASS |
 
 Each output SM has its own TX FIFO. The CPU pushes commands to the appropriate FIFO.
@@ -2421,9 +2422,11 @@ Drives bus control signals individually via bitmask commands.
 
 This allows atomic multi-signal updates: e.g., assert /BAPR + /BMEM + /BINPUT in one command.
 
-#### INT_DRIVE State Machine (PIO1.SM2)
+#### INT_LATCH State Machine (PIO1.SM2)
 
-Drives interrupt outputs based on level mask.
+Drives the interrupt outputs based on a level mask, via the LE_INT latch (DESIGN
+UPDATE banner) — the mask is placed on DBUS and captured into the 4th 74LVC574,
+whose outputs drive /BINT 10..13. (Formerly "INT_DRIVE", four dedicated GPIO.)
 
 **Command word format**:
 
@@ -2435,9 +2438,9 @@ Drives interrupt outputs based on level mask.
 | 3 | /BINT 13 enable | (if used in future) |
 | 4-31 | Reserved | |
 
-**Behavior**: Pull command, write 4 bits to INT pins, loop.
+**Behavior**: Pull command, drive the 4-bit mask onto DBUS, pulse LE_INT to capture it into the latch, release DBUS, loop.
 
-This allows the CPU to atomically assert/release multiple interrupt levels.
+This allows the controller to atomically assert/release multiple interrupt levels.
 
 #### DAISY_CTRL State Machine (PIO1.SM3)
 
@@ -2822,7 +2825,7 @@ flowchart TB
     subgraph PIO1["PIO1 - Drive"]
         SM10["SM0: BD_DRIVE"]
         SM11["SM1: CTRL_DRIVE"]
-        SM12["SM2: INT_DRIVE"]
+        SM12["SM2: INT_LATCH (LE_INT)"]
         SM13["SM3: DAISY_CTRL"]
     end
 
@@ -3248,7 +3251,7 @@ For very fast control signals, **direct GPIO writes** from C code are sometimes 
 | /OE_DAISY_PASS (forward enable) | Direct GPIO | ~5 ns |
 | /BDRY drive (open-drain) | Direct GPIO | ~5 ns |
 | /BREQ drive | Direct GPIO | ~5 ns |
-| /BINT 10/11/12 | Direct GPIO | ~5 ns |
+| /BINT 10..13 | LE_INT latch strobe (DBUS mask) | ~5 ns strobe |
 | BD bus 24-bit drive | PIO output SM | ~50 ns |
 | Coordinated multi-signal (BAPR + BMEM + BINPUT for DMA) | PIO output SM | ~50 ns |
 
@@ -3710,7 +3713,7 @@ The path is: PIO captures address (~40 ns) -> CPU dispatches handler (~200-500 n
 
 **Sub-goal 1b: Interrupt assertion -- VIABLE** ✓
 
-Driving /BINT 10/11/12 LOW via INT_DRIVE PIO state machine is straightforward. The CPU asserts the interrupt line whenever an emulated device needs attention. This is asynchronous and not time-critical.
+Asserting /BINT 10..13 via the LE_INT latch (write the 4-bit mask on DBUS, pulse LE_INT to capture it into the 4th 74LVC574) is straightforward. The controller asserts the interrupt line whenever an emulated device needs attention. This is asynchronous and not time-critical.
 
 **Sub-goal 1c: IDENT response -- ⚠ CRITICAL TIMING ISSUE**
 
@@ -4038,8 +4041,8 @@ void emulated_device_assert_interrupt(int device_id, int level) {
     }
     update_active_levels_register(mask);  // Send to CPLD or PIO
 
-    // Drive the BINT line via INT_DRIVE PIO SM
-    pio_sm_put(pio1, SM_INT_DRIVE, mask);
+    // Latch the BINT mask via the INT_LATCH PIO SM (mask -> DBUS -> LE_INT strobe)
+    pio_sm_put(pio1, SM_INT_LATCH, mask);
 }
 ```
 
@@ -4312,7 +4315,7 @@ The bus protocol timing is too tight for software-only handling. PIO state machi
 | SM2 | IDENT cycle handler | /BAPR + level on BD -> check own interrupts |
 | SM3 | DMA cycle generator | Drives BD/BAPR/BMEM/BDAP/BDRY for DMA cycles |
 | SM4 | DMA grant capture | /INGRANT + own /BREQ active -> capture |
-| SM5 | Interrupt assertion | Drives /BINT 10/11/12/13 with proper timing |
+| SM5 | Interrupt assertion | Strobes the /BINT 10..13 mask into the 4th 74LVC574 via LE_INT (latched — DESIGN UPDATE banner) |
 | SM6-11 | Reserved | Future / per-device emulation logic |
 
 ### Data flow
@@ -4514,7 +4517,7 @@ flowchart TB
     RP -- "/OE_IN_0/1/2<br/>LE_OUT_0/1/2" --> IN_LATCH
     RP -- "/BD_OE_BUS" --> OUT_LATCH
     IN_BUF -- "GPIO20-23 (PIO)<br/>+ GPIO33-38 (sniff)" --> RP
-    OUT_BUF <-- "GPIO2-3 (BINT12/13)<br/>+ GPIO39-45 (BINT10/11+drives)" --- RP
+    OUT_BUF <-- "GPIO39 LE_INT (BINT10..13 latch)<br/>+ GPIO41-45 (bus drives)" --- RP
     DAISY <-- "GPIO46-47" --- RP
     
     RP <-- "SPI0 + INT<br/>GPIO0-1, 4-7" --> PIZERO
@@ -5081,14 +5084,12 @@ The input latches' /OE controls when they drive the shared 8-bit DBUS. Must defa
 
 #### Wired-OR open-drain outputs (74LVC07 inputs from MCU)
 
-For signals like /BREQ, /BINT 10/11/12, /BDRY drive, /BINPUT drive, /BDAP drive, the 74LVC07 input must be HIGH to keep its open-drain output OFF (bus line released).
+For signals like /BREQ, /BDRY drive, /BINPUT drive, /BDAP drive, the 74LVC07 input must be HIGH to keep its open-drain output OFF (bus line released). The /BINT levels are now LATCHED (DESIGN UPDATE banner): the fail-safe there is the 4th 74LVC574 powering up with its outputs released — LE_INT idles LOW (no capture) and firmware init clears the mask and flushes it, so no spurious interrupt is asserted at boot.
 
 | MCU GPIO | Pull | Default State |
 |----------|------|---------------|
 | /BREQ drive | **Pull-UP to 3.3V** (10K) | HIGH = 74LVC07 OFF = bus line released |
-| /BINT 10 drive | **Pull-UP to 3.3V** (10K) | Same -- no spurious interrupt |
-| /BINT 11 drive | **Pull-UP to 3.3V** (10K) | Same |
-| /BINT 12 drive | **Pull-UP to 3.3V** (10K) | Same |
+| LE_INT (GPIO39) | **Pull-DOWN to GND** (4.7K, RP2350-E9) | LOW = no latch capture; mask stays cleared -- no spurious interrupt |
 | /BDRY drive | **Pull-UP to 3.3V** (10K) | Same -- not asserting BDRY |
 | /BINPUT drive | **Pull-UP to 3.3V** (10K) | Same |
 | /BDAP drive | **Pull-UP to 3.3V** (10K) | Same |
@@ -6197,7 +6198,7 @@ Most of the V1 critical questions have been resolved (see "Resolved decisions" b
 | MCU module | Olimex RP2350-PICO2-BB48R | "Selected Hardware Module" section |
 | BD bus interface architecture | Design 2: 8-bit shared MCU↔latch bus, PIO-driven | "BD 0-23 Bus Interface Architecture" |
 | Trigger detection | PIO sample-on-change with mask compare (no external NOR) | "PIO Architecture" |
-| /BINT 10-13 drive | 4 direct GPIO pins via 74LVC07, no shift register | Pin Allocation Summary (GPIO2, 3, 39, 40) |
+| /BINT 10-13 drive | 4-bit mask on DBUS latched by LE_INT (GPIO39) into a 4th 74LVC574 → 74LVC07; frees GPIO2, 3, 40 | Pin Allocation Summary + DESIGN UPDATE banner |
 | IDENT/GRANT pass-through | 74LVC125 quad 3-state buffer, hardware default pass + PIO override | "IDENT/GRANT Daisy-Chain Pass-Through Chip" |
 | Level shifters | 74LVC574 (input latches), 74LVT245 (output drivers), 74LVC14 (input sniff buffers), 74LVC07 (open-drain outputs) | "Design 2 Detailed Implementation" |
 | SD card | Use the on-board BB48R microSD slot via SPI1 (already wired GPIO9-11/24) | "SD Card Support" |
