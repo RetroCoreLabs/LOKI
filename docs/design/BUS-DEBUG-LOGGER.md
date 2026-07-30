@@ -10,7 +10,8 @@ Grounded in the current tree (verified by reading, not assumed):
   gives full-screen "modes" (that is how `dos` works). Handler sig: `void h(const char *args)`.
 - `src/hal/{rp2350-card,rig-tang}/bus_hal.c` — **both skeletons**; only `ndm_bus_hal_init()` exists.
 - Root `CMakeLists.txt` — `NDM_ENABLE_FAT` / `NDM_ENABLE_DOS` option pattern; `ndmodule_core`
-  static lib; core 1 is "bare-metal (bus loop)"; PSRAM present (BB48R = RP2350B, 8 MB PSRAM).
+  static lib; core 1 is the pinned bus-loop task (FreeRTOS SMP; was "bare-metal" pre-2026-07-19);
+  PSRAM present (BB48R = RP2350B, 8 MB PSRAM).
 
 > Assumptions are marked **[ASSUMPTION]**. Anything not so marked is read from the code above or is
 > a settled requirement from Ronny (2026-07-18).
@@ -41,7 +42,7 @@ Two hard requirements from Ronny:
 
 | Constraint (verified) | Consequence for this design |
 |---|---|
-| Core 1 = bare-metal bus loop, ~100 ns IDENT / ~7 ns capture deadlines | Producer must be **wait-free**: a few stores, no locks, no malloc, no stdio, no FreeRTOS calls. |
+| Core 1 = pinned bus-loop task on the 8 µs bus cycle (PIO owns the ~100 ns IDENT / ~7 ns capture) | Producer must be **wait-free** on the hot path: a few stores, no locks, no malloc, no stdio, no kernel calls. (A latency choice for the deadline — the task *may* use FreeRTOS off the hot path, but the emit path does not.) |
 | Core 0 = FreeRTOS (USB/FAT/SD) | Consumer is an ordinary task; it may block on USB/FAT. |
 | Two cores, one direction of flow | **SPSC** (single-producer/single-consumer) ring in SRAM — the one lock-free structure that needs no critical section. |
 | PSRAM present but shared with XIP | Keep the **hot** ring in SRAM. Use PSRAM only on the **core-0 side** as a big spill/cache buffer feeding FAT — never as the core-1 hot ring. **[ASSUMPTION]** PSRAM data access contends with core-1 XIP; SRAM ring avoids it. |
@@ -52,7 +53,7 @@ Two hard requirements from Ronny:
 ## 3. Architecture (data flow)
 
 ```
-   CORE 1  (bare metal, bus loop)                 CORE 0  (FreeRTOS)
+   CORE 1  (pinned bus-loop task)                 CORE 0  (FreeRTOS)
   ┌───────────────────────────────┐             ┌──────────────────────────────────┐
   │ bus HAL / device tick          │  SPSC ring  │ dbg_consumer task                 │
   │   NDM_DBG_EMIT(type,addr,data) │──(SRAM)────▶│  drain → fold into ONE            │

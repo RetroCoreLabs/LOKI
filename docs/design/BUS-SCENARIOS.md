@@ -95,7 +95,7 @@ flowchart TD
         TRIG["trigger sniffs GPIO20-23"]
     end
 
-    subgraph C1["RP2350 core 1 (bare-metal-style bus task, nd_busloop.c)"]
+    subgraph C1["RP2350 core 1 (pinned FreeRTOS bus task, nd_busloop.c)"]
         SLAVE["nd_bus_slave_step()<br/>classify: BAPR/BIOXE/BINACK/OUTIDENT edges"]
         DISP["nd_devices dispatch<br/>claims / read / write / ident"]
         MASTER["nd_bus_master_step()<br/>DMA request/grant/addr/data FSM"]

@@ -263,7 +263,15 @@ Phases A-C need no hardware beyond the board and are fully checkable now.
 
 ### Phase D status: DONE (validated on hardware, 2026-07-19)
 
-The sample->dispatch->drive->tick loop runs bare-metal on core 1
+> **⚠ SUPERSEDED (2026-07-19, same day): the bare-metal core-1 loop below was PIVOTED to a
+> FreeRTOS task pinned to core 1 (`configNUMBER_OF_CORES 2`, SMP + affinity).** The current
+> loop is `busloop_task` in `nd_busloop.c` (`xTaskCreateAffinitySet`, not
+> `multicore_launch_core1_with_stack`). This section is kept as HISTORY — the cross-core
+> plumbing (lock-free SPSC rings, the `queue_t` deadlock lesson) still holds and carried over,
+> but "runs bare-metal / never calls FreeRTOS" is no longer literally true: the pinned task
+> simply avoids the kernel on the 8 µs hot path as a latency choice. See CLAUDE.md / README.
+
+The sample->dispatch->drive->tick loop ran bare-metal on core 1
 (`multicore_launch_core1_with_stack`), launched from the core-0 service task
 AFTER the scheduler is up (launching before it races the FreeRTOS SMP core
 bring-up and core 1 never runs). Cross-core plumbing:

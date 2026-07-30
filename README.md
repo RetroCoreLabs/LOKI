@@ -57,27 +57,31 @@ USB-C, BOOT/RESET buttons, 3.3 V @ 2 A DCDC, 69 × 18 mm, 0.6" row spacing.
 
 ## Firmware architecture
 
-**FreeRTOS on core 0 only. The bus loop is bare-metal on core 1.** Both physical cores
-are used; the kernel just doesn't own core 1.
+**FreeRTOS SMP on both cores (`configNUMBER_OF_CORES 2`). The bus loop is a FreeRTOS task
+pinned to core 1** — top priority and never-blocking, so it *owns* core 1 in practice, but
+it's a real managed task (heap stack, stack-overflow checking), not bare metal.
 
-The hard constraint is the **8 µs total bus cycle** (the BCU's timeout), plus a **50 ns
-BAPR address hold** that needs a latch — PIO is fast enough. A bus handler in a FreeRTOS
-task can be preempted for a full **1 ms time slice — 125× over budget** — and critical
-sections mask interrupts for µs at a time. Core-1 bare-metal costs nothing, because core
-0 has no hard deadlines.
+The hard constraint is the **8 µs total bus cycle** (the BCU's timeout); the tighter **50 ns
+BAPR hold** and **~100 ns IDENT drive** are PIO/hardware's job, not the core's. Because the
+bus task is top-priority and pinned, nothing else is scheduled on core 1, so it is never
+descheduled and meets 8 µs with margin.
 
-> **Do not cite "the 100 ns IDENT window" as the reason.** That figure is a *soft design
-> target*, not a deadline — see open issue #1. Earlier revisions of this README argued
-> the split from it and were wrong by 80×.
+> **Pivoted 2026-07-19 — the bus loop used to be bare-metal on core 1 (`configNUMBER_OF_CORES
+> 1`).** That was an attempt to dodge kernel latency on the 8 µs deadline, but it bought no
+> timing benefit it could cash (PIO owns the truly tight windows) and cost the whole cross-core
+> tax — and it's what carried the corruption/wedge bug (a layout-sensitive stray write). Moving
+> to a pinned SMP task deleted that tax and closed the bug. The "core 1 is bare-metal" text in
+> older docs/commits is history. **Do not cite "the 100 ns IDENT window" as a hard deadline
+> either** — it's a *soft target* (open issue #1); earlier README revisions were wrong by 80×.
 
 | Core | Runs | Rules |
 |---|---|---|
-| 1 | PIO, bus protocol, the `nd_device` cores | bare metal. Never blocks, never takes a mutex, never calls a FreeRTOS API |
+| 1 | PIO, bus protocol, the `nd_device` cores | FreeRTOS task, pinned + top-priority + never-blocking → owns core 1. Avoids the kernel on the hot path (latency), not because it "can't" |
 | 0 | FreeRTOS: console/menu, SD, USB CDC, config, LEDs, diagnostics | everything with slack |
-| — | lock-free SPSC ring buffer between them | **not** a FreeRTOS queue — core 1 must not enter the kernel |
+| — | lock-free SPSC ring buffer between them | **not** a FreeRTOS queue — a kernel lock on the 8 µs hot path costs latency |
 
-`configNUMBER_OF_CORES 1` is officially supported and shipped as
-`pico-examples/freertos/hello_freertos_one_core`.
+Both 1- and 2-core builds are supported by the RP2350 SMP port; this project ships the
+2-core (`configNUMBER_OF_CORES 2`) configuration.
 
 ### Variants: CMake selects sources — `#ifdef` is for tweaks only
 
@@ -90,7 +94,7 @@ silently.
 lib ndmodule_core            built once, linked by the firmware
   src/hal/rig-tang/          }  same nd_bus_if.h
   src/hal/rp2350-card/       }  CMake picks one:  -DNDM_HAL=rig|card
-  src/bus/                   core-1 bare-metal bus loop
+  src/bus/                   core-1-pinned bus-loop task (FreeRTOS)
   src/app/                   core-0 FreeRTOS tasks (console, SD, ...)
 
 src/main.c   ->   ONE firmware:  ndmodule  ->  ndmodule.uf2
