@@ -102,6 +102,11 @@ static volatile uint32_t g_guard_trip_stage = 0;
  * corruption not manifest as a wedge. With the DWT write-watchpoint now doing
  * the real detection (nd_watchpoint.c), turn this OFF ("guard off") to restore
  * the fast timing so the race reappears and the watchpoint can catch the WRITE.
+ *
+ * STATUS 2026-07-30: GAP B did NOT reappear even with `guard off` under tens of
+ * millions of on-board `stress` iterations - believed resolved by the SMP-task
+ * pivot (see the CORRUPTION GUARD note in nd_devices.c). This stays as a cheap
+ * regression tripwire; it is not an active hunt.
  * Turning it off also stops core 1 parking on a trip, so core 1 may wedge on the
  * corrupt pointer AFTER the watchpoint has already latched the culprit PC - by
  * which point core 0 can still print it via `info`. */

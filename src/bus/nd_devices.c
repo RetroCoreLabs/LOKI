@@ -80,8 +80,19 @@ uint32_t nd_devices_tick_stage(void)
 }
 
 /* ====================================================================== *
- *  CORRUPTION GUARD (hunting the .bss corruptor - task #4)               *
+ *  CORRUPTION GUARD (task #4)                                            *
  * ====================================================================== *
+ * STATUS 2026-07-30: the corruption (GAP B, DMA-STORAGE-CONCURRENCY.md) does
+ * NOT reproduce on the current FreeRTOS-SMP firmware. Three lines agree: the
+ * DMA FIFO has only core-1 writers (can't be a race ON the FIFO); the host
+ * enforcing test (NDDeviceCore test_multicontroller) is clean; and tens of
+ * millions of tight `stress` iterations on the board left the guard clean and
+ * the watchpoint silent. It was almost certainly a bare-metal-era layout
+ * artifact the 2026-07-19 core-1-task pivot closed. This scaffolding is KEPT as
+ * a cheap, `guard off`-toggleable REGRESSION TRIPWIRE (the passive DWT
+ * watchpoint below costs nothing and latches a future writer's PC for free) -
+ * it is no longer an active hunt. Do not "clean it up" without re-reading that.
+ *
  * The bus loop wedged faulting on a corrupted g_devs[].dev->vt (bare-metal)
  * and a corrupted g_dma_engine (SMP). Those pointers are INVARIANT after init,
  * so we snapshot them and re-verify every loop stage. On the FIRST mismatch we
@@ -375,7 +386,11 @@ void nd_devices_init(void)
  * comes from a corrupt DMA-FIFO linkage, so watch the engine's private FIFO
  * pointers: comp0 = _head (the ACTIVE request the tick dereferences), comp1 =
  * _tail. Either going bad makes nd_dma_engine_tick() follow a wild pointer -
- * exactly a hardfault/hang - and the DWT latches the WRITER's PC. */
+ * exactly a hardfault/hang - and the DWT latches the WRITER's PC.
+ *
+ * STATUS 2026-07-30: no hit under tens of millions of `stress` iterations (see
+ * the CORRUPTION GUARD note above) - GAP B is believed resolved by the SMP
+ * pivot. Left armed as a zero-cost regression tripwire, NOT an open hunt. */
 #if NDM_ENABLE_FAT
 void *nd_devices_watch_vt_addr(void)  { return (void *)&g_dma_engine._head; }
 void *nd_devices_watch_dev_addr(void) { return (void *)&g_dma_engine._tail; }
