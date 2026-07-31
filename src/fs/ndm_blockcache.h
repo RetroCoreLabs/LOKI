@@ -81,6 +81,15 @@ void ndm_bcache_stats(uint32_t *hits, uint32_t *misses,
                       uint32_t *lines_used, uint32_t *lines_total,
                       bool *enabled, bool *in_psram);
 
+/** Zero the hit/miss counters (for a clean benchmark window). */
+void ndm_bcache_reset_stats(void);
+
+/** Runtime bypass: while set, every read/write goes STRAIGHT to the backing
+ *  store and the cache is neither consulted nor updated - the "without cache"
+ *  leg of a benchmark. Independent of the enabled/PSRAM state. Off by default. */
+void ndm_bcache_set_bypass(bool bypass);
+bool ndm_bcache_bypassed(void);
+
 #ifdef __cplusplus
 }
 #endif

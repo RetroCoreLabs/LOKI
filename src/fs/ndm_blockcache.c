@@ -56,10 +56,15 @@ static uint32_t    g_tick    = 0;
 static bool        g_enabled = false;   /* false = pass-through */
 
 static ndm_bcache_backing g_be;         /* the injected backing store */
+static bool     g_bypass  = false;      /* true = straight to backing (bench off-leg) */
 
 /* Stats (core-0-only, plain ints). */
 static uint32_t g_hits   = 0;
 static uint32_t g_misses = 0;
+
+void ndm_bcache_reset_stats(void)       { g_hits = 0; g_misses = 0; }
+void ndm_bcache_set_bypass(bool bypass) { g_bypass = bypass; }
+bool ndm_bcache_bypassed(void)          { return g_bypass; }
 
 static inline uint8_t *line_data(int idx)
 {
@@ -176,7 +181,7 @@ bool ndm_bcache_read(uint8_t ctrl, uint8_t unit,
 
     if (buf == NULL)
         return false;
-    if (!g_enabled)
+    if (!g_enabled || g_bypass)
         return g_be.read != NULL &&
                g_be.read(g_be.ctx, ctrl, unit, pos, buf, len);
 
@@ -214,7 +219,7 @@ bool ndm_bcache_write(uint8_t ctrl, uint8_t unit,
 
     if (buf == NULL)
         return false;
-    if (!g_enabled)
+    if (!g_enabled || g_bypass)
         return g_be.write != NULL &&
                g_be.write(g_be.ctx, ctrl, unit, pos, buf, len);
 

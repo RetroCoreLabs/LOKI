@@ -10,9 +10,13 @@
 
 #include "pico/stdlib.h"
 
+#include "pico/time.h"    /* time_us_64 - bench timing */
+
 #include "ff.h"
 #include "sd_spi.h"
 #include "ndm_fs.h"       /* shared, ref-counted FAT mount */
+#include "ndm_media.h"    /* bench: read through a mounted image */
+#include "ndm_blockcache.h" /* bench: invalidate / bypass the block cache */
 #include "commands.h"
 #include "dos.h"
 #if NDM_ENABLE_NDFS
@@ -694,6 +698,127 @@ static void dos_exit(const char *args)
     printf("left dos mode\r\n");
 }
 
+/* Read `region` bytes of (ctrl,unit) from position 0 through the block cache, in
+ * one-ND-page chunks (what the bridge actually issues). @return false on error. */
+static bool bench_read_region(unsigned ctrl, unsigned unit, uint32_t region)
+{
+    uint32_t off = 0;
+    while (off < region)
+    {
+        uint32_t n = (region - off < 2048u) ? (region - off) : 2048u;
+        if (!ndm_bcache_read((uint8_t)ctrl, (uint8_t)unit, off, g_speedbuf, n))
+            return false;
+        off += n;
+    }
+    return true;
+}
+
+/* MB/s * 100 for `bytes` moved in `us` microseconds (integer, no FP).
+ * MB/s = bytes / us  (since bytes/(us/1e6)/1e6 == bytes/us). */
+static uint32_t mbps_x100(uint32_t bytes, uint64_t us)
+{
+    return (us == 0) ? 0u : (uint32_t)(((uint64_t)bytes * 100u) / us);
+}
+
+/* `bench [ctrl] [unit] [kb] [iters]` - time the block-cache READ path three ways
+ * so you can validate reads WITH vs WITHOUT the cache:
+ *   cold   : invalidate, then read the region once  (all misses -> SD)
+ *   warm   : read it `iters` times                  (all hits   -> PSRAM)
+ *   bypass : cache disabled, read it `iters` times   (every read -> SD)
+ * Reports us/pass, MB/s and the warm-vs-bypass speedup. Defaults: smd unit 0,
+ * 64 KB, 20 iters. NOTE: run when no controller transfer is active - the cache
+ * is single-core-task by contract (the storage worker), so a concurrent bus
+ * transfer would race this benchmark's cache access. */
+static void dos_bench(const char *args)
+{
+    unsigned      ctrl = NDM_CTRL_SMD, unit = 0, kb = 64, iters = 20;
+    uint32_t      size, region;
+    uint64_t      cold_us, warm_us, byp_us;
+    uint32_t      i;
+    bool          ok = true;
+
+    if (args != NULL)
+    {
+        char *p = (char *)args, *end;
+        unsigned long v;
+        v = strtoul(p, &end, 0); if (end != p) { ctrl  = (unsigned)v; p = end; }
+        v = strtoul(p, &end, 0); if (end != p) { unit  = (unsigned)v; p = end; }
+        v = strtoul(p, &end, 0); if (end != p) { kb    = (unsigned)v; p = end; }
+        v = strtoul(p, &end, 0); if (end != p) { iters = (unsigned)v; p = end; }
+    }
+    if (iters == 0) iters = 1;
+    if (ctrl >= NDM_CTRL_COUNT) ctrl = NDM_CTRL_SMD;
+
+    if (!ndm_media_present((ndm_ctrl)ctrl, (uint8_t)unit))
+    {
+        printf("bench: no media on ctrl %u unit %u\r\n", ctrl, unit);
+        return;
+    }
+    size   = ndm_media_size((ndm_ctrl)ctrl, (uint8_t)unit);
+    region = kb * 1024u;
+    if (region > size) region = size;
+    if (region == 0)
+    {
+        printf("bench: empty media\r\n");
+        return;
+    }
+
+    printf("bench: ctrl %u unit %u  region %u KB  iters %u  (2048B chunks)\r\n",
+           ctrl, unit, (unsigned)(region / 1024u), iters);
+
+    /* COLD: force misses, read once. */
+    ndm_bcache_set_bypass(false);
+    ndm_bcache_invalidate((uint8_t)ctrl, (uint8_t)unit);
+    ndm_bcache_reset_stats();
+    {
+        uint64_t t0 = time_us_64();
+        ok = bench_read_region(ctrl, unit, region);
+        cold_us = time_us_64() - t0;
+    }
+    if (!ok) { printf("bench: read error (cold)\r\n"); return; }
+
+    /* WARM: repeated reads should all hit. */
+    {
+        uint64_t t0 = time_us_64();
+        for (i = 0; i < iters && ok; i++)
+            ok = bench_read_region(ctrl, unit, region);
+        warm_us = time_us_64() - t0;
+    }
+    if (!ok) { printf("bench: read error (warm)\r\n"); return; }
+
+    /* BYPASS: cache off, every read goes to the SD. */
+    ndm_bcache_set_bypass(true);
+    {
+        uint64_t t0 = time_us_64();
+        for (i = 0; i < iters && ok; i++)
+            ok = bench_read_region(ctrl, unit, region);
+        byp_us = time_us_64() - t0;
+    }
+    ndm_bcache_set_bypass(false);
+    if (!ok) { printf("bench: read error (bypass)\r\n"); return; }
+
+    {
+        uint64_t warm_per = warm_us / iters;
+        uint64_t byp_per  = byp_us  / iters;
+        uint32_t wm = mbps_x100(region, warm_per);
+        uint32_t bm = mbps_x100(region, byp_per);
+        uint32_t cm = mbps_x100(region, cold_us);
+        uint32_t sx = (warm_per == 0) ? 0u
+                      : (uint32_t)((byp_per * 100u) / warm_per);   /* speedup x100 */
+        uint32_t hits = 0, misses = 0;
+        ndm_bcache_reset_stats();  /* leave counters clean (bench already reset) */
+        (void)hits; (void)misses;
+
+        printf("  cold   (miss->SD)  : %llu us         %u.%02u MB/s\r\n",
+               (unsigned long long)cold_us, cm / 100u, cm % 100u);
+        printf("  warm   (cache hit) : %llu us/pass    %u.%02u MB/s\r\n",
+               (unsigned long long)warm_per, wm / 100u, wm % 100u);
+        printf("  bypass (SD each)   : %llu us/pass    %u.%02u MB/s\r\n",
+               (unsigned long long)byp_per, bm / 100u, bm % 100u);
+        printf("  speedup warm vs bypass: %u.%02ux\r\n", sx / 100u, sx % 100u);
+    }
+}
+
 /* The DOS mode table. `help` in commands.c walks whatever table is active,
  * so this needs no help implementation of its own. */
 static const command DOS_COMMANDS[] = {
@@ -713,6 +838,7 @@ static const command DOS_COMMANDS[] = {
     { "mkfs",   "create a blank ND image <fat> <tmpl>", handle_mkfs },
 #endif
     { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed },
+    { "bench",  "block-cache read A/B: bench [ctrl] [unit] [kb] [iters]", dos_bench },
     { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg },
     { "exit",   "unmount and leave dos mode",         dos_exit    },
 };
