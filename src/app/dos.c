@@ -10,7 +10,9 @@
 
 #include "pico/stdlib.h"
 
-#include "pico/time.h"    /* time_us_64 - bench timing */
+#include "pico/time.h"    /* time_us_64 - bench/soak timing */
+#include "FreeRTOS.h"     /* vTaskDelay - yield during the long soak loop */
+#include "task.h"
 
 #include "ff.h"
 #include "sd_spi.h"
@@ -819,6 +821,255 @@ static void dos_bench(const char *args)
     }
 }
 
+/* --- integrity: CRC32 + the cache read/write soak ---------------------- */
+
+/* Standard reflected CRC-32 (poly 0xEDB88320), streaming. Caller seeds with
+ * 0xFFFFFFFF and finalises with ^0xFFFFFFFF. */
+static uint32_t crc32_buf(uint32_t crc, const uint8_t *d, uint32_t n)
+{
+    uint32_t i;
+    int k;
+    for (i = 0; i < n; i++)
+    {
+        crc ^= d[i];
+        for (k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
+    }
+    return crc;
+}
+
+/* Soak scratch geometry: a small, RESTORED window we are allowed to churn. */
+#define SOAK_SECTOR          2048u
+#define SOAK_SCRATCH_SECTORS 16u                    /* 32 KiB churned + restored */
+static uint8_t g_soak_save[SOAK_SCRATCH_SECTORS * SOAK_SECTOR];
+static uint8_t g_soak_a[SOAK_SECTOR];
+static uint8_t g_soak_b[SOAK_SECTOR];
+
+/* Deterministic page content for (sector, generation) - reproducible with no
+ * shadow buffer, so a read-back can be checked against the exact bytes written. */
+static void soak_fill(uint8_t *page, unsigned sector, unsigned gen)
+{
+    uint32_t k;
+    for (k = 0; k < SOAK_SECTOR; k++)
+        page[k] = (uint8_t)(sector * 13u + gen * 7u + k);
+}
+
+/* CRC32 the WHOLE attached image via the RAW media path (bypasses the cache, so
+ * it reflects what is actually on the SD). Yields periodically so the 10-min
+ * soak's long CRC passes never stall USB. @return false on a read error. */
+static bool media_crc(unsigned ctrl, unsigned unit, uint32_t size, uint32_t *out)
+{
+    uint32_t crc = 0xFFFFFFFFu, off = 0, chunks = 0;
+    while (off < size)
+    {
+        uint32_t n = (size - off < SOAK_SECTOR) ? (size - off) : SOAK_SECTOR;
+        if (!ndm_media_read((ndm_ctrl)ctrl, (uint8_t)unit, off, g_soak_a, n))
+            return false;
+        crc = crc32_buf(crc, g_soak_a, n);
+        off += n;
+        if ((++chunks & 255u) == 0)
+            vTaskDelay(1);                          /* keep core 0 + USB alive */
+    }
+    *out = crc ^ 0xFFFFFFFFu;
+    return true;
+}
+
+/* `crc <file>` - CRC32 + size of any FAT file, for before/after validation. */
+static void dos_crc(const char *args)
+{
+    FIL      f;
+    uint32_t crc = 0xFFFFFFFFu;
+    uint64_t total = 0;
+    UINT     br;
+
+    if (args == NULL || *args == '\0') { printf("usage: crc <file>\r\n"); return; }
+    if (ndm_fs_mount() != FR_OK) { printf("crc: no card\r\n"); return; }
+    if (f_open(&f, args, FA_READ) != FR_OK)
+    {
+        ndm_fs_unmount();
+        printf("crc: cannot open %s (open elsewhere? path?)\r\n", args);
+        return;
+    }
+    for (;;)
+    {
+        if (f_read(&f, g_speedbuf, SPEED_BUF, &br) != FR_OK || br == 0)
+            break;
+        crc = crc32_buf(crc, g_speedbuf, br);
+        total += br;
+    }
+    f_close(&f);
+    ndm_fs_unmount();
+    printf("crc: %s  %llu bytes  CRC32=%08lx\r\n",
+           args, (unsigned long long)total, (unsigned long)(crc ^ 0xFFFFFFFFu));
+}
+
+/* `soak [minutes] [ctrl] [unit]` - hammer the block-cache READ+WRITE path and
+ * PROVE the image is not corrupted:
+ *   - baseline CRC32 of the whole image (raw SD),
+ *   - churn a small restored scratch window: each write is read back (cache
+ *     coherency) and, periodically, re-read after a cache invalidate (durability
+ *     - the bytes really reached the SD),
+ *   - stress eviction by reading random sectors across the WHOLE image twice and
+ *     asserting the two reads agree (a corrupted line would differ),
+ *   - restore the scratch window and re-CRC: final CRC == baseline CRC proves the
+ *     file ends BYTE-IDENTICAL (no mangling, writes stayed contained).
+ * Runs standalone (the cache is single-core-task by contract). Any key aborts. */
+static void dos_soak(const char *args)
+{
+    unsigned minutes = 10, ctrl = NDM_CTRL_SMD, unit = 0, i;
+    uint32_t size, base, base_crc = 0, fin_crc = 0, filesectors;
+    uint32_t ops = 0, writes = 0, reads = 0, mism = 0, durfail = 0, consfail = 0;
+    uint8_t  gen[SOAK_SCRATCH_SECTORS];
+    uint64_t seed, deadline, nexthb;
+    bool     fatal = false;
+
+    if (args != NULL)
+    {
+        char *p = (char *)args, *end; unsigned long v;
+        v = strtoul(p, &end, 0); if (end != p) { minutes = (unsigned)v; p = end; }
+        v = strtoul(p, &end, 0); if (end != p) { ctrl    = (unsigned)v; p = end; }
+        v = strtoul(p, &end, 0); if (end != p) { unit    = (unsigned)v; p = end; }
+    }
+    if (minutes == 0) minutes = 1;
+    if (ctrl >= NDM_CTRL_COUNT) ctrl = NDM_CTRL_SMD;
+
+    if (!ndm_media_present((ndm_ctrl)ctrl, (uint8_t)unit))
+    { printf("soak: no media on ctrl %u unit %u\r\n", ctrl, unit); return; }
+    if (!ndm_media_writable((ndm_ctrl)ctrl, (uint8_t)unit))
+    { printf("soak: media not writable (active/read-only)\r\n"); return; }
+
+    size = ndm_media_size((ndm_ctrl)ctrl, (uint8_t)unit);
+    if (size < SOAK_SCRATCH_SECTORS * SOAK_SECTOR * 2u)
+    { printf("soak: media too small\r\n"); return; }
+    filesectors = size / SOAK_SECTOR;
+
+    /* Scratch window: sector-aligned, near the middle, clear of page 0. */
+    base = (size / 2u) & ~(SOAK_SECTOR - 1u);
+    if (base + SOAK_SCRATCH_SECTORS * SOAK_SECTOR > size)
+        base = (size - SOAK_SCRATCH_SECTORS * SOAK_SECTOR) & ~(SOAK_SECTOR - 1u);
+
+    printf("soak: ctrl %u unit %u  %u min  image %u KB  scratch @%u KB (%u KiB)\r\n",
+           ctrl, unit, minutes, size / 1024u, base / 1024u,
+           (SOAK_SCRATCH_SECTORS * SOAK_SECTOR) / 1024u);
+    printf("soak: computing baseline CRC (raw SD scan)...\r\n");
+    if (!media_crc(ctrl, unit, size, &base_crc))
+    { printf("soak: baseline CRC read error\r\n"); return; }
+    printf("soak: baseline CRC=%08lx\r\n", (unsigned long)base_crc);
+
+    /* Save the original scratch bytes so we can restore the file exactly. */
+    for (i = 0; i < SOAK_SCRATCH_SECTORS; i++)
+        if (!ndm_media_read((ndm_ctrl)ctrl, (uint8_t)unit,
+                            base + i * SOAK_SECTOR,
+                            &g_soak_save[i * SOAK_SECTOR], SOAK_SECTOR))
+        { printf("soak: could not snapshot scratch\r\n"); return; }
+
+    /* Establish a known scratch state (generation 0). */
+    for (i = 0; i < SOAK_SCRATCH_SECTORS; i++)
+    {
+        gen[i] = 0;
+        soak_fill(g_soak_a, i, 0);
+        if (!ndm_bcache_write(ctrl, unit, base + i * SOAK_SECTOR, g_soak_a, SOAK_SECTOR))
+        { printf("soak: scratch init write failed\r\n"); fatal = true; break; }
+    }
+
+    seed     = time_us_64() | 1u;
+    deadline = time_us_64() + (uint64_t)minutes * 60u * 1000000u;
+    nexthb   = time_us_64() + 20u * 1000000u;
+    printf("soak: running... (any key aborts)\r\n");
+
+    while (!fatal && time_us_64() < deadline)
+    {
+        unsigned  s;
+        uint32_t  fs;
+
+        /* WRITE a scratch sector, then read it back and compare (coherency). */
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        s = (unsigned)((seed >> 33) % SOAK_SCRATCH_SECTORS);
+        gen[s]++;
+        soak_fill(g_soak_a, s, gen[s]);
+        if (!ndm_bcache_write(ctrl, unit, base + s * SOAK_SECTOR, g_soak_a, SOAK_SECTOR))
+        { printf("soak: WRITE FAIL sector %u\r\n", s); fatal = true; break; }
+        writes++;
+        if (!ndm_bcache_read(ctrl, unit, base + s * SOAK_SECTOR, g_soak_b, SOAK_SECTOR))
+        { printf("soak: READ FAIL sector %u\r\n", s); fatal = true; break; }
+        reads++;
+        if (memcmp(g_soak_a, g_soak_b, SOAK_SECTOR) != 0)
+        { if (++mism <= 3) printf("soak: MISMATCH read-back sector %u gen %u\r\n", s, gen[s]); }
+
+        /* EVICTION stress: two reads of a random image sector must agree. */
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        fs = (uint32_t)((seed >> 33) % filesectors);
+        if (ndm_bcache_read(ctrl, unit, fs * SOAK_SECTOR, g_soak_a, SOAK_SECTOR) &&
+            ndm_bcache_read(ctrl, unit, fs * SOAK_SECTOR, g_soak_b, SOAK_SECTOR))
+        {
+            reads += 2;
+            if (memcmp(g_soak_a, g_soak_b, SOAK_SECTOR) != 0)
+            { if (++consfail <= 3) printf("soak: CONSISTENCY FAIL sector %lu\r\n", (unsigned long)fs); }
+        }
+
+        /* DURABILITY: every 64 ops, invalidate then re-read from fresh SD. */
+        if ((ops & 63u) == 0)
+        {
+            ndm_bcache_invalidate((uint8_t)ctrl, (uint8_t)unit);
+            soak_fill(g_soak_a, s, gen[s]);
+            if (ndm_bcache_read(ctrl, unit, base + s * SOAK_SECTOR, g_soak_b, SOAK_SECTOR) &&
+                memcmp(g_soak_a, g_soak_b, SOAK_SECTOR) != 0)
+            { if (++durfail <= 3) printf("soak: DURABILITY FAIL sector %u\r\n", s); }
+        }
+
+        ops++;
+        if ((ops & 15u) == 0)
+            vTaskDelay(1);                      /* let other core-0 tasks + USB run */
+
+        if (time_us_64() >= nexthb)
+        {
+            uint64_t now = time_us_64();
+            uint32_t rem = (now >= deadline) ? 0u
+                                             : (uint32_t)((deadline - now) / 1000000u);
+            printf("soak: %us left  ops=%lu w=%lu r=%lu  mism=%lu dur=%lu cons=%lu\r\n",
+                   rem, (unsigned long)ops, (unsigned long)writes, (unsigned long)reads,
+                   (unsigned long)mism, (unsigned long)durfail, (unsigned long)consfail);
+            nexthb += 20u * 1000000u;
+        }
+        if (getchar_timeout_us(0) != PICO_ERROR_TIMEOUT)
+        { printf("soak: aborted by key\r\n"); break; }
+    }
+
+    /* Final scratch state must survive a cold re-read (durability of last write). */
+    ndm_bcache_invalidate((uint8_t)ctrl, (uint8_t)unit);
+    for (i = 0; i < SOAK_SCRATCH_SECTORS; i++)
+    {
+        soak_fill(g_soak_a, i, gen[i]);
+        if (!ndm_bcache_read(ctrl, unit, base + i * SOAK_SECTOR, g_soak_b, SOAK_SECTOR) ||
+            memcmp(g_soak_a, g_soak_b, SOAK_SECTOR) != 0)
+            durfail++;
+    }
+
+    /* RESTORE the original bytes so the image ends exactly as it started. */
+    for (i = 0; i < SOAK_SCRATCH_SECTORS; i++)
+        if (!ndm_bcache_write(ctrl, unit, base + i * SOAK_SECTOR,
+                              &g_soak_save[i * SOAK_SECTOR], SOAK_SECTOR))
+            printf("soak: RESTORE FAIL sector %u (image may differ!)\r\n", i);
+    ndm_bcache_invalidate((uint8_t)ctrl, (uint8_t)unit);
+
+    printf("soak: computing final CRC...\r\n");
+    if (!media_crc(ctrl, unit, size, &fin_crc))
+        printf("soak: final CRC read error\r\n");
+
+    {
+        bool crcok = (fin_crc == base_crc);
+        bool pass  = !fatal && mism == 0 && durfail == 0 && consfail == 0 && crcok;
+        printf("soak: DONE  ops=%lu writes=%lu reads=%lu\r\n",
+               (unsigned long)ops, (unsigned long)writes, (unsigned long)reads);
+        printf("soak: mismatch=%lu durability_fail=%lu consistency_fail=%lu\r\n",
+               (unsigned long)mism, (unsigned long)durfail, (unsigned long)consfail);
+        printf("soak: CRC baseline=%08lx final=%08lx  %s\r\n",
+               (unsigned long)base_crc, (unsigned long)fin_crc,
+               crcok ? "MATCH (file byte-identical)" : "*** DIFFER - FILE CHANGED ***");
+        printf("soak: VERDICT=%s\r\n", pass ? "PASS" : "FAIL");
+    }
+}
+
 /* The DOS mode table. `help` in commands.c walks whatever table is active,
  * so this needs no help implementation of its own. */
 static const command DOS_COMMANDS[] = {
@@ -837,9 +1088,12 @@ static const command DOS_COMMANDS[] = {
     { "ndfs",   "open an ND filesystem image <file>",  handle_ndfs },
     { "mkfs",   "create a blank ND image <fat> <tmpl>", handle_mkfs },
 #endif
-    { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed },
-    { "bench",  "block-cache read A/B: bench [ctrl] [unit] [kb] [iters]", dos_bench },
-    { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg },
+    { "speed",  "throughput test: write+read IO.DAT [MB]", dos_speed, true },
+    { "bench",  "block-cache read A/B: bench [ctrl] [unit] [kb] [iters]", dos_bench, true },
+    { "crc",    "CRC32 + size of a file: crc <file>",             dos_crc,  true },
+    { "soak",   "cache R/W integrity soak: soak [min] [ctrl] [unit]", dos_soak, true },
+    { "dbg",    "raw dump of root dir sectors (diagnostic)", dos_dbg,   true },
+    { "advanced","show/hide diagnostic commands: advanced on|off", handle_advanced },
     { "exit",   "unmount and leave dos mode",         dos_exit    },
 };
 

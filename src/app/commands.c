@@ -75,15 +75,16 @@ static void handle_led(const char *args);
  * array, so the help text physically cannot drift from what is implemented. */
 static const command ROOT_COMMANDS[] = {
     { "help",  "this list",                                      handle_help  },
-    { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handle_chip  },
-    { "build", "build number, modules, compile time",           handle_build },
+    { "advanced", "show/hide diagnostic commands: advanced on|off", handle_advanced },
+    { "chip",  "RP2350 stepping, E9 status, clocks, SDK, build", handle_chip,  true },
+    { "build", "build number, modules, compile time",           handle_build, true },
     { "info",  "firmware + FreeRTOS heap/version info",          handle_info  },
-    { "task",  "list FreeRTOS tasks (core 0 only)",              handle_task  },
+    { "task",  "list FreeRTOS tasks (core 0 only)",              handle_task,  true },
     { "date",    "show current date (set with settime)",         handle_date    },
     { "time",    "show current time (set with settime)",         handle_time    },
     { "settime", "set the clock: settime YYYY-MM-DD HH:MM:SS",   handle_set_time },
 #if NDM_ENABLE_DEBUG
-    { "debug",   "enter bus debug mode (filter/state/dump)",     handle_debug },
+    { "debug",   "enter bus debug mode (filter/state/dump)",     handle_debug, true },
 #endif
 #if NDM_ENABLE_DOS
     /* The ONE place a build option touches the table. This is the "small
@@ -95,8 +96,8 @@ static const command ROOT_COMMANDS[] = {
     { "floppy","swap floppy images (list/attach/eject)",         handle_floppy },
 #endif
 #if NDM_ENABLE_BUSSIM
-    { "connect","attach console to a terminal line: connect <n>", handle_connect },
-    { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard },
+    { "connect","attach console to a terminal line: connect <n>", handle_connect, true },
+    { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard, true },
 #endif
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
@@ -135,6 +136,32 @@ bool console_in_mode(void)
     return (g_tbl != ROOT_COMMANDS);
 }
 
+/* Advanced/diagnostic mode: OFF by default so a normal user sees only the
+ * everyday commands. `advanced on` reveals + enables the dev/diagnostic ones
+ * (chip/build/task/debug/guard/connect at root; speed/bench/crc/soak/dbg in dos).
+ * Session-only: a reset returns to the safe default. */
+static bool g_advanced = false;
+
+void handle_advanced(const char *args)
+{
+    if (args != NULL && strcasecmp(args, "on") == 0)
+    {
+        g_advanced = true;
+        printf("advanced mode ON - diagnostic/dev commands are now shown by "
+               "'help' and runnable.\r\n");
+    }
+    else if (args != NULL && strcasecmp(args, "off") == 0)
+    {
+        g_advanced = false;
+        printf("advanced mode off.\r\n");
+    }
+    else
+    {
+        printf("advanced mode is %s   (usage: advanced on|off)\r\n",
+               g_advanced ? "ON" : "off");
+    }
+}
+
 void handle_help(const char *args)
 {
     (void)args;
@@ -146,13 +173,17 @@ void handle_help(const char *args)
     /* Walks the ACTIVE table - so `help` inside dos mode lists dos commands,
      * with no second help implementation to keep in sync. A NULL helpText marks
      * a HIDDEN row (an alias): still dispatchable by name, but kept out of the
-     * listing so aliases don't clutter help. */
+     * listing. Advanced (diagnostic/dev) rows are hidden until `advanced on`. */
     for (size_t i = 0; i < g_count; i++)
     {
         if (g_tbl[i].helpText == NULL)
             continue;
+        if (g_tbl[i].advanced && !g_advanced)
+            continue;
         printf("  %-8s %s\r\n", g_tbl[i].name, g_tbl[i].helpText);
     }
+    if (!g_advanced)
+        printf("  (diagnostic commands hidden - 'advanced on' to show them)\r\n");
 
     printf("\r\n");
 }
@@ -406,6 +437,14 @@ void process_command(char *input)
     {
         if (strcasecmp(name, g_tbl[i].name) == 0)
         {
+            /* Diagnostic/dev commands are refused until `advanced on` - so a
+             * normal user cannot trip one even by typing its (hidden) name. */
+            if (g_tbl[i].advanced && !g_advanced)
+            {
+                printf("'%s' is an advanced command - run 'advanced on' first\r\n",
+                       name);
+                return;
+            }
             g_tbl[i].handler(args);
             return;
         }

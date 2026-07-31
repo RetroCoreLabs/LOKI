@@ -33,6 +33,8 @@ typedef struct command
     const char    *name;      /**< what the user types                      */
     const char    *helpText;  /**< one line shown by `help`; NULL = hidden alias */
     command_handler handler;   /**< invoked with the argument tail           */
+    bool           advanced;  /**< diagnostic/dev command: hidden + refused    */
+                              /**< unless `advanced on` (default false)        */
 } command;
 
 /** Parse one input line and dispatch against the ACTIVE table. */
@@ -57,6 +59,9 @@ bool console_in_mode(void);
 
 /* Root handlers. `chip` is in chipinfo.c, `dos` in dos.c. */
 void handle_help(const char *args);
+/** `advanced on|off` - toggle visibility+use of diagnostic/dev commands. Shared
+ *  by the root and dos tables (the global flag lives in commands.c). */
+void handle_advanced(const char *args);
 void handle_info(const char *args);
 void handle_task(const char *args);
 void handle_reset(const char *args);
