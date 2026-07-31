@@ -112,7 +112,7 @@ capture is proven. The former bring-up rungs are now **compile-time stages** of 
 
 | Stage (flag) | Proves |
 |---|---|
-| default (bus off) | LED + USB CDC + FreeRTOS boots. **Prints the RP2350 chip stepping** (see E9 below); console/`dos`/`date`/`debug` |
+| default (bus off) | LED + USB CDC + FreeRTOS boots. **Prints the RP2350 chip stepping** (see E9 below); console/`dos`/`date`/`debug`/`led`. The on-board LED runs a keepalive-vs-disk-I/O-activity machine (`led auto\|keepalive\|io\|on\|off`); `debug`'s `iolog` traces disk block ops to `/log.txt` or the console — see the debug-logger doc |
 | gpio-walk | latch `/OE` `/LE` strobes, on a scope |
 | sniff | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
 | full bus | device cores: IOX + IDENT + interrupt on the real bus |
@@ -124,6 +124,7 @@ capture is proven. The former bring-up rungs are now **compile-time stages** of 
 | [`docs/design/CONTROLLER-DESIGN.md`](docs/design/) | architecture, pin map, PIO, timing, power (5,300 lines) |
 | [`docs/design/ND-100-BUS-C-CONNECTOR.md`](docs/design/) | ND-BUS C connector: 60 signals, protocols, daisy chains |
 | [`docs/design/SCHEMATIC-CAPTURE.md`](docs/design/) | every pin, every net, verified LCSC part numbers |
+| [`docs/design/BUS-DEBUG-LOGGER.md`](docs/design/) | `debug`/`dash` logger, `/log.txt` sink, timekeeping, the `iolog` disk-op trace, and the on-board LED activity machine |
 | [`docs/olimex/`](docs/olimex/) | BB48 user manual, pinout, schematic, BOM; RP2350 + Pico 2 datasheets |
 | [`docs/design/TANG-LATCH-EMULATION.md`](docs/design/) | Tang Nano 20K bring-up rig: emulated latch layer + simPico plan, and the physical seam |
 | [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and Gowin build notes — generated from the dupont wiring map |

@@ -1,6 +1,11 @@
 # NDModulE — Bus Debug Logger & Timekeeping (design)
 
-**Status: DESIGN / for approval (2026-07-18). No code written yet.**
+**Status: PARTLY IMPLEMENTED. §1–12 are the original design (2026-07-18); §13b, §17 and
+the "IMPLEMENTED" call-outs record what has since shipped.** Built and live on the board:
+the core-1→core-0 event pipe (`src/dbg/ndm_dbg.c`), the `debug` stream + `dash` dashboard,
+the FAT `/log.txt` PSRAM-cached sink, timekeeping (`date`/`time`/`settime`), the `iolog`
+disk-op trace (§13b), and the on-board LED machine (§17). Still design-only: the ESP32
+clock-sync hook (§9) and `log.txt` rotation (§10 open decision).
 Author target: the `debug` / `debugw` console features + the core-1→core-0 event pipe +
 FAT `log.txt` sink + on-chip timekeeping, with a future ESP32-over-SPI clock-sync hook.
 
@@ -420,6 +425,65 @@ shippable/flashable now.
 
 ---
 
+## 13b. Disk-I/O activity trace — `iolog` (IMPLEMENTED 2026-07-30/31)
+
+A focused trace built ON TOP of the pipe above: **one line per resolved disk block
+op** (floppy / SMD read or write), separate from the full bus stream. Grew out of
+"I want to see which sectors get read/written", and now also drives the on-board
+activity LED (§17).
+
+**The event.** A new message type `NDM_MSG_IO_OP` (appended after `NDM_MSG_MARK` —
+never renumber) carries a resolved op in the 32-bit payload:
+
+```
+payload = lba(bits 11-31, 21 bits) | words(bits 0-10, 11 bits)
+dev_type = ndm_dev_class (FLOPPY/SMD/…)   dev_unit = drive
+flags: NDM_F_WRITE = write op   NDM_F_ERROR = the op failed
+```
+
+Rendered (ndm_dbg_fmt.c) as e.g. `SMD /0  IO  RD lba=1234 n=512w`. Packing limits
+(documented in `ndm_dbg.h`): LBA ≤ 2²¹−1 sectors (2 GiB at 1 KiB/sector — covers the
+825 MB SMD with margin), words ≤ 2047 (one storage chunk ≤ one ND page = 1024 words).
+A transfer larger than one chunk emits one row **per chunk** — each row is exactly one
+SD/FatFs block op, which is what the bridge actually performs.
+
+**Where it is emitted — NOT core 1.** Unlike the bus events, `IO_OP` is emitted from
+**core 0**, inside `nd_core1_bridge_service()` — the single funnel every controller's
+SD I/O crosses (see `src/bus/nd_core1_bridge.c`). So it costs the core-1 8 µs bus
+deadline **nothing**, needs no core-1 emit, and touches **no** NDDeviceCore file
+(the nd-120 equivalence gate is unaffected). The bridge sees only a *byte position*
+(block size is "the driver's business", `nd_storage.h`), so the LBA is reconstructed
+per controller from the drivers' own rules — SMD = 1024 B/sector (`nd_smd.c`
+`ND_SMD_SECTOR_BYTES`); floppy = 512 vs 1024 by image size, matching
+`nd_floppy_dma.c read_format_bits()` — cited so they cannot drift.
+
+**Two independent sinks, sharing `/log.txt`:**
+
+| Command | Sink | Notes |
+|---|---|---|
+| `iolog on` / `off` | **file** `/log.txt` (PSRAM-cached, §10) | independent of the full `log` — captures ONLY the op rows, none of the bus firehose. `g_dbg_active` follows the full-trace intent only, so `iolog` alone does not wake the core-1 bus-event macro. |
+| `iolog con on` / `off` | **console** (USB-CDC), live | idle-drained, CDC-gated ring (below). `blink`-free — no keepalive interference. |
+| `iolog` | — | status: file/console state + rows dropped to a full ring |
+
+The file is opened when EITHER intent goes on and closed only when BOTH are off.
+
+**Console echo = idle-drained, CDC-gated, bounded ring (no stall, bounded memory).**
+The consumer task never prints the row itself (printing there could block on a busy
+CDC). Instead it drops the `ndm_msg` into a fixed **64-entry SPSC ring** (~1.5 KB,
+allocated once). A dedicated **lowest-priority** drain task (`ioecho_task`,
+`tskIDLE_PRIORITY`, pinned core 0) prints a row **only** when core 0 is otherwise
+idle AND USB-CDC is connected with room for the whole line
+(`tud_cdc_connected()` + `tud_cdc_write_available()`). If CDC is busy/absent the row
+**waits** in the ring — no blocking, no priority inversion of the interactive console.
+The **only** place a row is ever dropped is a full ring (producer `try_add` fails,
+counted and shown in `iolog` status) — so memory stays flat no matter how hard the
+disks are hammered. (Adds `pico_stdio_usb` to `ndmodule_core` so the CDC-ready calls
+resolve; the executable already enabled USB stdio, this only exposes the headers.)
+
+Both sinks were verified live on the Olimex: correct controller/unit/LBA/count,
+CHS→LBA linear per cylinder, the write/read-back round-trip visible as `WR lba=N`
+then `RD lba=N`, and a 12-op burst drained in order with the console never stalling.
+
 ## 14. What this does NOT change
 - NDDeviceCore stays pico-sdk-free (logger lives in NDModulE `src/dbg/`). The `ndm_dev_class` enum is
   NDModulE-side; NDDeviceCore does not learn about logging or device classes.
@@ -435,3 +499,28 @@ shippable/flashable now.
 - The former bring-up rungs (blink / gpio-walk / sniff / full-bus) become **compile-time stages**, not
   separate programs; the bus stage defaults **off** so a default build touches no bus pin — the same
   safety the ladder gave, expressed as a flag.
+
+---
+
+## 17. On-board LED — keepalive / I/O-activity machine (IMPLEMENTED 2026-07-31)
+
+The single user LED (GPIO25, "User_Led" per the BB48R manual, `PICO_DEFAULT_LED_PIN`)
+is no longer a fixed 500 ms blink. `src/app/ndm_led.c` runs a small state machine on a
+low-priority core-0 task and is controlled by the root `led` command:
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | Steady **keepalive** blink (500 ms) until the FIRST disk block op, then **I/O-activity** indication — LED lit ~120 ms per read/write, each op EXTENDING the lit window so heavy I/O reads near-solid and a lone op is a clear flash. Falls back to keepalive after **30 s** with no I/O. A reset always starts in keepalive. |
+| `keepalive` (alias `blink`) | force the steady heartbeat |
+| `io` | force pure I/O-activity indication |
+| `on` / `off` | force solid on / off |
+
+Bare `led` prints the mode and whether it is presently showing I/O. The mode is **not
+persisted** — a reset returns to `auto` by design ("fall back to blink on reset").
+
+**The activity signal is the storage bridge's op-counter, not the debug pipe.**
+`nd_core1_bridge_io_count()` is a cheap monotonic count bumped on EVERY block op on
+core 0, independent of `iolog` — so the LED reflects real disk activity whether or not
+any trace is enabled, and the bridge stays ignorant of the LED (the LED module polls
+the counter; the counter does not know about the LED). This is the same core-0 funnel
+that emits `IO_OP` (§13b), so the LED and the `iolog` trace share one source of truth.
