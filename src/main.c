@@ -130,6 +130,7 @@ int main(void)
      * applied for empty units). Safe with no card (all units stay empty). */
     ndm_media_init();
     ndm_media_config_load();
+    ndm_media_cache_arm();   /* PSRAM write-through block cache in front of media */
 #endif
 
 #if NDM_ENABLE_DEBUG

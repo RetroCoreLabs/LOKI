@@ -136,6 +136,12 @@ target_compile_definitions(host_dbg_fmt PRIVATE NDM_ENABLE_DEBUG=1)
 #      level), extracted from nd_busloop.c. Pure C, no shim.
 ndm_host_test(host_intmap test_intmap.c ${SRC_BUS}/nd_intmap.c)
 
+# 2h. The PSRAM write-through block cache (GAP C): LRU, hit/miss, write-through,
+#     per-unit keying, eviction, range-spanning, invalidation - against a RAM
+#     fake backing (no FatFs/PSRAM; the SRAM-fallback pool compiles on the host).
+ndm_host_test(host_blockcache test_blockcache.c ${REPO_ROOT}/src/fs/ndm_blockcache.c)
+target_include_directories(host_blockcache PRIVATE ${REPO_ROOT}/src/fs)
+
 # 3. The device registry + dispatch running the REAL cores. FAT/DEBUG off keeps
 #    the link surface to: the registry, the terminal backend, and two stubbed
 #    RP2350-only seams (host_stubs.c).

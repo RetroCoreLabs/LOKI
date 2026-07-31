@@ -18,6 +18,7 @@
 #include "ndm_fs.h"
 #include "ndm_media.h"
 #include "ndm_media_parse.h"   /* pure config-line parser (host-tested) */
+#include "ndm_blockcache.h"    /* PSRAM write-through block cache (GAP C) */
 
 #define NDM_MEDIA_MAX_UNITS 7          /* max over all controllers (scsi 0-6) */
 #define NDM_CFG_PATH        "/ndm.cfg"
@@ -117,6 +118,10 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
     m->size = (uint32_t)f_size(&m->fil);
     snprintf(m->name, sizeof m->name, "%s", filename);
 
+    /* The media under this (ctrl,unit) just changed - drop any cached lines from
+     * the previous image so a read can't return stale data. */
+    ndm_bcache_invalidate((uint8_t)c, u);
+
     if (persist)
         ndm_media_config_save();
     return true;
@@ -182,6 +187,7 @@ bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit)
     m->active = false;
     m->size   = 0;
     m->name[0] = '\0';
+    ndm_bcache_invalidate((uint8_t)ctrl, unit);   /* drop the ejected image's lines */
     ndm_fs_unmount();                         /* release this image's ref */
     ndm_media_config_save();
     return true;
@@ -230,6 +236,40 @@ uint32_t ndm_media_size(ndm_ctrl ctrl, uint8_t unit)
 {
     media_unit *m = unit_at(ctrl, unit);
     return (m != NULL && m->open) ? m->size : 0;
+}
+
+/* --- PSRAM block-cache backing ----------------------------------------- *
+ * The cache sits BETWEEN the storage bridge and these functions: the bridge
+ * calls ndm_bcache_read/write, which serve from PSRAM and fall through to these
+ * adapters on a miss / for the write-through. The `ctrl` arrives as a uint8_t
+ * (the cache is media-type-agnostic); we cast it back to ndm_ctrl. */
+static bool bcache_be_read(void *ctx, uint8_t c, uint8_t u,
+                           uint32_t pos, uint8_t *buf, uint32_t len)
+{
+    (void)ctx;
+    return ndm_media_read((ndm_ctrl)c, u, pos, buf, len);
+}
+static bool bcache_be_write(void *ctx, uint8_t c, uint8_t u,
+                            uint32_t pos, const uint8_t *buf, uint32_t len)
+{
+    (void)ctx;
+    return ndm_media_write((ndm_ctrl)c, u, pos, buf, len);
+}
+static uint32_t bcache_be_size(void *ctx, uint8_t c, uint8_t u)
+{
+    (void)ctx;
+    return ndm_media_size((ndm_ctrl)c, u);
+}
+
+/* Wire the block cache to this media layer. Call once at boot (after the FAT
+ * layer is up). Safe with no PSRAM (the cache disables to pass-through) and no
+ * card (the backing simply reports absent units). */
+void ndm_media_cache_arm(void)
+{
+    static const ndm_bcache_backing be = {
+        bcache_be_read, bcache_be_write, bcache_be_size, NULL
+    };
+    ndm_bcache_init(&be);
 }
 
 bool ndm_media_present(ndm_ctrl ctrl, uint8_t unit)

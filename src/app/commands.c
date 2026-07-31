@@ -52,6 +52,7 @@ static uint32_t sram_heap_free(void)
 
 #if NDM_ENABLE_FAT
 #include "floppy_cmd.h"       /* `floppy` image-swap sub-shell */
+#include "ndm_blockcache.h"   /* PSRAM block-cache stats in `info` */
 #endif
 
 #if NDM_ENABLE_BUSSIM
@@ -202,6 +203,19 @@ void handle_info(const char *args)
     else
     {
         printf("SD CARD   no card detected (probed over SPI)\r\n");
+    }
+
+    /* PSRAM write-through block cache (GAP C): hit/miss + occupancy. */
+    {
+        uint32_t bh = 0, bm = 0, bu = 0, bt = 0, ops;
+        bool     ben = false, bps = false;
+        ndm_bcache_stats(&bh, &bm, &bu, &bt, &ben, &bps);
+        ops = bh + bm;
+        printf("BCACHE    %s  %u/%u lines in %s  hits=%u misses=%u (%u%% hit)\r\n",
+               ben ? "on" : "off (pass-through)",
+               (unsigned)bu, (unsigned)bt, bps ? "PSRAM" : "SRAM",
+               (unsigned)bh, (unsigned)bm,
+               (unsigned)(ops ? (bh * 100u) / ops : 0u));
     }
 #endif
 

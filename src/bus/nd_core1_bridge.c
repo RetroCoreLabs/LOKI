@@ -25,6 +25,7 @@
 
 #if NDM_ENABLE_FAT
 #include "ndm_media.h"
+#include "ndm_blockcache.h"    /* PSRAM write-through cache in front of the media */
 #endif
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"           /* iolog: emit NDM_MSG_IO_OP per resolved block op */
@@ -271,12 +272,16 @@ void nd_core1_bridge_service(void)
         {
             bridge_stor_rsp r;
             bool ok;
+            /* Go through the PSRAM block cache, not straight to the media: a
+             * resident page serves without touching the SD, and writes are
+             * write-through so durability is unchanged. Same (ctrl,unit,pos,len)
+             * contract as ndm_media_read/write. */
             if (sm.op == ND_STORAGE_READ_BLOCK)
-                ok = ndm_media_read ((ndm_ctrl)sm.ctrl, sm.unit, sm.position,
-                                     sm.buffer, sm.byte_count);
+                ok = ndm_bcache_read (sm.ctrl, sm.unit, sm.position,
+                                      sm.buffer, sm.byte_count);
             else
-                ok = ndm_media_write((ndm_ctrl)sm.ctrl, sm.unit, sm.position,
-                                     sm.buffer, sm.byte_count);
+                ok = ndm_bcache_write(sm.ctrl, sm.unit, sm.position,
+                                      sm.buffer, sm.byte_count);
             r.id = sm.id;
             r.ok = ok ? 1u : 0u;
 

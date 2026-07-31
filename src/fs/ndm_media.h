@@ -77,6 +77,10 @@ uint32_t ndm_media_size (ndm_ctrl ctrl, uint8_t unit);   /* 0 if empty       */
 bool     ndm_media_present (ndm_ctrl ctrl, uint8_t unit);
 bool     ndm_media_readonly(ndm_ctrl ctrl, uint8_t unit);
 
+/** Wire the PSRAM write-through block cache to this media layer. Call once at
+ *  boot after the FAT layer is up (main). Safe with no PSRAM / no card. */
+void     ndm_media_cache_arm(void);
+
 /* --- live / write lock -------------------------------------------------- *
  * A unit is "active" while the core-1 bus loop has bound it to a controller
  * that is serving a running SINTRAN. That OS may hold cached copies of the
