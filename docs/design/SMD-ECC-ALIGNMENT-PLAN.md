@@ -38,6 +38,13 @@ the arbiter.
 ## Phases
 
 ### Phase 0 — TPE ground truth on nd100x  *(prerequisite for all alignment)*
+
+> **DONE — DISC-TEMA understood.** The conformance reference (every FUNCTION test section,
+> bit-level pass conditions, the resolved ISSUE 1/2/3, and the per-implementation gap list)
+> is captured in `docs/design/DISC-TEMA-CONFORMANCE.md`, distilled from ND-830005.3 Chapter 5
+> + the nd100x captured DISC-TEMA run (`deviceSMD.c:1383-1594`). Remaining Phase-0 work is to
+> RUN DISC-TEMA to green on nd100x using that reference.
+
 0.1 Locate the ND SMD/ECC **TPE diagnostic program** image(s) and how to run them on nd100x
     (which test program, which disk image, ALD/boot setup). Candidates: NDInsight, the
     sintran-com mirror, existing nd100x test assets.
@@ -49,6 +56,24 @@ the arbiter.
 0.4 Deliverable: a TPE conformance report + the canonical behavior for every contested bit.
 
 ### Phase 1 — Multi-disk support  *(diagnose first — do not assume where the limit is)*
+
+**Test fixture — boot from floppy, four SMD data disks on units 0-3 (nd100x):**
+- **Boot from FLOPPY** (`nd100x --boot=floppy`) - this loads the TPE Monitor, from which
+  `disc` runs DISC-TEMA. The SMD images are NOT boot devices; they are the **data disks under
+  test**, attached as units 0..3.
+- Attach **four** SMD image files as units 0..3 at startup: `test0.img`, `test1.img`,
+  `test2.img`, `test3.img`.
+- Every run starts from **fresh copies of the known-good baseline `SMD0.IMG`**: before boot,
+  copy `SMD0.IMG` → `test0.img`, `test1.img`, `test2.img`, `test3.img` so all four units begin
+  byte-identical and the test is deterministic / repeatable (never mutate `SMD0.IMG` itself).
+- **Multi-disk test = copy data between units** (e.g. unit 0 → unit 1, then 1 → 2, 2 → 3),
+  then verify: the destination unit matches the source, and the *other* units are untouched.
+  This exercises unit-select routing, per-unit backing, and cross-unit isolation - exactly
+  where the current single-disc limitation is expected to surface.
+- Wire the four images into the nd100x attach command alongside `--boot=floppy` (e.g.
+  `--smd0=test0.img --smd1=test1.img --smd2=test2.img --smd3=test3.img`, or the equivalent
+  attach syntax), boot the floppy, then drive DISC-TEMA and the cross-unit copy.
+
 1.1 Investigate (read-only, full stack) where "only one disc works" actually lives:
     - `nd_smd` per-unit state already exists (`disk_unit_not_ready[4]`, `on_cylinder[4]`,
       `seek_complete_bits`) — is the gap here, or downstream?
