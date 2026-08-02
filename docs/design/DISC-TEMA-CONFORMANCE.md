@@ -82,10 +82,10 @@ apply to **both** together.
 | 2 | On-cylinder (b14) drops at seek start (M4/M7) | **FIX** | **FIX** (set on select/GO) | **FIX** | **FIX** |
 | 3 | Write-Format (M5) oversized wc → timeout b6 | **FIX** | **FIX** (b6 never set) | **FIX** (b6 never set) | **FIX** |
 | 4 | Read-parity → CRC b9; overrun → DMA-chan b11 | verify | **FIX** (b9/b11 enum disabled; M2 stub) | **FIX** (M2/M3 stubs) | verify |
-| 5 | Illegal-load b5 per-operation (not latched); keep active | **FIX** (sticky) | **FIX** (HandleError:1668 clears active; b5 latched) | **FIX** (clears active) | verify |
-| 6 | Seek-error b11 set on illegal block address | verify | **FIX** (seekError never set true) | **FIX** (never set true) | verify |
+| 5 | Illegal-load b5 per-operation (not latched); keep active | **FIX** (sticky) | ✅ done | ✅ done | verify |
+| 6 | Seek-error b11 set on illegal block address | verify | ✅ done | ✅ done | verify |
 | 7 | inclusive-OR b4 includes b7 | **FIX** | correct | correct | verify |
-| 8 | Seek-condition unit field b8-10 = selected unit | ok | **FIX** (line 870 `& 0x03 << 8` precedence bug) | correct (D2) | verify |
+| 8 | Seek-condition unit field b8-10 = selected unit | ok | ✅ done (was line-870 precedence bug) | correct (D2) | verify |
 
 RetroCore-only: status **bits 9/11/12 are commented out of the `StatusBits` enum** (lines
 330-351) so they cannot be set — must be re-enabled before item 4. `nd_smd` is ahead of
