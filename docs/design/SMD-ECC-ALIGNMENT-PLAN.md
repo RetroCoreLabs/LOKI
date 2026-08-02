@@ -148,6 +148,51 @@ drift. Before changing `nd_smd`, check the RetroCore driver so the two stay in l
   controller" resolution ambiguity in `ResolveBootDevice` is not a real concern for this
   usage; no fix needed there now.
 
+## Follow-on — Pico firmware: persistent device configuration
+
+Right now the firmware wires up its devices in code (`src/bus/nd_devices.c` builds the
+default models). Once the controller TYPE actually matters (ECC single-write vs 15 MHz
+two-write), the box needs to REMEMBER a per-machine setup across power cycles instead of
+being recompiled. Save enough to rebuild the whole device set on boot:
+
+- **which controllers are active** (SMD/ECC at 1540, a second at 1550, floppy at 1560, ...);
+- **the controller TYPE per instance** — `ND_SMD_CTRL_ECC_DISC` vs `ND_SMD_CTRL_SMD_15MHZ`
+  (this is the new axis; it decides whether the machine can boot from the SMD image);
+- **the thumbwheel** per controller (0..3 -> base/ident, e.g. 1540/017);
+- **which image file is attached to which drive/unit** — the SD-card path per `[controller]
+  [unit]` slot (e.g. unit0 -> `SMD0.IMG`), plus per-unit read-only / geometry if we keep it.
+
+**Two storage options (pick one; I lean `config.ini` on FAT):**
+
+1. **`config.ini` on the microSD FAT filesystem (RECOMMENDED).** Human-readable and
+   hand-editable on any PC, trivially backed up, and it sits right next to the disk images
+   it references. We already have FatFs (`NDM_ENABLE_FAT`) and a settings module in
+   `src/app/`. A tiny INI parser (no floats, no LINQ-equivalent nonsense — plain C, fixed
+   buffers) reads it at boot; a `config save` console command writes it back. Sketch:
+   ```ini
+   [smd.0]              ; controller instance at thumbwheel 0 (base 1540, ident 017)
+   type      = ecc      ; ecc = single-write (BOOTS) | smd15 = two-write 15 MHz
+   thumbwheel= 0
+   unit0     = SMD0.IMG
+   unit1     = TEST1.IMG
+   unit2     =
+   unit3     =
+   [floppy.0]
+   thumbwheel= 0
+   image     = FLOPPY.IMG
+   ```
+2. **Flash-emulated "EEPROM" (a reserved flash sector).** The RP2350 has no real EEPROM;
+   the pico-sdk pattern is a dedicated flash sector written with `flash_range_program`
+   (guard against the core-1 bus loop during the erase/program — flash ops stall XIP). A
+   small fixed C struct (magic + version + the fields above) is fast and needs no FAT, but
+   it is opaque, easy to brick on a layout change, and can't be edited off-box. Prefer this
+   ONLY if we want config to survive a wiped SD card.
+
+**Scope note:** this is a firmware/UX task, independent of the four-way SMD/ECC conformance
+work above — do it AFTER the controller-type behavior is proven, so what we persist is a
+setting whose meaning is already nailed down. Mirror the field names on the console `config`
+command so `config show` / `config set smd.0.type ecc` and the file stay in lockstep.
+
 ## Open questions to answer before Phase 0
 
 1. Where are the ND SMD/ECC **TPE diagnostic program** images, and the run recipe on nd100x?

@@ -38,25 +38,43 @@ gates `LoadWordCounter` on `hasFlipFlops` (true only for `CONTR_SMD_10MHZ/15MHZ`
 - Tests: `test_mass_autoload_ecc` (real single `+7` boot write → 1024 words at mem 0) and
   `test_15mhz_single_write_is_zero` (default model still needs two writes).
 
-## RTL side (contract for `ND_SMD.v` — nd-120 LLM to implement)
+## RTL side (IMPLEMENTED in `ND_SMD.v` — this SMD/oracle session now owns that file)
 
-Chosen mechanism (Ronny): a **strap input**, not a `define or a per-instance parameter:
+**Implemented as a module PARAMETER, DEFAULT 0 (no flip-flop = the card that boots):**
 
 ```verilog
-module ND_SMD (
-    input wire has_wc_flipflop,   // 1 = 15/10MHz SMD (two-write HI/LO flip-flop)
-    ...                           // 0 = ECC/BIG-DISC (single-write registers)
-);
+module ND_SMD #(
+    ...
+    parameter HAS_WC_FLIPFLOP = 0   // 0 = ECC/BIG-DISC (single-write) - DEFAULT
+) (...);                            // 1 = 15/10MHz SMD (two-write HI/LO flip-flop)
 ```
 
-Contract:
-- `has_wc_flipflop == 1` ⇔ C `has_flipflops == true` (15/10 MHz). `== 0` ⇔ ECC/BIG.
-- The strap governs the **same register set** as the C side: word counter, core address,
-  ECC control (single vs two-write), the matching reads, and core-address bits 16-17 from
-  control-word bits 5-6 when the strap is 0.
-- **Equivalence gate:** drive the strap to match the C core's `nd_smd_set_controller`, and
-  prove agreement for BOTH strap values. RTL is hardware truth; where RTL and C differ, the
+Default is **0 (single-write ECC)** because that is the card that BOOTS the SMD image with
+no define — the mass-storage microcode writes the word counter ONCE with `002000`, which
+loads 1024 only on a single-write card. The 15 MHz two-write card is the **opt-in**: set
+`HAS_WC_FLIPFLOP(1)`. A parameter (not an `input wire`) so the choice is explicit and
+constant-foldable; an unwired input would float to Z and read as 0 anyway.
+
+The three existing flip-flop unit testbenches (`nd_smd_tb`, `nd_smd_iox_tb`, `nd_smd_p2_tb`)
+now pin `.HAS_WC_FLIPFLOP(1)` explicitly — they exercise the two-write HI/LO load/readback.
+A new `nd_smd_ecc_tb` (gate `test-smd-ecc`) covers the default single-write path, including
+the boot primitive (a single `+7` write of `002000` → 1024).
+
+Contract (unchanged in meaning):
+- `HAS_WC_FLIPFLOP == 1` ⇔ C `has_flipflops == true` (15/10 MHz). `== 0` ⇔ ECC/BIG.
+- The strap governs the **same register set** as the C side: word counter (`+7`), core
+  address (`+1`), ECC control (`+7` CWR=1) — single vs two-write; the matching `+0` reads;
+  and core-address bits 16-17 from control-word bits 5-6 when the strap is 0.
+- **Equivalence gate:** set `HAS_WC_FLIPFLOP` to match the C core's `nd_smd_set_controller`,
+  and prove agreement for BOTH values. RTL is hardware truth; where RTL and C differ, the
   RTL wins and the C core is corrected.
+
+**Booting the SMD image needs no edit now** — a plain build defaults to the single-write
+card. `ND120_CORE.v` exposes a top-level `SMD_HAS_FLIPFLOP` (default 0, `-DND120_SMD_15MHZ`
+→ 1) that it passes to the instance. NB: the C firmware side (`src/bus/nd_devices.c`) still
+constructs the default 15 MHz model, so to boot on the RP2350 that instance must call
+`nd_smd_set_controller(..., ND_SMD_CTRL_ECC_DISC)` — deferred (it changes on-hardware
+behavior), see "Not yet done" below.
 
 ## Open point (reconcile via the gate)
 
