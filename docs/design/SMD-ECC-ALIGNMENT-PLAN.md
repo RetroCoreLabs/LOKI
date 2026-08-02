@@ -1,7 +1,10 @@
 # SMD / ECC full-alignment plan (TPE-driven: nd100x → Pico → Verilog)
 
-**Goal:** one canonical behavior for the SMD / ECC disk controller across all three
-implementations, proven by **100 % pass of the ND TPE diagnostic test programs**, plus real
+**Goal:** one canonical behavior for the SMD / ECC disk controller across **four**
+implementations — nd100x oracle (C), **RetroCore driver (C#,
+`E:\Dev\Repos\Ronny\RetroCore\Emulated.HW\ND\CPU\NDBUS\NDBusDiscControllerSMD.cs`)**, the
+Pico `nd_smd` C core, and `ND_SMD.v` (Verilog) — proven by **100 % pass of the ND TPE
+diagnostic test programs**, plus real
 **multi-disk** support (today only single-disc boot works). TPE is the single source of
 truth: run it green on the nd100x oracle first, then use it as the conformance bar for the
 Pico C core (`nd_smd`) and the Verilog (`ND_SMD.v`). Where the emulator/oracle and TPE
@@ -108,9 +111,15 @@ the arbiter.
 | Work | Owner |
 |---|---|
 | `nd_smd` C core, firmware media/bridge, host tests, this plan, the seam doc | me |
+| **RetroCore C# driver (`NDBusDiscControllerSMD.cs`)** — same conformance fixes | me (C# rules: no LINQ/foreach) |
 | Running/reading nd100x TPE; fixing nd100x | me (with your go-ahead) or you |
 | `ND_SMD.v` + the equivalence gate (Phase 3) | nd-120 LLM (I supply the C↔RTL contract) |
 | Provide/point to TPE program images; relay Phase 3 | you |
+
+**Four-way alignment:** `nd_smd` (Pico C) was ported from the RetroCore C# driver and
+cross-checked against nd100x. Any conformance fix must be applied consistently to **both**
+`nd_smd` AND `NDBusDiscControllerSMD.cs` (and mirrored in `ND_SMD.v`), so the four never
+drift. Before changing `nd_smd`, check the RetroCore driver so the two stay in lockstep.
 
 ## Open questions to answer before Phase 0
 

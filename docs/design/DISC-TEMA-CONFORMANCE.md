@@ -63,15 +63,33 @@ only by M7 RTZ)**, b12 isSMD15MHz, b13 ECC correctable, b14 ECC parity, b15 addr
   includes it (correct); nd100x omits b7 from its OR (deviceSMD.c:296-301) — nd100x bug.
 
 ## Conformance gaps to fix (per implementation)
-| # | Behavior | nd100x | nd_smd (Pico) | ND_SMD.v |
-|---|---|---|---|---|
-| 1 | Unit 4-7 → reject + HW-error b7 | **FIX** (drop `&3`) | correct | **FIX** |
-| 2 | On-cylinder (b14) drops at seek start (M4/M7) | **FIX** | **FIX** | **FIX** |
-| 3 | Write-Format (M5) oversized wc → timeout b6 | **FIX** | **FIX** (b6 never set) | **FIX** |
-| 4 | Read-parity → CRC b9; overrun → DMA-chan b11 | verify | **FIX** (M2/M3 stubs) | verify |
-| 5 | Illegal-load b5 per-operation (not latched); keep active | **FIX** | **FIX** (clears active) | verify |
-| 6 | Seek-error b11 set on illegal block address | verify | verify | verify |
-| 7 | inclusive-OR b4 includes b7 | **FIX** | correct | verify |
+
+Four implementations must agree: nd100x (C oracle), **RetroCore C#
+(`NDBusDiscControllerSMD.cs`)**, `nd_smd` (Pico C, ported from RetroCore), `ND_SMD.v`. The
+RetroCore column is mostly **AUDIT** pending a bit-by-bit pass like the nd100x audit.
+Confirmed so far: (a) RetroCore models flip-flops as **four per-register flags**
+(`HAVE_{COREMEMORY,WORDCOUNTRER,MEMORYADDRESS,ECC}_FLIPFLOP`) but sets them **uniformly** per
+controller — all true for SMD 10/15 MHz, all false for ECC/BIG-DISC
+(`UpdateConfigForController`, lines 552-580) — so `nd_smd`'s single `has_flipflops` is
+behaviorally equivalent, no split needed. (b) RetroCore's illegal-load calls `HandleError`
+(line 1035) which clears active (lines 1668-1686), **identical to `nd_smd`** — both need the
+ISSUE-1 keep-active fix. `nd_smd` faithfully mirrors RetroCore (its port source), so fixes
+apply to **both** together.
+
+| # | Behavior | nd100x | RetroCore C# | nd_smd (Pico) | ND_SMD.v |
+|---|---|---|---|---|---|
+| 1 | Unit 4-7 → reject + HW-error b7 | **FIX** (drop `&3`) | correct | correct | **FIX** |
+| 2 | On-cylinder (b14) drops at seek start (M4/M7) | **FIX** | **FIX** (set on select/GO) | **FIX** | **FIX** |
+| 3 | Write-Format (M5) oversized wc → timeout b6 | **FIX** | **FIX** (b6 never set) | **FIX** (b6 never set) | **FIX** |
+| 4 | Read-parity → CRC b9; overrun → DMA-chan b11 | verify | **FIX** (b9/b11 enum disabled; M2 stub) | **FIX** (M2/M3 stubs) | verify |
+| 5 | Illegal-load b5 per-operation (not latched); keep active | **FIX** (sticky) | **FIX** (HandleError:1668 clears active; b5 latched) | **FIX** (clears active) | verify |
+| 6 | Seek-error b11 set on illegal block address | verify | **FIX** (seekError never set true) | **FIX** (never set true) | verify |
+| 7 | inclusive-OR b4 includes b7 | **FIX** | correct | correct | verify |
+| 8 | Seek-condition unit field b8-10 = selected unit | ok | **FIX** (line 870 `& 0x03 << 8` precedence bug) | correct (D2) | verify |
+
+RetroCore-only: status **bits 9/11/12 are commented out of the `StatusBits` enum** (lines
+330-351) so they cannot be set — must be re-enabled before item 4. `nd_smd` is ahead of
+RetroCore on items 1, 7, and 8; RetroCore is ahead of nd100x on item 1.
 
 **Note:** several of these are stubbed device operations (M2 read-parity, M3 compare, M5
 write-format, M8 ECC) that DISC-TEMA's section 5 deliberately exercises — full conformance
