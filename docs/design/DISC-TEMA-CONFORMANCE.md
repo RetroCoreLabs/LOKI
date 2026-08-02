@@ -78,13 +78,17 @@ apply to **both** together.
 
 | # | Behavior | nd100x | RetroCore C# | nd_smd (Pico) | ND_SMD.v |
 |---|---|---|---|---|---|
-| 1 | Unit 4-7 → reject + HW-error b7 | **FIX** (drop `&3`) | correct | correct | **FIX** |
+| 1 | Unit 4-7 → reject + HW-error b7 | ✅ done | correct | correct | **FIX** |
 | 2 | On-cylinder (b14) drops at seek start (M4/M7) | **FIX** | **FIX** (set on select/GO) | **FIX** | **FIX** |
 | 3 | Write-Format (M5) oversized wc → timeout b6 | **FIX** | **FIX** (b6 never set) | **FIX** (b6 never set) | **FIX** |
 | 4 | Read-parity → CRC b9; overrun → DMA-chan b11 | verify | **FIX** (b9/b11 enum disabled; M2 stub) | **FIX** (M2/M3 stubs) | verify |
-| 5 | Illegal-load b5 per-operation (not latched); keep active | **FIX** (sticky) | ✅ done | ✅ done | verify |
-| 6 | Seek-error b11 set on illegal block address | verify | ✅ done | ✅ done | verify |
-| 7 | inclusive-OR b4 includes b7 | **FIX** | correct | correct | verify |
+| 5 | Illegal-load b5 per-operation (not latched); keep active | ✅ done | ✅ done | ✅ done | verify |
+| 6 | Seek-error b11 set on illegal block address | ✅ done | ✅ done | ✅ done | verify |
+| 7 | inclusive-OR b4 includes b7 | ✅ done | correct | correct | verify |
+
+Also fixed in nd100x: the **multi-disk routing bug** (`disks[i].unit` uninitialized → all
+transfers hit unit 0) — units 0-3 now independent. The controller models **4 drives/controller**
+(ND 632; FILSYS-INV max unit 3), the 3-bit control-word field notwithstanding.
 | 8 | Seek-condition unit field b8-10 = selected unit | ok | ✅ done (was line-870 precedence bug) | correct (D2) | verify |
 
 RetroCore-only: status **bits 9/11/12 are commented out of the `StatusBits` enum** (lines
