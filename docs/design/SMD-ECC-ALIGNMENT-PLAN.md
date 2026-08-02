@@ -60,19 +60,35 @@ the arbiter.
 
 ### Phase 1 — Multi-disk support  *(diagnose first — do not assume where the limit is)*
 
+> **DIAGNOSED + nd100x FIXED.** The single-disc limit was **only in nd100x** `deviceSMD.c`:
+> the M0/M1/M2/M3 data transfers passed `selectedDisk->unit`, a `DiskInfo` field never
+> initialized (stayed 0 after memset), so every read/write hit unit 0's file regardless of
+> the selected unit. Fix: initialize `disks[i].unit = i` in `CreateSMDDevice` (build-verified).
+> **Layers `nd_smd`, the storage seam, AND the Pico firmware were already per-unit correct**
+> (`nd_devices.c` one controller instance; `nd_core1_bridge` marshals `req->unit`; `ndm_media`
+> is a `[controller][unit]` table) — the firmware serves four images as-is; nd100x's backend
+> already automounts SMD0-3.IMG per unit. No NDDeviceCore/firmware change needed for this.
+> Remaining Phase-1 work: build the 4-unique-disk cross-unit copy test fixture below and run it.
+
 **Test fixture — boot from floppy, four SMD data disks on units 0-3 (nd100x):**
 - **Boot from FLOPPY** (`nd100x --boot=floppy`) - this loads the TPE Monitor, from which
   `disc` runs DISC-TEMA. The SMD images are NOT boot devices; they are the **data disks under
   test**, attached as units 0..3.
 - Attach **four** SMD image files as units 0..3 at startup: `test0.img`, `test1.img`,
   `test2.img`, `test3.img`.
-- Every run starts from **fresh copies of the known-good baseline `SMD0.IMG`**: before boot,
-  copy `SMD0.IMG` → `test0.img`, `test1.img`, `test2.img`, `test3.img` so all four units begin
-  byte-identical and the test is deterministic / repeatable (never mutate `SMD0.IMG` itself).
+- Every run starts from **fresh working copies** (never mutate a baseline): before boot,
+  copy `SMD0.IMG` → `test0.img`..`test3.img`. **Then make each copy UNIQUELY identifiable** —
+  stamp a per-unit marker into a known reserved sector of each (e.g. sector 0 or a scratch
+  sector holds `"UNIT 0"`.. `"UNIT 3"`, or fill each image with a unit-keyed pattern). Four
+  byte-identical copies would make a write mis-routed to the wrong unit **undetectable** (they
+  all look alike); unique disks let the test prove **which image was actually written** and
+  that the others were left intact.
 - **Multi-disk test = copy data between units** (e.g. unit 0 → unit 1, then 1 → 2, 2 → 3),
-  then verify: the destination unit matches the source, and the *other* units are untouched.
-  This exercises unit-select routing, per-unit backing, and cross-unit isolation - exactly
-  where the current single-disc limitation is expected to surface.
+  then verify at the byte level: the destination unit now holds the SOURCE's marker/content,
+  and every *other* unit still holds its OWN marker (no cross-contamination). This exercises
+  unit-select routing, per-unit backing, and cross-unit isolation - exactly where the current
+  single-disc limitation is expected to surface, and the unique markers pinpoint a wrong-image
+  write immediately.
 - Wire the four images into the nd100x attach command alongside `--boot=floppy` (e.g.
   `--smd0=test0.img --smd1=test1.img --smd2=test2.img --smd3=test3.img`, or the equivalent
   attach syntax), boot the floppy, then drive DISC-TEMA and the cross-unit copy.
