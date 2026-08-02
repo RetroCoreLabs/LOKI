@@ -95,6 +95,24 @@ RetroCore-only: status **bits 9/11/12 are commented out of the `StatusBits` enum
 330-351) so they cannot be set — must be re-enabled before item 4. `nd_smd` is ahead of
 RetroCore on items 1, 7, and 8; RetroCore is ahead of nd100x on item 1.
 
+## Design note — item 2 seek timing (fast, not physical)
+
+The emulated/firmware controller does NOT model the physical drive timing (CDC 976x /
+Fujitsu Eagle: 3600 RPM = 16.67 ms/rev, ~30 ms avg seek, 500 ms seek-timeout). DISC-TEMA
+checks the **state transition**, not the duration: on an M4 initiate-seek / M7 return-to-zero,
+`on-cylinder` (b14) must be **0 while seeking** and return to **1 when positioned** (the
+failures are "b14 remained 1" / "became 1 immediately"). So model a **fast seek**: drop b14
+at seek start, restore it after a short delay/event — long enough that DISC-TEMA's status
+poll observes the 0→1 transition, but no physical timing. Current bug (all impls): b14 is set
+to 1 on unit-select / GO, so it never drops. **Open until the trace:** how DISC-TEMA detects
+completion — does it issue M6 (seek-complete-search, which would set b14=1), poll a fixed
+count, or wait for the seek-complete interrupt? The Verilog LLM's captured DISC-TEMA trace
+will settle that; then implement (drop b14 on M4/M7, restore on the completion event).
+
+Item 3 timeout uses the same "fast, state-not-duration" principle: an oversized M5 word count
+sets timeout (b6); the threshold is ~2×sectors-per-track (one track), exact value from the
+trace. Per-disk transfer max is the manual's 132000 oct (one cylinder, 75 MB) for `maxWordCount`.
+
 **Note:** several of these are stubbed device operations (M2 read-parity, M3 compare, M5
 write-format, M8 ECC) that DISC-TEMA's section 5 deliberately exercises — full conformance
 needs real error injection, not just status bookkeeping. Sequence per the alignment plan:
