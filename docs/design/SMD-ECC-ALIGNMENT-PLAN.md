@@ -137,6 +137,17 @@ cross-checked against nd100x. Any conformance fix must be applied consistently t
 `nd_smd` AND `NDBusDiscControllerSMD.cs` (and mirrored in `ND_SMD.v`), so the four never
 drift. Before changing `nd_smd`, check the RetroCore driver so the two stay in lockstep.
 
+## Follow-on (AFTER SMD/ECC is 100% across all code bases)
+
+- **Winchester (ST506 / "HD") multi-disk support + test.** Winchester is a separate device
+  type (`ResolveDeviceTypeCode` → `"HD"`, distinct from the `"BD"` class that SMD/ECC/HAWK
+  share), so it can be used *together* with an SMD/ECC controller. It needs the same
+  multi-disk routing verification + a cross-unit test, mirroring the SMD work. Deferred until
+  SMD/ECC conformance (DISC-TEMA) is validated 100% on all four implementations.
+- Note: only ONE BD-class controller (SMD *or* ECC) is used at a time, so the "first BD
+  controller" resolution ambiguity in `ResolveBootDevice` is not a real concern for this
+  usage; no fix needed there now.
+
 ## Open questions to answer before Phase 0
 
 1. Where are the ND SMD/ECC **TPE diagnostic program** images, and the run recipe on nd100x?
