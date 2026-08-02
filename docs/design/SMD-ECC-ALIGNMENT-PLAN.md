@@ -1,0 +1,95 @@
+# SMD / ECC full-alignment plan (TPE-driven: nd100x → Pico → Verilog)
+
+**Goal:** one canonical behavior for the SMD / ECC disk controller across all three
+implementations, proven by **100 % pass of the ND TPE diagnostic test programs**, plus real
+**multi-disk** support (today only single-disc boot works). TPE is the single source of
+truth: run it green on the nd100x oracle first, then use it as the conformance bar for the
+Pico C core (`nd_smd`) and the Verilog (`ND_SMD.v`). Where the emulator/oracle and TPE
+disagree, **TPE (real hardware behavior) wins**; where RTL and C disagree, the RTL wins and
+the C core is corrected.
+
+## Why this plan
+
+The register audit (`nd_smd.c` vs nd100x `deviceSMD.c`) found the read paths, flip-flop
+guards, and most bits faithful, but three behavioral divergences with no clean authority:
+
+- **ISSUE 1** — `smd_handle_error` clears active/ready + sets not-ready(13)/off-cyl(14) +
+  interrupts on *every* error; the oracle sets only the one status bit. The TPE log shows
+  illegal-load with **active still set** → nd_smd may be too aggressive.
+- **ISSUE 2** — drive-not-selected: nd_smd sets bit 7 (matches TPE); oracle sets bit 13
+  (unreachable dead code).
+- **ISSUE 3** — units 4-7: nd_smd rejects as "no disk"; oracle wraps `unit & 0x03` (4→0).
+
+These are exactly the questions TPE settles. Rather than guess oracle-vs-log, we make TPE
+the arbiter.
+
+## Current state (done)
+
+- **`nd_smd` (Pico C core):** controller-type dimension added — `nd_smd_controller`
+  {15MHz(default),10MHz,ECC,BIG} + `nd_smd_set_controller` + derived `has_flipflops`.
+  Non-flip-flop (ECC/BIG) loads word counter / core address / ECC control in a single write
+  (the mass-boot single `+7` write), reads full value, core-addr bits 16-17 from ctl bits
+  5-6. Both card-generation discriminators fixed: **seek-condition bit 12** and
+  **ECC-pattern bit 14** now track `has_flipflops`. Boot-contract + discriminator host tests
+  pass; ARM firmware builds. Primary sources: ND-11.013.01A (ECC), ND-11.020.01 (15MHz),
+  nd100x oracle. Seam contract: `docs/design/SMD-CONTROLLER-TYPE-SEAM.md`.
+- **Open (deferred to this plan):** ISSUE 1/2/3 behavioral resolution; multi-disk.
+
+## Phases
+
+### Phase 0 — TPE ground truth on nd100x  *(prerequisite for all alignment)*
+0.1 Locate the ND SMD/ECC **TPE diagnostic program** image(s) and how to run them on nd100x
+    (which test program, which disk image, ALD/boot setup). Candidates: NDInsight, the
+    sintran-com mirror, existing nd100x test assets.
+0.2 Run TPE against the nd100x SMD device in **both** ECC and 15MHz configs; capture
+    pass/fail per area (unit select, addressing, word count, every status/seek/ECC bit,
+    error handling, seek ops, multi-unit).
+0.3 Fix nd100x until **100 % TPE pass on all areas**. Each fix canonicalizes a behavior —
+    in particular the answers to ISSUE 1/2/3 come out of here.
+0.4 Deliverable: a TPE conformance report + the canonical behavior for every contested bit.
+
+### Phase 1 — Multi-disk support  *(diagnose first — do not assume where the limit is)*
+1.1 Investigate (read-only, full stack) where "only one disc works" actually lives:
+    - `nd_smd` per-unit state already exists (`disk_unit_not_ready[4]`, `on_cylinder[4]`,
+      `seek_complete_bits`) — is the gap here, or downstream?
+    - the storage/media backing: one image per unit vs a single shared image?
+    - firmware wiring (`src/bus/nd_devices.c`): one SMD instance / one backing?
+    - unit-select routing through `nd_storage_queue` (does `req->unit` reach distinct media?).
+1.2 Define the model: N controllers × up to 4 units, each unit its own media image (SD
+    file), unit-select routed to the right backing.
+1.3 Implement in `nd_smd` + the firmware media/bridge layer; host tests for multi-unit
+    read/write/seek/select-release and cross-unit isolation. Mirror in nd100x if Phase 0
+    shows it limited there too.
+
+### Phase 2 — Align the Pico C core (`nd_smd`) to TPE ground truth
+2.1 Resolve ISSUE 1/2/3 to Phase 0's canonical answers (e.g. narrow illegal-load to keep
+    active set if TPE requires; keep or change unit 4-7). Update code + the DIVERGENCE
+    comments to match reality.
+2.2 Add TPE-derived host tests (the register-level test sections) so `nd_smd` is pinned by
+    TPE, not only by the oracle.
+2.3 Full host suite green; ARM firmware builds.
+
+### Phase 3 — Align the Verilog (`ND_SMD.v`)  *(nd-120 LLM's lane — I provide the contract)*
+3.1 Add the `has_wc_flipflop` strap (per the seam doc).
+3.2 Bring `ND_SMD.v` to the same TPE-canonical behavior (error bits, unit select,
+    discriminators, single/two-write register loads).
+3.3 Equivalence gate: `nd_smd` C core vs `ND_SMD.v`, both driven through the TPE sections,
+    prove agreement for **both** controller types. RTL wins on any residual disagreement →
+    back-port to the C core.
+3.4 (Stretch) SMD Verilator boot gate: real SINTRAN boots from the SMD image via `ND_SMD.v`.
+
+## Ownership / lanes
+
+| Work | Owner |
+|---|---|
+| `nd_smd` C core, firmware media/bridge, host tests, this plan, the seam doc | me |
+| Running/reading nd100x TPE; fixing nd100x | me (with your go-ahead) or you |
+| `ND_SMD.v` + the equivalence gate (Phase 3) | nd-120 LLM (I supply the C↔RTL contract) |
+| Provide/point to TPE program images; relay Phase 3 | you |
+
+## Open questions to answer before Phase 0
+
+1. Where are the ND SMD/ECC **TPE diagnostic program** images, and the run recipe on nd100x?
+2. Is **nd100x** mine to modify, or yours?
+3. Multi-disk target: how many controllers/units does the board support, and where do the
+   per-unit images come from (SD-card files)?
