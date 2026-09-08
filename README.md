@@ -31,7 +31,7 @@ either. That's what lets the identical `.c` run in Verilator and on the card.
 | Repo | Role |
 |---|---|
 | **NDModulE** (this) | the card: firmware, HALs, KiCad PCB, docs |
-| [NDDeviceCore](https://github.com/HackerCorpLabs/NDDeviceCore) | portable device cores + the seam (submodule at `lib/`) |
+| [NDDeviceCore](https://github.com/RetroCoreLabs/NDDeviceCore) | portable device cores + the seam (submodule at `lib/`) |
 | [nd-120](https://github.com/RonnyA/nd-120) | ND-120 CPU in Verilog + the Verilator gates that prove the cores |
 
 ## The board — Olimex RP2350-PICO2-BB48R

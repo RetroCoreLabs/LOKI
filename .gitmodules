@@ -1,9 +1,9 @@
 [submodule "lib/NDDeviceCore"]
 	path = lib/NDDeviceCore
-	url = https://github.com/HackerCorpLabs/NDDeviceCore.git
+	url = https://github.com/RetroCoreLabs/NDDeviceCore.git
 [submodule "external/FreeRTOS-Kernel"]
 	path = external/FreeRTOS-Kernel
 	url = https://github.com/raspberrypi/FreeRTOS-Kernel.git
 [submodule "lib/norskdata-ndfs"]
 	path = lib/norskdata-ndfs
-	url = https://github.com/HackerCorpLabs/norskdata-ndfs.git
+	url = https://github.com/RetroCoreLabs/norskdata-ndfs.git
