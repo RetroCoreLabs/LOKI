@@ -59,7 +59,7 @@ module nd120_tang20k_rig (
     input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30
 
     // ---- control drives: Pico drives, FPGA reads ---------------------------
-    input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 79
+    input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 31
     input  wire        i_bdry_out,   // /BDRY_OUT   (slave response)      ball 72
     input  wire        i_binput_out, // /BINPUT_OUT ball 71
     input  wire        i_bdap_out,   // /BDAP_OUT   ball 53
@@ -67,7 +67,7 @@ module nd120_tang20k_rig (
 
     // ---- INTERRUPTS are LATCHED, not individual pins -----------------------
     //      BINT10..13 come from the interrupt/config latch below (loaded from DBUS
-    //      on LE_INT), NOT from 4 dedicated ports. Freed balls: 31, 80, 85.
+    //      on LE_INT), NOT from 4 dedicated ports. Freed balls: 79, 80, 85.
     // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
     //      a single-card rig has no downstream slot to test the daisy against;
     //      2 of the freed balls could carry it if wanted. See TANG-RIG-PIN-BUDGET.md.

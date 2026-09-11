@@ -68,14 +68,14 @@ IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE
 // ---- Interrupts: LATCHED via LE_INT - no dedicated pins ------------------------------------
 //      BINT10..13 are NOT wired individually. The Pico writes the 4-bit interrupt mask onto DBUS
 //      and pulses LE_INT (i_le_int, in the latch group above); the FPGA interrupt/config LATCH
-//      holds it and drives the emulated CPU's BINT10..13. Freed spare balls: 31, 80, 85
+//      holds it and drives the emulated CPU's BINT10..13. Freed spare balls: 79, 80, 85 (79 = onboard WS2812 LED)
 //      (ex-BINT11/12/13). DBUS byte layout: PIO-BUS-ARBITER.md 2a (interrupt/config-latch byte).
 //
 //      Daisy (/OE_DAISY_GRANT/_IDENT, PCB Pico GPIO46/47) still not wired - a single-card rig
 //      cannot exercise it, but 2 of the freed balls could carry it if wanted.
 
 // ---- Control drives   (FPGA INPUT  <- Pico drives: BAPR/BDRY/BINPUT/BDAP/BREQ out) ----------
-IO_LOC  "i_bapr_out" 79;          IO_PORT "i_bapr_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BAPR_OUT    Pico GPIO41
+IO_LOC  "i_bapr_out" 31;          IO_PORT "i_bapr_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BAPR_OUT    Pico GPIO41 (moved off ball 79 = onboard WS2812 LED)
 IO_LOC  "i_bdry_out" 72;          IO_PORT "i_bdry_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDRY_OUT    Pico GPIO42
 IO_LOC  "i_binput_out" 71;        IO_PORT "i_binput_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;       // /BINPUT_OUT  Pico GPIO43
 IO_LOC  "i_bdap_out" 53;          IO_PORT "i_bdap_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDAP_OUT    Pico GPIO44
