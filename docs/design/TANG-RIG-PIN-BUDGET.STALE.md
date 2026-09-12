@@ -1,3 +1,11 @@
+>**⚠ STALE (renamed 13-Sep-2026).** This 34-wire pin-budget analysis is
+> **superseded by the final 31-wire latched-interrupt rig.** In the real design the
+> four interrupts are NOT dedicated pins: the Pico writes a 4-bit mask on DBUS and
+> pulses `LE_INT`, so only 31 signal wires are needed and the daisy question below is
+> moot. Kept as the reasoning trail only. Authoritative current wiring:
+> `nd-120/Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md` + `wiredef.json`,
+> and `nd120_tang20k_rig.cst`/`.v` in this folder.
+
 # Tang Nano 20K rig — pin-budget analysis (do NOT silently trim)
 
 **Purpose:** the full ND-120 bus needs **36 signals**; the Tang Nano 20K's 0.1″

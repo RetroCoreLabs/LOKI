@@ -186,7 +186,7 @@ interrupts, and any future latched config.
   drives its identity code (via `SM_LATCH`).
 - **Interrupt setting:** device cores raise `interrupt_bits`; `nd_devices` aggregates;
   C writes the 4-bit mask to the interrupt/config latch (`LE_INT`) — the pin-saving
-  option (see TANG-RIG-PIN-BUDGET.md). Direct BINT pins remain the alternative.
+  option (see TANG-RIG-PIN-BUDGET.STALE.md). Direct BINT pins remain the alternative.
 
 ### Safety without a hardware interlock
 
