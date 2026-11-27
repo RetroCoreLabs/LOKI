@@ -7,7 +7,7 @@ never memory or inference.**
 
 ## Bus protocol (IOX / IDENT / DMA)
 
-All in `E:\Dev\Repos\Ronny\nd-120` (READ-ONLY for this repo's agents — see
+All in [nd-120](https://github.com/RetroCoreLabs/nd-120) (READ-ONLY for this repo's agents — see
 `docs/AGENT-BOUNDARIES.md`):
 
 - `Verilog\ND-BUS-DEVICES\BUS-IF\circuit\ND_BUS_SLAVE.v` — device/slave IOX+IDENT handshake,
@@ -23,25 +23,28 @@ All in `E:\Dev\Repos\Ronny\nd-120` (READ-ONLY for this repo's agents — see
 
 ## Oracle emulators (behavioral reference implementations)
 
-- **nd100x** (C): `E:\Dev\Emulators\ND\nd100x` (same tree in WSL at `~/repos/nd100x`).
+- **nd100x** (C): [nd100x](https://github.com/RetroCoreLabs/nd100x).
   SMD oracle = `src/devices/smd/deviceSMD.c`. This repo's `nd_smd.c` is a faithful port of it —
   when a comment and code disagree, the oracle wins.
-- **RetroCore** (C#): `E:\Dev\Repos\Ronny\RetroCore\...\NDBusDiscControllerSMD.cs`. Second
+- **RetroCore** (C#): RetroCore repo (Azure DevOps, private), `NDBusDiscControllerSMD.cs`. Second
   oracle for SMD/ECC cross-checks.
 
 ## Manuals (OCR'd, with page-level detail)
 
-- `E:\Dev\Ronny\NDInsight\Reference-Manuals\ND-06.016.01_NORD-100_Input_Output_System.md` —
+- [NDInsight `Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md`](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md) —
   THE bus manual (ch III = IOX, IV = IDENT, V = DMA).
-- `E:\Dev\Ronny\NDInsight\Reference-Manuals\Devices\ND-11.013.01A EN ECC Disk Controller.md` —
+- [NDInsight `Reference-Manuals/Devices/ND-11.013.01A EN ECC Disk Controller.md`](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/Devices/ND-11.013.01A%20EN%20ECC%20Disk%20Controller.md) —
   ECC (single-write) SMD controller.
-- `E:\Dev\Ronny\mirror-sintran-com\...\ND-11.020.01 15MHZ SMB CONTROLLER-Gandalf-OCR.pdf` —
+- `ND-11.020.01 15MHZ SMB CONTROLLER-Gandalf-OCR.pdf` (in the local sintran.com mirror, below) —
   15 MHz (flip-flop) SMD controller; has a text layer.
-- DISC-TEMA test program description: ND-830005.3 EN, chapter 5 (in NDInsight).
-- **`E:\Dev\Ronny\mirror-sintran-com`** — a big mirror of sintran.com documentation. When a
+- DISC-TEMA test program description: ND-830005.3 EN, chapter 5 ([NDInsight](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-830005.3%20EN%20Test%20Program%20Description%20for%20ND-100-110.md)).
+- **The local `mirror-sintran-com` folder** (not a git repo, not on GitHub) — a big mirror of sintran.com documentation. When a
   manual seems missing, look here before concluding it doesn't exist.
-- Older design material also in `E:\Dev\Ronny\NDInsight\SINTRAN\Devices\BusSignals\`
-  (docs are mid-migration from there — check both).
+- **[NDInsight `SINTRAN/Devices/BusSignals/`](https://github.com/RetroCoreLabs/NDInsight/tree/main/SINTRAN/Devices/BusSignals)** — reference material that stays in NDInsight and is
+  only referenced from here: the ND I/O System manual PDF (ND-06.016.01), photos of an ND Compact
+  backplane (ND print 324409), the Olimex RP2350-PICO2-BB48 and Raspberry Pi datasheets, and a
+  third-party DIN 41612 backplane KiCad design. The LOKI design docs that used to live there
+  (CONTROLLER-DESIGN, SCHEMATIC-CAPTURE, ND-100-BUS-C-CONNECTOR) are now only in `docs/design/`.
 
 ## Boot microcode
 
@@ -51,6 +54,6 @@ All in `E:\Dev\Repos\Ronny\nd-120` (READ-ONLY for this repo's agents — see
 
 ## Cross-repo handoffs from the Verilog agent
 
-The nd-120 agent leaves handoff docs under `E:\Dev\Repos\Ronny\nd-120\Verilog\docs\`
+The nd-120 agent leaves handoff docs under [nd-120 `Verilog/docs/`](https://github.com/RetroCoreLabs/nd-120/tree/main/Verilog/docs)
 (e.g. `HANDOFF-smd-controller-01-AUG.md`). When starting SMD/bus work, CHECK that folder for a
 handoff addressed to this repo before re-deriving anything.

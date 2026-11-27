@@ -8,11 +8,11 @@ re-assign lanes; only an explicit handoff doc or his say-so changes them.
 
 | Repo / area | Owner | This repo's agents may |
 |---|---|---|
-| `E:\Dev\Ronny\NDModulE` (this repo) + `lib/NDDeviceCore` | **This repo's agent** | Edit freely (house rules below). |
-| `E:\Dev\Repos\Ronny\nd-120` — CPU core, microcode, DELILAH, PAL, MMU, Tang boot | **The Verilog agent** | READ ONLY. Never edit, **never compile any Verilog** (one-Verilator-run-at-a-time discipline; ask Ronny or the Verilog agent to run gates). |
+| LOKI (this repo) + `lib/NDDeviceCore` | **This repo's agent** | Edit freely (house rules below). |
+| [nd-120](https://github.com/RetroCoreLabs/nd-120) — CPU core, microcode, DELILAH, PAL, MMU, Tang boot | **The Verilog agent** | READ ONLY. Never edit, **never compile any Verilog** (one-Verilator-run-at-a-time discipline; ask Ronny or the Verilog agent to run gates). |
 | nd-120 carve-out: `Verilog\ND-BUS-DEVICES\SMD\circuit\ND_SMD.v`, `Verilog\SD-FAT\circuit\nd_storage_smd_adapter.v` (+ their SMD sim tbs and the `ND120_CORE.v` SMD instance lines) | **This repo's agent** (handed over 2026-08-02 via `HANDOFF-smd-controller-01-AUG.md`) | Edit, but STILL never compile. |
-| `E:\Dev\Emulators\ND\nd100x` (C oracle emulator) | This repo's agent | Edit and build. |
-| `E:\Dev\Repos\Ronny\RetroCore` (C#) | **Ronny** (WIP-heavy tree) | Edit + build-verify only. **Never commit there** — Ronny commits RetroCore himself. |
+| [nd100x](https://github.com/RetroCoreLabs/nd100x) (C oracle emulator) | This repo's agent | Edit and build. |
+| RetroCore (C#, private repo on Azure DevOps) | **Ronny** (WIP-heavy tree) | Edit + build-verify only. **Never commit there** — Ronny commits RetroCore himself. |
 
 Compiling the RP2350 firmware and the host tests is always fine — that is C, not Verilog.
 

@@ -6,11 +6,11 @@ implementations (nd100x oracle, the Pico `nd_smd` C core, and `ND_SMD.v`). Behav
 "verify in Phase 2" still need per-line code confirmation against `nd_smd.c` before a fix.
 
 ## Sources
-- **Manual:** `E:\Dev\Ronny\NDInsight\Reference-Manuals\ND-830005.3 EN Test Program
-  Description for ND-100-110.md`, **Chapter 5 "DISC-TEMA"** (lines ~2608–3862). Bit-meaning
+- **Manual:** [NDInsight `Reference-Manuals/ND-830005.3 EN Test Program
+  Description for ND-100-110.md`](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-830005.3%20EN%20Test%20Program%20Description%20for%20ND-100-110.md), **Chapter 5 "DISC-TEMA"** (lines ~2608–3862). Bit-meaning
   table at lines 3790–3809.
-- **nd100x captured DISC-TEMA FUNCTION run:** `E:\Dev\Emulators\ND\nd100x\src\devices\smd\
-  deviceSMD.c` block comment **lines 1383–1594** — every "Error after ..." line is a check
+- **nd100x captured DISC-TEMA FUNCTION run:** [nd100x `src/devices/smd/
+  deviceSMD.c`](https://github.com/RetroCoreLabs/nd100x/blob/main/src/devices/smd/deviceSMD.c) block comment **lines 1383–1594** — every "Error after ..." line is a check
   nd100x currently FAILS, i.e. a conformance gap.
 - Run recipe: `nd100x --boot=floppy` → TPE Monitor → `disc` → DISC-TEMA; default disc type
   **DISC-75MB-1**; `FUNCTION` is the controller-conformance command.

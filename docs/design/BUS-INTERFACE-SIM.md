@@ -95,7 +95,7 @@ about closing that gap.
 
 ### 2.4 The ND-120 RTL and its Verilator harness (the "verilog bus" side)
 
-Repo root: `E:\Dev\Repos\Ronny\nd-120\Verilog\`.
+Repo root: [nd-120](https://github.com/RetroCoreLabs/nd-120) `Verilog/`.
 
 - `ND120_TOP.v` exposes the ND bus as **real signal-level ports**:
   `BD_23_0_n_IN[23:0]` / `BD_23_0_n_OUT[23:0]`, `BDAP_n_IN/OUT`, `BDRY_n_IN/OUT`,
@@ -396,4 +396,4 @@ device gate consumes, so a green Phase 2 feeds a green device gate with
 
 ---
 
-*Full path of this doc: `E:\Dev\Ronny\NDModulE\docs\design\BUS-INTERFACE-SIM.md`*
+*This doc: `docs/design/BUS-INTERFACE-SIM.md`*

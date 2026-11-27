@@ -38,7 +38,7 @@ nd100x has a `--pipe` mode (stdin keyboard, unbuffered stdout) that reaches Term
 TPE console, which the telnet server does NOT expose. Verified recipe (bash):
 
 ```bash
-cd /e/Dev/Emulators/ND/nd100x   # or E:\Dev\Emulators\ND\nd100x from PowerShell
+cd <your nd100x checkout>   # https://github.com/RetroCoreLabs/nd100x
 ( sleep 11; printf 'disc\r'; sleep 3; printf 'FUNCTION\r'; sleep 2; printf 'DISC-75MB-1\r'; \
   sleep 2; printf '0\r'; sleep 2; printf 'YES\r'; sleep 50 ) | timeout 78 \
   ./build/bin/nd100x.exe --pipe --boot=floppy --smd0=test0.img 2>&1 | tr -d '\000'

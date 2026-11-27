@@ -16,8 +16,8 @@ next" snapshot.
 
 | Repo | Branch | Key commits |
 |---|---|---|
-| `E:\Dev\Ronny\NDModulE` | `main` | `94b9530` Phase D SPSC + terminals · `4ab6e5e` SMP pivot + guard · `aaa24f6` Phase E scaffold |
-| `E:\Dev\Repos\Ronny\nd-120` | `nd-bus-seam-gate` | `56512bb` the seam gate (branched off `clock-enable-fix`, gate files only) |
+| LOKI (this repo, then named NDModulE) | `main` | `94b9530` Phase D SPSC + terminals · `4ab6e5e` SMP pivot + guard · `aaa24f6` Phase E scaffold |
+| [nd-120](https://github.com/RetroCoreLabs/nd-120) | `nd-bus-seam-gate` | `56512bb` the seam gate (branched off `clock-enable-fix`, gate files only) |
 
 NDModulE default `ninja` build is clean. The bench board (COM7) is running the
 stable guard build. nd-120 `clock-enable-fix` and its uncommitted work are untouched.
@@ -64,7 +64,7 @@ stable guard build. nd-120 `clock-enable-fix` and its uncommitted work are untou
   read COM7 at 115200 (DTR on, drain continuously). `info` shows CORE1
   heartbeat/sampled/stage + GUARD line. Stress: `debug` → `filter clear` →
   loop `iox write`/`ident`/`floppytest`.
-- Seam gate: in the gate dir, `make VERILATOR=verilator_bin.exe NDDEVICECORE=/e/Dev/Ronny/NDModulE/lib/NDDeviceCore`
+- Seam gate: in the gate dir, `make VERILATOR=verilator_bin.exe NDDEVICECORE=<path to this repo>/lib/NDDeviceCore`
   (Windows/oss-cad-suite env — see the gate README for the exact PATH/VERILATOR_ROOT).
 - Host device tests: `cmake -S lib/NDDeviceCore -B <b> -G "MinGW Makefiles"` +
   `ctest` — 9/9 pass in <1 s.

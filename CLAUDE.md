@@ -144,8 +144,9 @@ submodule.
   stale and superseded — a trap. See README open issue #1.
 - **RP2350-E9 is present (A2 silicon on the bench).** Every pull-**down** must be 4.7 kΩ (not the
   doc's 10 kΩ). Pull-ups are unaffected.
-- Design docs are mid-migration from `NDInsight/SINTRAN/Devices/BusSignals/`; check both. Full
-  path to the main design doc: `E:\Dev\Ronny\NDModulE\docs\design\CONTROLLER-DESIGN.md`.
+- All LOKI design docs are in `docs/design/` (main one: `docs/design/CONTROLLER-DESIGN.md`) and the
+  KiCad projects are in `hardware/kicad/revN/`, one folder per board revision (`rev1/` is current). `NDInsight/SINTRAN/Devices/BusSignals/` keeps only
+  reference material (ND manual PDF, backplane photos, datasheets) — see `docs/EXTERNAL-SOURCES.md`.
 
 ## House rules (from global instructions)
 

@@ -2,7 +2,7 @@
 
 **Goal:** one canonical behavior for the SMD / ECC disk controller across **four**
 implementations — nd100x oracle (C), **RetroCore driver (C#,
-`E:\Dev\Repos\Ronny\RetroCore\Emulated.HW\ND\CPU\NDBUS\NDBusDiscControllerSMD.cs`)**, the
+RetroCore repo, `Emulated.HW/ND/CPU/NDBUS/NDBusDiscControllerSMD.cs`)**, the
 Pico `nd_smd` C core, and `ND_SMD.v` (Verilog) — proven by **100 % pass of the ND TPE
 diagnostic test programs**, plus real
 **multi-disk** support (today only single-disc boot works). TPE is the single source of

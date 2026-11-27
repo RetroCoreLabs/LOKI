@@ -6,10 +6,10 @@ hardware bring-up, written from `CONTROLLER-DESIGN.md` and
 `ND-100-BUS-C-CONNECTOR.md`. Every timing/edge/field decision that needs real
 silicon is marked **TODO(hw)** — do not treat any of it as proven.
 
-Full paths of the artifacts:
-- `E:\Dev\Ronny\NDModulE\src\hal\rp2350-card\nd_bus_pins.h` — the definitive pin map as constants.
-- `E:\Dev\Ronny\NDModulE\src\bus\nd_bus_gpio.c` / `.h` — the bit-banged backend behind the seam.
-- `E:\Dev\Ronny\NDModulE\CMakeLists.txt` — option `NDM_ENABLE_BUSGPIO` (default **OFF**).
+The artifacts (paths relative to the repo root):
+- [`src/hal/rp2350-card/nd_bus_pins.h`](../../src/hal/rp2350-card/nd_bus_pins.h) — the definitive pin map as constants.
+- [`src/bus/nd_bus_gpio.c`](../../src/bus/nd_bus_gpio.c) / `.h` — the bit-banged backend behind the seam.
+- [`CMakeLists.txt`](../../CMakeLists.txt) — option `NDM_ENABLE_BUSGPIO` (default **OFF**).
 
 ## Why this exists / where it fits
 

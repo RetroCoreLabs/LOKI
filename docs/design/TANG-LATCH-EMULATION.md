@@ -28,8 +28,8 @@ the **board glue** — three 74LVC574 input latches, three 74LVC574 output latch
 the 74LVT245 drivers, 74LVC125 daisy buffers, 74LVC07 open-drain gates — over an
 **8-bit shared DBUS** plus latch/enable control lines. The 24-bit ND bus only
 exists on the *far* side of that glue. See the definitive pin map
-`E:\Dev\Ronny\NDModulE\src\hal\rp2350-card\nd_bus_pins.h` and
-`E:\Dev\Ronny\NDModulE\docs\design\PHASE-E-PIO-BACKEND.md`.
+[`src/hal/rp2350-card/nd_bus_pins.h`](../../src/hal/rp2350-card/nd_bus_pins.h) and
+[`PHASE-E-PIO-BACKEND.md`](PHASE-E-PIO-BACKEND.md).
 
 That glue is **load-bearing, timing-sensitive logic that has zero test coverage
 today.** Phase E validates everything *above* the `sample()`/`drive()` seam with no

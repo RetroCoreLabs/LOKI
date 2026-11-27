@@ -6,7 +6,7 @@ IOX/IDENT slave handshake, the DMA bus-master request/grant/transfer sequence, a
 signal — each claim cited to a real source. Where a fact is a build-time parameter or an
 open question in the source, it is marked as such. **Nothing here is assumed.**
 
-Full path: `E:\Dev\Ronny\NDModulE\docs\design\ND-100-BUS-PROTOCOL.md`
+This doc: `docs/design/ND-100-BUS-PROTOCOL.md`
 
 ## Sources (all primary)
 

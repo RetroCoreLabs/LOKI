@@ -5,7 +5,7 @@ firmware as possible on the host, not on the RP2350. The device cores in
 `lib/NDDeviceCore` are already host-tested; this extends the same discipline to the
 firmware integration layer under `src/`.
 
-Full path to this file: `E:\Dev\Ronny\NDModulE\docs\design\HOST-TESTABILITY.md`
+This file: `docs/OLD/HOST-TESTABILITY.md` (was `docs/design/`)
 
 ---
 

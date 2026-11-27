@@ -1947,7 +1947,7 @@ All ASCII timing diagrams show **correct physical polarity**: HIGH (---) = idle,
 
 ## Source Data
 
-Data extracted from: `C:\Users\ronny\OneDrive\Documents\Excel Documents\ND-120 Commands.xlsx`
+Data extracted from: `ND-120 Commands.xlsx` (Ronny's private spreadsheet, not in any repo)
 - Sheets: "C-BUS", "C-PLUG (ND-BUS)", "Signal Names"
 
 Bus cycle protocols from: ND-06.016.01 NORD-100 Input/Output System reference manual
