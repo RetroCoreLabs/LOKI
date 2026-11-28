@@ -19,7 +19,8 @@ consecutive GPIOs.
 | DBUS6 | 22 | 22 | **GPIO18** | BD6 / BD14 / BD22 → Q6 | D6 → BD6 / BD14 / BD22 | — |
 | DBUS7 | 23 | 23 | **GPIO19** | BD7 / BD15 / BD23 → Q7 | D7 → BD7 / BD15 / BD23 | — |
 
-- J2 pins 1–27 = Olimex EXT1 1–27 and J2 pins 28–54 = EXT2 1–27. This was checked against a netlist
+- J2 pins 1–27 = Olimex EXT1 1–27 and J3 pins 28–54 = EXT2 1–27 (the two socket rows are separate
+  parts since 2026-11-28; their pads keep the module's pin numbers). This was checked against a netlist
   exported from `docs/olimex/PICO2-BB48_Rev_A.kicad_sch`, in which EXT1.16–23 = GPIO12–19.
 - Every latch uses Dn ↔ Qn ↔ bit n; output buffers U4–U6 use An → Bn = BDn. There are no crossings.
 - The trigger sniffs follow straight on: GPIO20 = BAPR_IN, GPIO21 = BIOXE_IN, GPIO22 = BDAP_IN,

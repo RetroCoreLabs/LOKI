@@ -1,6 +1,6 @@
 # LOKI rev1 — board documents
 
-Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed, commit `93630b2`) with KiCad 9.0.
+Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed, Olimex sockets split into J2 and J3) with KiCad 9.0.
 
 | Document | What it is |
 |---|---|
@@ -22,11 +22,11 @@ run from the command line so that it can be repeated:
   --include-tracks --include-nets --highlight-pin1 all ^
   --extra-data-file <repo>\hardware\kicad\rev1\vector-rev1\LOKI-manufacturing\LOKI.net ^
   --show-fields "Value,Footprint,MPN,LCSC" --group-fields "Value,Footprint,MPN,LCSC" ^
-  --blacklist "LOGO*" <repo>\hardware\kicad\rev1\LOKI.kicad_pcb
+  --blacklist "LOGO*,MOD*" <repo>\hardware\kicad\rev1\LOKI.kicad_pcb
 ```
 
-The part numbers come from the schematic's netlist (`--extra-data-file`), not from the board, because the
-board's footprint J2 does not carry its LCSC number (see below). The logo is left out of the list.
+The part numbers are read from the schematic's netlist (`--extra-data-file`); the board's footprints carry
+the same numbers. The logo and the module outline (MOD1) are left out of the list.
 
 **github.io:** this folder, and only this folder, is published at
 <https://retrocorelabs.github.io/LOKI/> by `.github/workflows/pages.yml` on every push that changes it.
@@ -40,9 +40,9 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 |---|---|
 | `LOKI-gerbers.zip` | The upload for the bare board: 4 copper layers, paste, silkscreen and mask for both sides, the outline, and the two drill files (plated, not plated) |
 | `gerbers/` | The same files unzipped, plus a drill map of each drill file |
-| `positions.csv` | Placement file in JLCPCB's columns (Designator, Mid X, Mid Y, Layer, Rotation), 93 parts, all on the top side |
+| `positions.csv` | Placement file in JLCPCB's columns (Designator, Mid X, Mid Y, Layer, Rotation), 94 parts, all on the top side |
 | `bom-jlcpcb.csv` | Bill of materials in JLCPCB's columns (Comment, Designator, Footprint, LCSC Part #), 27 rows: the parts that have a row in `positions.csv` |
-| `bom.csv` | The full list with manufacturer and manufacturer's part number, 29 rows |
+| `bom.csv` | The full list with manufacturer and manufacturer's part number, 30 rows |
 | `LOKI.net` | The schematic's netlist the lists were made from |
 | `design-rules-check.json` | KiCad's check of the board the files were plotted from |
 
@@ -70,17 +70,20 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
    mask colour. The backplane connector is a soldered DIN 41612, so no gold fingers and no bevel.
 2. **Parts JLCPCB will not place from these files:**
    - **A1** (LOLIN S3 mini): a module with no LCSC number. Leave it unselected and fit it by hand.
-   - **J2** (two 1×27 sockets for the Olimex): one footprint with one row in the placement file, at the
-     middle between the two socket rows, but two sockets are needed. Leave it unselected and solder the two
-     sockets by hand, or place both sockets by hand in JLCPCB's preview.
    - **J9, J10**: holes only, no part.
    - **J8** (logic analyser header) is optional; it has a row and an LCSC number.
+   - The two Olimex sockets are separate parts, **J2** (row EXT1, module pins 1–27) and **J3** (row EXT2,
+     module pins 28–54), each with its own row in the placement file at the middle of its pin row, and one
+     line of two in `bom-jlcpcb.csv`. They are through-hole: JLCPCB charges for those separately.
 3. **Rotation and position are not checked against JLCPCB's own part models.** `positions.csv` is KiCad's
    placement with JLCPCB's column names; no correction table is applied. Confirm in JLCPCB's placement
    preview, package by package: SOIC-20W (U1–U9, U16), SOIC-14 (U10–U14), SOT-23-6 (U17, U18), the diodes
-   D1, D3, D4, D5, the LEDs LED1–LED4, J6 (placed 0.6 mm off the middle of its pads), J7, J1 and J8.
-4. **Stock** was not checked on the day these files were made.
+   D1, D3, D4, D5, the LEDs LED1–LED4, J6 (placed 0.6 mm off the middle of its pads), J7, J1, J2, J3 and J8.
+4. **Stock** on 2026-11-28, from JLCPCB's order page for 5 boards: short of the 1×27 socket (J2, J3:
+   C2883744), the PicoBlade header (J6: C240847), the 74LVC07A (U12: C6049), and 15 of the 35 74LVC574A
+   (C6097). Candidates found on LCSC, not yet confirmed in JLCPCB's stock and not yet in the schematic:
+   SN74LVC574ADWR (C2677739), 74LVC07AS14-13 (C176925), ZX-MX1.25-4PWT (C7430470, footprint not checked
+   against ours), DW254R-11-27-85 (C7506625).
 5. **JLCPCB's own KiCad plugins** (Fabrication Toolkit and JLCPCB Tools are installed for KiCad 9) make the
    same set of files and apply their rotation corrections. They read the LCSC number from the board's
-   footprints, and J2's footprint does not carry it (the schematic has C2883744). Run
-   *Tools → Update PCB from Schematic* with "Update footprint fields" first.
+   footprints; every footprint now carries the same number as its symbol.

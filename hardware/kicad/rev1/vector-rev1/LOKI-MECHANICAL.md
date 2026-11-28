@@ -54,10 +54,13 @@ shifts it by about 1.9 mm in that photo. Annotated measurement: `c-connector-bot
   - The ESP32-S3 module sits directly below the Olimex and ends 5 mm above the bottom edge.
   - The small parts that used to sit between the Olimex and the ESP32 (C2–C7, R21, R22, R30–R32, D4)
     are now **under the Olimex module**, between its two socket rows, each next to its pin. On standard
-    8.5 mm sockets the module clears the board by about 11 mm, and it unplugs. For that reason J2's
-    courtyard covers only the two socket strips.
+    8.5 mm sockets the module clears the board by about 11 mm, and it unplugs. For that reason the
+    courtyards cover only the two socket strips. The sockets are two parts: **J2** = row EXT1 (module
+    pins 1–27, the row next to the ESP32) and **J3** = row EXT2 (module pins 28–54, the row next to the
+    latches). Their pads keep the module's pin numbers. The module's outline, pin-1 mark and 3D model
+    are a board-only footprint, MOD1.
 - **Drill holes:** every through-hole pad is 1.0 mm (J1 solder pins and all 0.64 mm square header pins),
-  and J1's mounting holes are 2.85 mm. J2 was checked against Olimex's own board file
+  and J1's mounting holes are 2.85 mm. J2 and J3 were checked against Olimex's own board file
   (`docs/olimex/PICO2-BB48_Rev_A.kicad_pcb`): 27 + 27 pins, 2.54 mm pitch, rows 15.24 mm apart, 1.0 mm drill.
 - **Still worth a caliper check before ordering:** on a real card, measure from the end of the C
   connector's plastic body to the card edge. Expected: about 2.5 mm. Also measure the depth of the guide groove.
@@ -107,7 +110,7 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 | 5V_BUS, row 31 → fuse F1 | 0.8 mm | Front, 10.8 mm | 6.6 mΩ |
 | F1 → D1 | 0.8 mm | 2.5 mm, changes layer through one via each way | 4.1 mΩ |
 | 5V_LOCAL, D1 – C1 – D3 | 0.8 mm | Front, a few mm | under 1 mΩ |
-| 5V_LOCAL → Olimex pin J2.29 | 0.5 mm | Front, between the Olimex socket rows, 94 mm | 92 mΩ (46 mV at 0.5 A) |
+| 5V_LOCAL → Olimex pin J3.29 | 0.5 mm | Front, between the Olimex socket rows, 94 mm | 92 mΩ (46 mV at 0.5 A) |
 | 5V_LOCAL → D4 (ESP32 feed) | 0.5 mm | Branch of the same run, 57 mm | 56 mΩ |
 | VBUS, D4 → ESP32 pin | 0.5 mm | 11 mm | 11 mΩ |
 | UART_5V and F2 → D5 | 0.4 mm | Front, 7–8 mm each | 8–10 mΩ |
