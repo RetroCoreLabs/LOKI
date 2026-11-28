@@ -14,6 +14,18 @@ An **RP2350**-based card that plugs into the Norsk Data **ND-100 / ND-110 / ND-1
 backplane and emulates peripherals (papertape TAPE-400, floppy DMA, SMD disk).
 KiCad hardware, design documentation, and FreeRTOS firmware.
 
+## The board (rev1)
+
+**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — the board
+front and back with every part, track and net; click a row in the parts list to light up its parts.
+
+[![Interactive BOM of LOKI rev1](docs/hardware/loki-rev1-ibom.png)](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)
+
+- Board documents on github.io: <https://retrocorelabs.github.io/LOKI/>
+- Gerbers, placement file and bills of materials for JLCPCB:
+  [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/)
+- What was checked and what to confirm before ordering: [`docs/hardware/README.md`](docs/hardware/README.md)
+
 ## The idea
 
 Device logic is written **once**, in portable C, and proven against the real ND-120 CPU
