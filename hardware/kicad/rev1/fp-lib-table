@@ -1,0 +1,11 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "DIN41612_R_3x32")(type "KiCad")(uri "${KIPRJMOD}/footprints/DIN41612_R_3x32.pretty")(options "")(descr "DIN 41612 connector footprints"))
+  (lib (name "DIN41612_r_3x32")(type "KiCad")(uri "${KIPRJMOD}/footprints/DIN41612_R_3x32.pretty")(options "")(descr "Lowercase alias used by existing PCB"))
+  (lib (name "74Chips")(type "KiCad")(uri "${KIPRJMOD}/footprints/74Chips.pretty")(options "")(descr "74xx-series chip footprints"))
+  (lib (name "sdcard")(type "KiCad")(uri "${KIPRJMOD}/footprints/sdcard.pretty")(options "")(descr "SD card / USB / power footprints"))
+  (lib (name "RP2350_80QFN_minimal")(type "KiCad")(uri "${KIPRJMOD}/footprints/RP2350_80QFN_minimal.pretty")(options "")(descr "RP2350 QFN-80 footprint"))
+  (lib (name "ndmodule")(type "KiCad")(uri "${KIPRJMOD}/footprints/ndmodule.pretty")(options "")(descr "ND Module misc footprints"))
+  (lib (name "Olimex_BB48")(type "KiCad")(uri "${KIPRJMOD}/footprints/Olimex_BB48.pretty")(options "")(descr "Olimex BB48 socket footprint"))
+  (lib (name "WEMOS")(type "KiCad")(uri "${KIPRJMOD}/footprints/WEMOS.pretty")(options "")(descr "LOLIN/WEMOS S2/S3 mini (from HDLCGateway)"))
+)

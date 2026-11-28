@@ -1,0 +1,14 @@
+# KiCad editor locks / caches
+~*.lck
+*.kicad_prl
+fp-info-cache
+
+# Generated check reports (re-run ERC/DRC instead of committing them)
+output/
+vector-rev1/*.json
+vector-rev1/*.net
+
+# Scratch: edit drafts, ERC/DRC check copies, host-test build, pre-rename backup
+vector-rev1/vector-drafts/
+vector-rev1/build-host-check/
+vector-rev1/backup-before-LOKI-rename/

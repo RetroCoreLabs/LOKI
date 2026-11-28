@@ -1,0 +1,274 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(generator_version "9.0")
+	(uuid "ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2")
+	(paper "A3")
+	(title_block
+		(title "LOKI - ND-100 controller card (RP2350B / Olimex BB48R)")
+		(date "2026-11-27")
+		(rev "1.1")
+		(company "RetroCoreLabs")
+		(comment 1 "Captured from docs/design/CONTROLLER-DESIGN.md + SCHEMATIC-CAPTURE.md; pin map = src/hal/rp2350-card/nd_bus_pins.h")
+		(comment 2 "JLCPCB fab + SMT/THT assembly: every part carries an LCSC field")
+	)
+	(lib_symbols)
+	(sheet
+		(at 165.1 152.4)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "1be92957-0f71-45f2-8f30-5e7886ac0f8e")
+		(property "Sheetname" "Power entry"
+			(at 165.1 151.6884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "PowerEntry.kicad_sch"
+			(at 165.1 193.6246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 63.5 152.4)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "4b9a2883-108d-4135-bc7f-59c4ee4d33b3")
+		(property "Sheetname" "Bus control"
+			(at 63.5 151.6884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "BusControl.kicad_sch"
+			(at 63.5 193.6246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 266.7 152.4)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "70ac2711-4a16-44fb-a1f3-7c76e46d6018")
+		(property "Sheetname" "ESP32-S3 companion"
+			(at 266.7 151.6884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "Companion.kicad_sch"
+			(at 266.7 193.6246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "7")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 63.5 76.2)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "89c9147e-ef0c-47a7-a31d-c9edc8c0d7b5")
+		(property "Sheetname" "Backplane (J1 C-connector)"
+			(at 63.5 75.4884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "Backplane.kicad_sch"
+			(at 63.5 117.4246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 266.7 76.2)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "930aeb8f-93ce-4252-8a9c-61e97dbe9950")
+		(property "Sheetname" "Bus data path"
+			(at 266.7 75.4884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "BusData.kicad_sch"
+			(at 266.7 117.4246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 165.1 76.2)
+		(size 63.5 40.64)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "d2129333-b90d-4ba1-8551-5b3a9813ac8c")
+		(property "Sheetname" "MCU (BB48R sockets)"
+			(at 165.1 75.4884 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "MCU_BB48R.kicad_sch"
+			(at 165.1 117.4246 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)

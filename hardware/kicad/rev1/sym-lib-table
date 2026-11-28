@@ -1,0 +1,9 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "DIN41612_R_3x32")(type "KiCad")(uri "${KIPRJMOD}/symbols/DIN41612_R_3x32.kicad_sym")(options "")(descr "DIN 41612 right-angle 3x32 connector"))
+  (lib (name "DIN_41612_R_3x32")(type "KiCad")(uri "${KIPRJMOD}/symbols/DIN41612_R_3x32.kicad_sym")(options "")(descr "Alias used in existing schematics"))
+  (lib (name "PreMade")(type "KiCad")(uri "${KIPRJMOD}/symbols/PreMade.kicad_sym")(options "")(descr "Pre-made composite symbols"))
+  (lib (name "MCU_RaspberryPi_RP2350")(type "KiCad")(uri "${KIPRJMOD}/symbols/MCU_RaspberryPi_RP2350.kicad_sym")(options "")(descr "Raspberry Pi RP2350 MCU"))
+  (lib (name "Olimex_BB48")(type "KiCad")(uri "${KIPRJMOD}/symbols/Olimex_RP2350_PICO2_BB48.kicad_sym")(options "")(descr "Olimex RP2350-PICO2-BB48 plug-in module"))
+  (lib (name "WEMOS")(type "KiCad")(uri "${KIPRJMOD}/symbols/WEMOS.kicad_sym")(options "")(descr "LOLIN/WEMOS S2/S3 mini (from HDLCGateway)"))
+)
