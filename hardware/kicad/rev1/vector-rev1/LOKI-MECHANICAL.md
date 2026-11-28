@@ -96,6 +96,13 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 | Bottom (down, toward the guide) | No track centre within 2.9 mm | Nearest track centre is 2.90 mm from the edge (y 146.30) |
 | Rear (J1, backplane) | Only the 5 V trunk behind the connector pins | Trunk copper ends 2.2 mm from the edge; no signal beyond it |
 | Front | Project rule only (0.2 mm) | Nearest track is 1.5 mm from the edge |
+| All four, inner layers | Plane outlines drawn 1.0 mm inside the board edge | GND (In1) and +3V3 (In2) copper ends 1.0 mm from every edge |
+
+- The two planes used to reach 0.2 mm from the edge, which is JLCPCB's minimum. Since 2026-11-28 their
+  outlines are the board outline pulled in by 1.0 mm (x 101.2–199.0, y 51.74–148.2), so routing the
+  outline or a card guide rubbing the edge cannot reach plane copper. No pad or via lost its plane.
+- Silkscreen: every text is at least 1.0 mm high with a 0.15 mm line (60 labels were 0.8–0.9 mm). Four
+  keep 0.8 mm wide characters to fit where they are: the J9 pin labels GND, GP3, 3V3 and "R1 R2 R23 R24".
 
 - The bottom margin is 2.9 mm and not 3.0 mm because of the **ESP32 antenna keep-out** (x 128.9–139.3,
   y 117.6–144.8, no copper on any layer). Everything that goes from the ESP32 to J10 has to pass

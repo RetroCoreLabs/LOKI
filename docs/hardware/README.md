@@ -1,6 +1,7 @@
 # LOKI rev1 — board documents
 
-Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5) with KiCad 9.0.
+Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5; planes 1 mm inside
+the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 
 | Document | What it is |
 |---|---|
@@ -61,7 +62,8 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 | Via ring | 0.125 mm | 0.05 mm |
 | Plated pad ring | 0.275 mm (J1) | 0.15 mm |
 | Hole to hole | 0.44 mm | 0.2 mm |
-| Copper to board edge | 0.2 mm (inner planes) | 0.2 mm |
+| Copper to board edge | 1.0 mm (inner planes, on all four sides) | 0.2 mm |
+| Silkscreen text height / line | 1.0 / 0.15 mm (all 123 texts) | 1.0 / 0.15 mm |
 
   Holes: 502 of 0.35 mm, 217 of 1.0 mm, 2 of 2.85 mm (not plated).
 
