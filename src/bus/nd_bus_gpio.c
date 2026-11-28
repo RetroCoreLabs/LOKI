@@ -103,11 +103,18 @@ static void __not_in_flash_func(bd_release)(void)
 /* Trigger sniffs are active-LOW (74LVC14 buffers, bus lines negated HIGH). */
 static inline bool trig_active(unsigned pin) { return gpio_get(pin) == 0; }
 
-/* --- interrupt lines: LATCHED via LE_INT -------------------------------- *
+/* --- interrupt lines: LATCHED via LE_INT, gated by /OE_INT -------------- *
  * The 4 BINT levels are not dedicated GPIO. We keep the mask here (bit n = level
  * 10+n asserted), write it onto DBUS and pulse LE_INT to capture it into the 4th
- * 74LVC574; that latch drives BINT10..13 through the open-drain buffers. See the
+ * 74LVC574 (U16); that latch drives BINT10..13 through the 74LVC06 inverting
+ * open-drain buffers (U13): Qn = 1 -> BINT(10+n) pulled LOW = asserted. See the
  * DBUS interrupt/config-latch byte in docs/design/PIO-BUS-ARBITER.md sec 2a.
+ *
+ * /OE_INT (NDB_PIN_OE_INT, GPIO40) gates the latch OUTPUTS. A 74LVC574 powers
+ * up with undefined contents, so the board holds /OE_INT HIGH (10k pull-up R11)
+ * -> outputs Hi-Z -> 10k pull-downs (R17-R20) -> 74LVC06 off -> every BINT line
+ * released. Init therefore flushes mask 0 FIRST and only then enables the
+ * outputs. See CONTROLLER-DESIGN.md DESIGN UPDATE banner (2026-11-28).
  *
  * NOTE: this shares the DBUS with the BD-drive path. A flush here must not race a
  * data cycle - on the single-threaded slow rig the poll loop and set_int() do not
@@ -137,6 +144,15 @@ void nd_bus_gpio_set_int(uint16_t level, bool assert)
     else        g_int_mask &= (uint8_t)~bit;
 
     int_latch_flush();
+}
+
+/* Gate the interrupt latch outputs. enable=false drives /OE_INT HIGH: the latch
+ * outputs go Hi-Z and ALL four BINT lines are released at once, without touching
+ * the stored mask (fail-safe / shutdown / bus-fault path). enable=true drives it
+ * LOW so the latched mask reaches the bus again. */
+void nd_bus_gpio_int_outputs(bool enable)
+{
+    gpio_put(NDB_PIN_OE_INT, enable ? 0 : 1);
 }
 
 /* --- init: everything to its SAFE state -------------------------------- */
@@ -183,11 +199,16 @@ void nd_bus_gpio_init(void)
     init_out(NDB_PIN_BINPUT_OUT, 1); init_out(NDB_PIN_BDAP_OUT, 1);
     init_out(NDB_PIN_BREQ_OUT, 1);
 
-    /* Interrupts: LE_INT idle LOW (no capture); mask cleared, then latch it so
-     * the interrupt latch powers up with everything released. */
+    /* Interrupts. Order matters - the latch powers up with RANDOM contents:
+     *   1. /OE_INT HIGH: keep the latch outputs off (matches the R11 pull-up,
+     *      so the pin never glitches LOW while it becomes an output);
+     *   2. LE_INT idle LOW (no capture), mask cleared, flushed into the latch;
+     *   3. only now enable the latch outputs - the bus sees "all released". */
+    init_out(NDB_PIN_OE_INT, 1);
     init_out(NDB_PIN_LE_INT, 0);
     g_int_mask = 0u;
     int_latch_flush();
+    nd_bus_gpio_int_outputs(true);
 
     /* Daisy chains: default LOW = hardware pass-through ENABLED (never block the
      * chain unless we are deliberately capturing an IDENT/GRANT). */

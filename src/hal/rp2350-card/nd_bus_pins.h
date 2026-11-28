@@ -86,9 +86,32 @@
  * pulses LE_INT to capture it into a 4th 74LVC574; that latch's outputs drive
  * BINT10..13 through the open-drain buffers (active low). This replaces 4 wires
  * with 1 strobe - saving 3 header pins on a pin-tight board (the Tang rig).
- * Formerly BINT10/11/12/13 = GPIO39/40/2/3 (direct drive); GPIO40, 2, 3 are now
- * FREE. DBUS byte layout + rationale: docs/design/PIO-BUS-ARBITER.md sec 2a. */
+ * Formerly BINT10/11/12/13 = GPIO39/40/2/3 (direct drive). On LOKI rev1 GPIO2
+ * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO3 is the debug
+ * LED / J9 spare (NDB_PIN_DBG_LED below) and GPIO40 is reused as the latch
+ * output enable (NDB_PIN_OE_INT below). DBUS byte layout + rationale:
+ * docs/design/PIO-BUS-ARBITER.md sec 2a. */
 #define NDB_PIN_LE_INT        39u   /* 4th latch-enable: strobe the interrupt/config mask */
+
+/* Output enable of that 4th latch (U16 /OE, active-low) - LOKI rev1 PCB wiring.
+ * Board: GPIO40 -> OE_INT_n, 10k pull-UP (R11) so the latch outputs are Hi-Z from
+ * power-up until firmware enables them; the latch outputs have 10k pull-DOWNs
+ * (R17-R20) into the 74LVC06 inverting open-drain drivers (U13), so Hi-Z = all
+ * BINT10..13 released. Bring-up order: flush mask 0 via LE_INT, THEN drive this
+ * pin LOW. Drive HIGH again to release all four BINT lines at once.
+ * Documented in docs/design/CONTROLLER-DESIGN.md (DESIGN UPDATE banner, 2026-11-28). */
+#define NDB_PIN_OE_INT        40u   /* /OE of the interrupt latch (active-low)       */
+
+/* ---- Debug LED / spare GPIO (LOKI rev1) -------------------------------- *
+ * GPIO3 -> LED4 (green 0805) wired +3V3 -> R37 (1k) -> LED4 -> GPIO3, so the
+ * LED is ACTIVE-LOW: gpio_put(NDB_PIN_DBG_LED, NDB_DBG_LED_ON) lights it
+ * (~1.3 mA sink). The same net is on the J9 debug holes (pin1 GND, pin2 GPIO3,
+ * pin3 +3V3, 2.54 mm pitch, DNP) for a scope/Dupont probe or a spare input.
+ * The Olimex module also has a 2.2k pull-up on GPIO3 (its I2C1_SCL position),
+ * so the pin idles HIGH (LED off) when undriven or configured as an input. */
+#define NDB_PIN_DBG_LED       3u    /* debug LED4 / J9 pin 2 (active-low LED)        */
+#define NDB_DBG_LED_ON        0u    /* gpio_put level that turns LED4 on             */
+#define NDB_DBG_LED_OFF       1u    /* gpio_put level that turns LED4 off            */
 
 /* ---- Bus control outputs (open-drain via 74LVC07) --------------------- */
 #define NDB_PIN_BAPR_OUT      41u   /* drive BAPR during DMA address phase       */

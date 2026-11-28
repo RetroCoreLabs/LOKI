@@ -49,6 +49,20 @@ uint32_t gm_output_latch(void);
  * asserted) - what the Pico last wrote via DBUS + LE_INT. */
 uint8_t  gm_int_latch(void);
 
+/* Non-zero while the interrupt latch outputs are enabled, i.e. the Pico is
+ * actively driving /OE_INT (GPIO40) LOW. The board pull-up keeps them off
+ * otherwise. */
+int      gm_int_outputs_enabled(void);
+
+/* What actually reaches BINT10..13 (bit n = level 10+n asserted on the bus):
+ * the latched mask while /OE_INT is active, 0 (all released) while it is not. */
+uint8_t  gm_int_bus(void);
+
+/* The latch contents at the FIRST moment /OE_INT went active since gm_reset(),
+ * or -1 if never. Must be 0: the latch powers up with garbage (the model
+ * starts it at 0x0B), so firmware has to flush a clean mask before enabling. */
+int      gm_int_latch_at_first_enable(void);
+
 /* Non-zero when /BD_OE_BUS is asserted, i.e. the 74LVT245 is driving BD. */
 int      gm_bus_driven(void);
 

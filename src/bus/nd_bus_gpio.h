@@ -58,9 +58,18 @@ void nd_bus_gpio_init(void);
 void nd_bus_gpio_poll(const nd_bus_slave_dev *dev);
 
 /* ---- interrupt lines (called from the bus loop when int state changes) ---- *
- * Open-drain via 74LVC07: assert = drive the GPIO LOW (device pulls the bus
- * line low); release = drive HIGH (74LVC07 output floats, bus pull-up wins). */
+ * LATCHED, not per-GPIO: the backend keeps a 4-bit mask (bit n = level 10+n),
+ * writes it onto DBUS and pulses LE_INT into the 4th 74LVC574; the latch drives
+ * BINT10..13 through 74LVC06 inverting open-drain buffers (assert = bus line
+ * pulled low; release = buffer floats, bus pull-up wins). Levels outside 10..13
+ * are ignored. */
 void nd_bus_gpio_set_int(uint16_t level, bool assert);
+
+/* Gate the interrupt latch outputs via /OE_INT (NDB_PIN_OE_INT, GPIO40).
+ * false = latch outputs Hi-Z -> ALL BINT10..13 released at once (mask kept);
+ * true  = latched mask drives the bus. nd_bus_gpio_init() leaves it enabled,
+ * after first flushing an all-released mask (the latch powers up random). */
+void nd_bus_gpio_int_outputs(bool enable);
 
 #ifdef __cplusplus
 }

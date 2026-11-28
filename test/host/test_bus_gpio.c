@@ -146,8 +146,17 @@ int main(void)
      * proves the mask maintenance + the DBUS+strobe path (not 4 GPIO). */
     CHECK_EQ(gm_int_latch(), 0x0u, "int: all released after init");
 
+    /* /OE_INT (GPIO40): the latch powers up with garbage (model: 0x0B), so init
+     * must flush mask 0 BEFORE enabling the latch outputs - the backplane must
+     * never see a random BINT at boot. */
+    CHECK_EQ(gm_int_latch_at_first_enable(), 0,
+             "int: latch held mask 0 the first time /OE_INT enabled (no boot glitch)");
+    CHECK(gm_int_outputs_enabled(), "int: latch outputs enabled after init");
+    CHECK_EQ(gm_int_bus(), 0x0u, "int: no BINT line asserted on the bus after init");
+
     nd_bus_gpio_set_int(11u, true);                     /* assert level 11 -> bit1 */
     CHECK_EQ(gm_int_latch(), 0x2u, "int: level 11 asserted (bit1) via LE_INT latch");
+    CHECK_EQ(gm_int_bus(), 0x2u, "int: level 11 reaches the bus (outputs enabled)");
 
     nd_bus_gpio_set_int(13u, true);                     /* add level 13 -> bit3 */
     CHECK_EQ(gm_int_latch(), 0xAu, "int: levels 11+13 held together (mask 0b1010)");
@@ -163,6 +172,15 @@ int main(void)
     nd_bus_gpio_set_int(9u,  true);
     nd_bus_gpio_set_int(14u, true);
     CHECK_EQ(gm_int_latch(), 0xDu, "int: levels outside 10..13 ignored");
+
+    /* /OE_INT kill switch: release ALL BINT lines at once without losing the
+     * stored mask, then restore it. */
+    nd_bus_gpio_int_outputs(false);
+    CHECK(!gm_int_outputs_enabled(), "int: /OE_INT HIGH disables the latch outputs");
+    CHECK_EQ(gm_int_bus(), 0x0u, "int: all BINT lines released while disabled");
+    CHECK_EQ(gm_int_latch(), 0xDu, "int: stored mask kept while outputs disabled");
+    nd_bus_gpio_int_outputs(true);
+    CHECK_EQ(gm_int_bus(), 0xDu, "int: mask back on the bus after re-enable");
 
     /* A latch write must not leave the shared DBUS driven (else it fights a
      * later read/BD-drive). After set_int, poll a normal read and confirm it

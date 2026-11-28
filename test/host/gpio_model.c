@@ -24,6 +24,23 @@ static int inv_[GM_NPINS];     /* level the external ND-bus side drives (0/1) */
 static int latch_in_[3];       /* 3x 74LVC574 input latch bytes (raw BD)     */
 static int latch_out_[3];      /* 3x 74LVC574 output latch bytes (Pico->BD)  */
 static int int_latch_;         /* 4th 74LVC574: interrupt mask (bit n=lvl 10+n) */
+static int int_first_enable_;  /* int_latch_ the first time /OE_INT went active, -1 = never */
+
+/* The 4th latch's /OE_INT (GPIO40) has a 10k pull-UP on the board: the outputs
+ * are only enabled while the Pico actively DRIVES the pin LOW. An input (or a
+ * pin that was never initialised) reads as HIGH = outputs Hi-Z = all released. */
+static int int_oe_active(void)
+{
+    return dir_[NDB_PIN_OE_INT] == GPIO_OUT && outv_[NDB_PIN_OE_INT] == 0;
+}
+
+/* Record the latch contents the first time the outputs become active - this is
+ * what the backplane would see at that instant (the power-up hazard). */
+static void int_note_enable(int was_active)
+{
+    if (!was_active && int_oe_active() && int_first_enable_ < 0)
+        int_first_enable_ = int_latch_ & 0x0F;
+}
 
 /* --- helpers ----------------------------------------------------------- */
 
@@ -78,18 +95,26 @@ void gpio_init(unsigned pin)
 
 void gpio_set_dir(unsigned pin, unsigned out)
 {
+    int was_active;
     if (pin >= GM_NPINS) return;
+    was_active = int_oe_active();
     dir_[pin] = out ? GPIO_OUT : GPIO_IN;
+    if (pin == NDB_PIN_OE_INT)
+        int_note_enable(was_active);   /* catches "made it an output while LOW" */
 }
 
 void gpio_put(unsigned pin, int level)
 {
-    int lvl, old;
+    int lvl, old, was_active;
     if (pin >= GM_NPINS) return;
 
+    was_active = int_oe_active();
     lvl = level ? 1 : 0;
     old = outv_[pin];
     outv_[pin] = lvl;
+
+    if (pin == NDB_PIN_OE_INT)
+        int_note_enable(was_active);
 
     /* 74LVC574 output latch: capture the DBUS byte on the LE rising edge
      * (nd_bus_gpio's bd_drive24 pulses LOW->HIGH->LOW; capture on 0->1). */
@@ -150,7 +175,11 @@ void gm_reset(void)
     }
     latch_in_[0]  = latch_in_[1]  = latch_in_[2]  = 0xFF;   /* released BD */
     latch_out_[0] = latch_out_[1] = latch_out_[2] = 0x00;
-    int_latch_ = 0x00;                                       /* all interrupts released */
+    /* A real 74LVC574 powers up with UNDEFINED contents. Model that with a
+     * non-zero garbage mask so a firmware that enables /OE_INT before flushing
+     * a clean mask is caught (gm_int_latch_at_first_enable() != 0). */
+    int_latch_ = 0x0B;
+    int_first_enable_ = -1;
 }
 
 void gm_set_pin(unsigned pin, int level)
@@ -178,6 +207,22 @@ uint32_t gm_output_latch(void)
 uint8_t gm_int_latch(void)
 {
     return (uint8_t)(int_latch_ & 0x0F);
+}
+
+int gm_int_outputs_enabled(void)
+{
+    return int_oe_active();
+}
+
+uint8_t gm_int_bus(void)
+{
+    /* /OE_INT HIGH -> latch Hi-Z -> 10k pull-downs -> 74LVC06 off -> released. */
+    return int_oe_active() ? (uint8_t)(int_latch_ & 0x0F) : 0u;
+}
+
+int gm_int_latch_at_first_enable(void)
+{
+    return int_first_enable_;
 }
 
 int gm_bus_driven(void)
