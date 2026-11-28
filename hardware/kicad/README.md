@@ -7,7 +7,7 @@ depend on any other revision's files.
 
 | Folder | Status |
 |---|---|
-| [`rev1/`](rev1/) | **Current - being worked on.** Not fabricated yet. Project: `rev1/LOKI.kicad_pro` (renamed from `NDModuleE.kicad_pro`) |
+| [`rev1/`](rev1/) | **Current - being worked on.** Routed, not fabricated yet. Project: `rev1/LOKI.kicad_pro` (renamed from `NDModuleE.kicad_pro`). Interactive BOM and manufacturing files: [`docs/hardware/`](../../docs/hardware/README.md) |
 
 ## Starting a new revision
 

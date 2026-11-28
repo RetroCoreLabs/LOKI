@@ -61,3 +61,93 @@ shifts it by about 1.9 mm in that photo. Annotated measurement: `c-connector-bot
   (`docs/olimex/PICO2-BB48_Rev_A.kicad_pcb`): 27 + 27 pins, 2.54 mm pitch, rows 15.24 mm apart, 1.0 mm drill.
 - **Still worth a caliper check before ordering:** on a real card, measure from the end of the C
   connector's plastic body to the card edge. Expected: about 2.5 mm. Also measure the depth of the guide groove.
+
+## Routing (rev1, routed 2026-11-28)
+
+Picture: `loki-routed.png` (front copper red, back copper blue). KiCad's design rules check with
+schematic parity on the routed board: **0 unconnected, 0 errors, 0 warnings**, both planes filled.
+
+### Layers and rules
+
+| Layer | Use |
+|---|---|
+| F.Cu | Parts and signals, mostly the runs across the board (left–right) |
+| In1.Cu | GND plane, one unbroken piece |
+| In2.Cu | +3V3 plane, one unbroken piece |
+| B.Cu | Signals, mostly the runs up and down, and the 5 V trunk |
+
+Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with a 0.35 mm drill,
+0.2 mm copper to board edge. The board has 8.0 m of track (4.2 m front, 3.8 m back) and 502 vias:
+411 on signals, 61 from GND pads and 30 from +3V3 pads into the planes.
+
+### Where copper is kept away from the edges
+
+| Edge | Rule used when routing | As routed |
+|---|---|---|
+| Top (up) | No track within 3.0 mm | Nearest track is 4.4 mm from the edge |
+| Bottom (down, toward the guide) | No track centre within 2.9 mm | Nearest track centre is 2.90 mm from the edge (y 146.30) |
+| Rear (J1, backplane) | Only the 5 V trunk behind the connector pins | Trunk copper ends 2.2 mm from the edge; no signal beyond it |
+| Front | Project rule only (0.2 mm) | Nearest track is 1.5 mm from the edge |
+
+- The bottom margin is 2.9 mm and not 3.0 mm because of the **ESP32 antenna keep-out** (x 128.9–139.3,
+  y 117.6–144.8, no copper on any layer). Everything that goes from the ESP32 to J10 has to pass
+  between that keep-out and the bottom strip, a channel 1.5 mm high. It carries eight tracks:
+  seven of the eight debug lines plus ESP_3V3 (five on the front, three on the back, 0.32 mm apart).
+  The eighth debug line (IO5) goes round the top of the keep-out. One more track row was needed than
+  a 3.0 mm margin leaves.
+- These margins are for the copper only. The 5 mm strips without parts are unchanged.
+- If the guide groove turns out deeper than about 2.5 mm (the caliper check above), the bottom
+  channel is the place to look first.
+
+### Supplies
+
+| Net | Width | Route | Copper resistance |
+|---|---|---|---|
+| 5V_BUS, rows 2 and 31 of J1 | 0.8 mm | One trunk on the back at x 197.4, behind the pin field, joining both rows | 58 mΩ end to end (94 mm) |
+| 5V_BUS, row 31 → fuse F1 | 0.8 mm | Front, 10.8 mm | 6.6 mΩ |
+| F1 → D1 | 0.8 mm | 2.5 mm, changes layer through one via each way | 4.1 mΩ |
+| 5V_LOCAL, D1 – C1 – D3 | 0.8 mm | Front, a few mm | under 1 mΩ |
+| 5V_LOCAL → Olimex pin J2.29 | 0.5 mm | Front, between the Olimex socket rows, 94 mm | 92 mΩ (46 mV at 0.5 A) |
+| 5V_LOCAL → D4 (ESP32 feed) | 0.5 mm | Branch of the same run, 57 mm | 56 mΩ |
+| VBUS, D4 → ESP32 pin | 0.5 mm | 11 mm | 11 mΩ |
+| UART_5V and F2 → D5 | 0.4 mm | Front, 7–8 mm each | 8–10 mΩ |
+| ESP_3V3 | 0.3 mm | To J7 (76 mm) and to J10 (41 mm) | 125 mΩ and 69 mΩ |
+| ±15 V, +12 V, 5 V standby | 0.5 mm | Only the three pins of each J1 row joined; no load on the card | – |
+| 5V_BUS to R23, R24, R27 and 5V_USB to R28 | 0.25 mm | Pull-ups and LED resistors, milliamps | – |
+
+- **Sized for 1 A** from the backplane. By the IPC-2221 chart formula (35 µm copper, 10 °C rise) a
+  0.8 mm track carries about 2 A and a 0.5 mm track about 1.4 A. These are estimates.
+- **F1 is a 2 A-hold fuse.** The F1 → D1 link goes through a single via each way, which the same
+  formula puts at about 1.7 A. Double those two vias before relying on more than about 1.5 A.
+- GND and +3V3: every surface-mount pad has a 0.3 mm track of about 1 mm to a via into its plane,
+  placed under the chip's body where there is one. Each logic chip's 100 nF capacitor is joined
+  directly to its supply pin on the front, 0.8–1.4 mm of copper away.
+
+### Signals
+
+- **Data bus DBUS0–7:** vertical trunks on the back under the two latch columns (U7/U9/U8 and
+  U1/U3/U2), with a short front track and a via at each latch pin.
+- **BD0–23** (J1 → J8 → 74LVC245 → input latches) and **OBUF** (output latches → 74LVC245) run
+  mostly left–right on the front and cross the data-bus trunks there.
+- Signal and supply tracks are 1.34 times as long in total as the shortest straight-line trees
+  between their pads (about 7.9 m against 5.9 m).
+- **Two long ways round:** `OBUF2_5` (U9.14 – U6.7) is 71 mm against 23 mm straight, and `OBUF2_6`
+  (U9.13 – U6.8) is 77 mm against 23 mm, 4 vias each. They go around U3, because the space under
+  U3 is taken by BD16–23 on the front and the data bus on the back. This does not matter at ND bus
+  speeds. Shortening them means moving parts (more room between the latch columns).
+- Most vias on one net: OUTIDENT_BUS 13, BDRY_BUS 11.
+- Seven right-angle bends remain; there are no sharper ones.
+
+### Copper under parts
+
+- Tracks run under the **Olimex** on both sides (the module is socketed about 11 mm above the board).
+- Tracks run under the **ESP32-S3 module** outside the antenna keep-out.
+- The 5 V trunk runs on the back under the body of **J1**.
+- The drawings of these three parts were not checked for areas where copper is not allowed.
+
+### How it was routed
+
+With a scripted grid search (0.3175 mm grid, rip-up and re-route), not by hand: ground and supply
+pads first, then the supplies, then the data bus, BD, OBUF and the rest, then passes that take each
+net up and lay it again shorter with fewer vias. Every track was measured against the rules as it was
+laid, and KiCad's own check decided at the end. The tracks were not reviewed one by one by hand.

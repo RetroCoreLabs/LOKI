@@ -324,6 +324,22 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > J1 edge = rear, left edge = front. **Open check before ordering:** whether LOKI's bottom edge reaches
 > a card guide. Resolved in the placement: both edges are 9.86 mm from J1's end pins and a 5 mm strip along the top and bottom edges is kept free of parts. Details in
 > `hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`.
+>
+> **UPDATE 2026-11-28 — LOKI rev1 is routed** (`hardware/kicad/rev1/LOKI.kicad_pcb`; details and picture in
+> `hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`, section "Routing"). KiCad's design rules check with
+> schematic parity: 0 unconnected, 0 errors, 0 warnings.
+> - **Four layers**, not two: F.Cu signals, In1 GND plane, In2 +3V3 plane, B.Cu signals. 0.15 mm tracks and
+>   clearance, 0.6/0.35 mm vias. 8.0 m of track, 502 vias (91 of them tie GND and +3V3 pads to the planes).
+> - **5 V:** J1 rows 2 and 31 are joined by a 0.8 mm trunk on the back behind the connector pins;
+>   J1 → F1 → D1 → C1 is 0.8 mm; 5V_LOCAL runs at 0.5 mm to the Olimex (94 mm, 92 mΩ) and to D4 for the
+>   ESP32. Sized for 1 A. F1 is a 2 A-hold fuse, and the F1 → D1 link uses one via each way (about 1.7 A):
+>   double those vias before drawing more than about 1.5 A.
+> - **Data bus DBUS0–7:** vertical trunks on the back under the latch columns, one via at each latch pin.
+>   BD0–23 and OBUF run left–right on the front.
+> - **Edges:** no track within 3.0 mm of the top edge or 2.9 mm of the bottom edge; behind J1 only the 5 V
+>   trunk. The ESP32 antenna keep-out carries no copper; seven debug lines and ESP_3V3 pass below it.
+> - **Known long ways:** OBUF2_5 and OBUF2_6 go around U3 (71 and 77 mm against 23 mm straight). Harmless
+>   at bus speed; shorter only with more room between the latch columns.
 
 ### Pin Count Summary
 
@@ -5994,7 +6010,7 @@ This is the consolidated BOM for one controller card with the **recommended conf
 
 | Item | Part | Qty | Cost (USD) | Notes |
 |------|------|-----|-----------|-------|
-| **PCB** (2-layer, ~100 x 100 mm, HASL, JLCPCB) | -- | 1 | $2-5 | 2-layer is fine -- highest signal rate on our PCB is 8 MHz bus. Quantity 10 drops unit cost further. |
+| **PCB** (LOKI rev1: 4-layer, 99.8 x 98.46 mm, JLCPCB) | -- | 1 | not re-priced | Rev1 is routed on 4 layers (signals outside, GND and +3V3 planes inside). The earlier estimate of $2-5 was for a 2-layer board and has not been checked for 4 layers. |
 
 ### Total Cost per Controller Card
 
