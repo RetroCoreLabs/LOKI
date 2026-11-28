@@ -65,7 +65,7 @@
 	)
 	(attr through_hole)
 	(fp_line
-		(start -7.89 -5.3)
+		(start -7.89 -4.7)
 		(end -7.89 0.26)
 		(stroke
 			(width 0.12)
@@ -465,7 +465,7 @@
 		(uuid "f252fe7a-af92-4dae-97eb-0df26f86a6ae")
 	)
 	(fp_line
-		(start 86.63 -5.3)
+		(start 86.63 -4.7)
 		(end 86.63 0.26)
 		(stroke
 			(width 0.12)

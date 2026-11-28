@@ -77,8 +77,8 @@ any type in firmware.
 > *can* be used on the bench. See `LOKI-MECHANICAL.md`.
 
 - **Footprint:** plain 2×6 2.54 mm holes, `Connector_PinHeader_2.54mm:PinHeader_2x06_P2.54mm_Vertical`.
-  It sits right of the ESP32-S3 mini, between the ESP and the bus connector: pin 1 at x 150.5, y 141.0,
-  and the lowest pad edge is about 8 mm from the bottom board edge. Plated holes only: not assembled,
+  It sits right of the ESP32-S3 mini, between the ESP and the bus connector: pin 1 at x 150.5, y 142.0,
+  and the lowest pad edge is about 6.3 mm from the bottom board edge (outside the 5 mm clear strip). Plated holes only: not assembled,
   excluded from BOM and CPL. Silkscreen reads "ESP32 DEBUG 3V3 ONLY", with a signal name next to every hole.
 - **Bench use only:** solder **straight male pins** for a scope probe or Dupont wires.
 - **Layout:** odd pins (1, 3 … 11 = IO1 IO2 IO4 IO5 GND 3V3) form the lower row, with square pad 1 at
