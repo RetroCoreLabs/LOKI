@@ -28,8 +28,9 @@ run from the command line so that it can be repeated:
 The part numbers come from the schematic's netlist (`--extra-data-file`), not from the board, because the
 board's footprint J2 does not carry its LCSC number (see below). The logo is left out of the list.
 
-**github.io:** not published. The repository is private and the organisation is on GitHub's free plan,
-which has no GitHub Pages for private repositories.
+**github.io:** this folder, and only this folder, is published at
+<https://retrocorelabs.github.io/LOKI/> by `.github/workflows/pages.yml` on every push that changes it.
+The interactive BOM is at <https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html>.
 
 ## Manufacturing files
 

@@ -145,7 +145,7 @@ manager, observability, console reference, testing).
 | [`docs/design/TANG-LATCH-EMULATION.md`](docs/design/) | Tang Nano 20K bring-up rig: emulated latch layer + simPico plan, and the physical seam |
 | [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and Gowin build notes — generated from the dupont wiring map |
 | [`hardware/kicad/`](hardware/kicad/README.md) | the card's KiCad projects, one folder per board revision (`rev1/` is current) |
-| [`docs/hardware/`](docs/hardware/README.md) | LOKI rev1 board documents: interactive HTML BOM, and the gerbers, placement file and bills of materials for JLCPCB |
+| [`docs/hardware/`](docs/hardware/README.md) | LOKI rev1 board documents: interactive HTML BOM ([live](https://retrocorelabs.github.io/LOKI/)), and the gerbers, placement file and bills of materials for JLCPCB |
 
 > All LOKI design docs and the KiCad project live in this repo. Reference material (ND manuals,
 > backplane photos, datasheets) stays in `NDInsight/SINTRAN/Devices/BusSignals/` — see
