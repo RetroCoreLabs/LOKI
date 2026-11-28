@@ -6,7 +6,7 @@ the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 | Document | What it is |
 |---|---|
 | [`loki-rev1-ibom.html`](loki-rev1-ibom.html) | **Interactive HTML BOM**: the board front and back with every part, track and net; click a row to light up its parts, tick off "Sourced" and "Placed". Download it and open it in a browser; GitHub shows only its source. |
-| [`../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/) | Gerbers, drill files, placement file and bills of materials for JLCPCB |
+| [`../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/) | Gerbers, drill files, placement file and bill of materials for JLCPCB |
 | [`../../hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`](../../hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md) | Orientation in the crate, edge distances, routing |
 
 ![Interactive BOM](loki-rev1-ibom.png)
@@ -44,7 +44,6 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 | `gerbers/` | The same files unzipped, plus a drill map of each drill file |
 | `positions.csv` | Placement file in JLCPCB's columns (Designator, Mid X, Mid Y, Layer, Rotation), 95 parts, all on the top side |
 | `bom-jlcpcb.csv` | Bill of materials in JLCPCB's columns (Comment, Designator, Footprint, LCSC Part #), 27 rows: the parts that have a row in `positions.csv` |
-| `bom.csv` | The full list with manufacturer and manufacturer's part number, 31 rows (J9 and J10 are holes only and have no part) |
 | `LOKI.net` | The schematic's netlist the lists were made from |
 | `design-rules-check.json` | KiCad's check of the board the files were plotted from |
 
