@@ -8,4 +8,5 @@
   (lib (name "ndmodule")(type "KiCad")(uri "${KIPRJMOD}/footprints/ndmodule.pretty")(options "")(descr "ND Module misc footprints"))
   (lib (name "Olimex_BB48")(type "KiCad")(uri "${KIPRJMOD}/footprints/Olimex_BB48.pretty")(options "")(descr "Olimex BB48 socket footprint"))
   (lib (name "WEMOS")(type "KiCad")(uri "${KIPRJMOD}/footprints/WEMOS.pretty")(options "")(descr "LOLIN/WEMOS S2/S3 mini (from HDLCGateway)"))
+  (lib (name "LOKI_Graphics")(type "KiCad")(uri "${KIPRJMOD}/footprints/LOKI_Graphics.pretty")(options "")(descr "LOKI / RetroCoreLabs logos and board graphics"))
 )

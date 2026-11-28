@@ -313,9 +313,17 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > - **J6 UART** (PicoBlade 4-pin, CYD "P1" convention) and **J7 Qwiic** (I²C) on the ESP32-S3 companion.
 > - **J8 J_LA**: shrouded 2×10 logic-analyzer header with 16 ND-bus control signals (optional fit).
 > - **J9** (DNP holes, 2.54 mm): GND / GPIO3 / +3V3, with **LED4** on GPIO3 (active-low debug LED).
-> - **J10 PMOD (ESP32)** (DNP holes, Pmod-host right-angle footprint at the bottom edge between the ESP32
->   and the bus connector): Pmod 1–6 = IO1 IO2 IO4 IO5 GND 3V3, Pmod 7–12 = IO6 IO9 IO3 IO14 GND 3V3,
->   powered from the S3 mini's own 3.3 V (ESP_3V3). 3.3 V only.
+> - **J10 "PMOD (ESP32)"** = **debug breakout only** (DNP holes at the bottom edge between the ESP32 and
+>   the bus connector): 1–6 = IO1 IO2 IO4 IO5 GND 3V3, 7–12 = IO6 IO9 IO3 IO14 GND 3V3 (Pmod order),
+>   powered from the S3 mini's own 3.3 V (ESP_3V3). 3.3 V only. In the crate the C connector is at the
+>   bottom and the component side faces right, so LOKI's bottom edge points **down** into the bottom
+>   support. A Pmod module can never be plugged in there, and none is planned.
+>
+> **Mechanics (2026-11-28):** the C connector is the lowest backplane connector, and cards go in with the
+> component side facing right. KiCad top edge = up, bottom edge = down (toward the bottom guide),
+> J1 edge = rear, left edge = front. **Open check before ordering:** whether LOKI's bottom edge reaches
+> the bottom card guide. The ESP32 module comes within 0.65 mm of that edge. Details in
+> `hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`.
 
 ### Pin Count Summary
 

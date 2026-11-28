@@ -67,14 +67,21 @@ The signal meaning of IO1–IO8 depends on the Pmod type (SPI type 2/2A, UART ty
 GPIO type 1). A host connector built to this pinout with GPIO-matrix-capable pins (ESP32-S3) can serve
 any type in firmware.
 
-### LOKI rev1: J10 "PMOD (ESP32)" — holes only (DNP, 2026-11-28)
+### LOKI rev1: J10 "PMOD (ESP32)" — debug breakout, holes only (DNP, 2026-11-28)
+
+> **Decision 2026-11-28: J10 is a debug breakout, not a Pmod port.** In the crate the C connector is
+> at the bottom, and the component side faces right. LOKI's bottom edge therefore points **down**,
+> into the bottom support, so a Pmod module plugged into J10 can never be used in the crate. A Pmod
+> socket will most likely never be fitted. The holes stay because the 8 spare ESP32-S3 signals + GND/3V3
+> are useful for bench debugging (scope probe, Dupont pins). The Pmod pin order is kept only so a Pmod
+> *can* be used on the bench. See `LOKI-MECHANICAL.md`.
 
 - **Footprint:** `PinSocket_2x06_P2.54mm_Horizontal` (Pmod-host right-angle socket footprint), placed
   at the **bottom edge, right of the ESP32-S3 mini** (pin 1 at x 150.5, y 137.4). Plated holes only:
-  not assembled, excluded from BOM and CPL. Nothing protrudes, so it is safe in the crate.
-- **Bench options:** solder a 2×6 2.54 mm **right-angle female socket** (the Pmod then sits in the
-  board plane, sticking out past the bottom edge) or **straight male pins** (Pmod cable / Dupont).
-  The silkscreen outline shows where the right-angle socket body goes.
+  not assembled, excluded from BOM and CPL. Nothing protrudes as long as the holes stay empty.
+- **Bench use only:** solder **straight male pins** for a scope probe or Dupont wires. A right-angle
+  socket (with the Pmod sticking out past the bottom edge) is only possible with the card out of the
+  crate.
 - **Orientation (Digilent spec):** looking into the socket from outside the board, pin 1 is top-left.
   The upper row = J10 odd pins = Pmod 1–6, which is the row farther from the edge. Pad 1 is square,
   at the left when viewed from the component side.
