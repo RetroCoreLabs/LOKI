@@ -87,3 +87,29 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 5. **JLCPCB's own KiCad plugins** (Fabrication Toolkit and JLCPCB Tools are installed for KiCad 9) make the
    same set of files and apply their rotation corrections. They read the LCSC number from the board's
    footprints; every footprint now carries the same number as its symbol.
+
+## J1: the backplane connector
+
+J1 is the HCTL `HC-CZ254-3-32-W-12.89-G0-M` (LCSC C53054908, DIN 41612 type C, 96 pins, male, right-angle,
+brass contacts with gold flash, 3 A), chosen 2026-11-28 in place of the TE 5650473-5 (C305950) at under a
+third of the price ($1.72 each at LCSC's list price for five, against $6.04 each on JLCPCB's order page).
+Its datasheet's recommended board layout against our footprint `DIN41612_R_3x32_Male_Horizontal_THT`:
+
+| Dimension | HCTL datasheet | LOKI footprint |
+|---|---|---|
+| Pin pitch along the rows | 2.54 mm | 2.54 mm |
+| Row a – b – c | 2.54 mm each, 5.08 mm a to c | 2.54 mm each |
+| First to last pin, 2.54 × 31 | 78.74 mm | 78.74 mm |
+| Mounting holes apart, 2.54 × 32 + 7.62 | 88.90 mm | 88.90 mm |
+| Mounting hole to row a | 2.55 mm | 2.54 mm |
+| Mounting hole to pin 1, along the rows | 5.08 mm | 5.08 mm |
+| Pin hole | Ø 1.0 mm | 1.0 mm |
+| Mounting hole | Ø 2.8 mm | 2.85 mm |
+| Row nearest the board edge | a | A |
+| Pin 1 end, seen from the component side with the edge on the right | top | top (pin 1 at y 60.60) |
+
+- The datasheet does not dimension where the board edge may be. Scaled from its side view, the body's step
+  is about 2.95 mm beyond the mounting holes; LOKI's edge is 2.76 mm beyond them, so the board stops about
+  0.2 mm short of the step. That figure is read off the drawing, not a stated dimension.
+- Not checked: the length and shape of the mating pins against the ND backplane's sockets. Both parts claim
+  DIN 41612; try one connector in the backplane before soldering the rest.

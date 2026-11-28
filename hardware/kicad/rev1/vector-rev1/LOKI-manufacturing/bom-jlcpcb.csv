@@ -1,5 +1,5 @@
 Comment,Designator,Footprint,LCSC Part #
-DIN41612 C 96p male R/A,J1,DIN41612_R_3x32_Male_Horizontal_THT,C305950
+DIN41612 C 96p male R/A,J1,DIN41612_R_3x32_Male_Horizontal_THT,C53054908
 J_LA Logic16 probe (shrouded 2x10),J8,IDC-Header_2x10_P2.54mm_Vertical,C109406
 0R,R25,R_0603_1608Metric,C21189
 1x27 2.54 mm female socket (Olimex BB48R rows EXT1 and EXT2),"J2,J3",PinSocket_1x27_P2.54mm_Vertical,C2883744
