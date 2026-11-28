@@ -20,15 +20,15 @@
 
 ## Consequences
 
-1. **J10 is a debug breakout, not a Pmod port.** J10 is on the bottom edge, so a right-angle Pmod socket
-   would point down into the bottom support. A plugged-in Pmod can never work in the crate. A Pmod
-   connector will most likely never be fitted. J10 stays as **DNP holes** because the 8 spare ESP32-S3
-   signals plus GND/3V3 are useful for bench debugging (scope probe, Dupont pins). The Pmod pin order
-   is kept only so a Pmod *could* be used on the bench.
+1. **J10 is a debug breakout, not a Pmod port.** Near the bottom edge, a right-angle Pmod socket would
+   point down into the bottom support, so a plugged-in Pmod can never work in the crate, and none will
+   be fitted. J10 was therefore changed to a plain 2×6 hole footprint labelled **"ESP32 DEBUG"** and
+   moved up, so its pads end about 8 mm from the bottom edge. The 8 spare ESP32-S3 signals plus GND/3V3
+   remain for bench debugging (scope probe, Dupont pins). The Pmod pin order is kept only as a convention.
 2. **Bottom-edge clearance is an open check.** The ESP32-S3 mini (A1) footprint reaches y = 149.3
-   (0.65 mm from the edge), and J10's outline and the bottom edge of J1 are also close to it. If LOKI's
-   bottom edge enters the bottom card guide, or rests against the bottom support, parts within roughly
-   4 mm of that edge could collide.
+   (0.65 mm from the edge), and the bottom end of J1 is also close to it. If LOKI's bottom edge enters
+   the bottom card guide, or rests against the bottom support, parts within roughly 4 mm of that edge
+   could collide.
    **To measure on the machine before ordering:** the distance from the lowest pin of the C connector
    (or the end of its body) to the bottom card guide. Also measure the guide depth and width, and the
    slot pitch. LOKI's J1 body ends about 2.5 mm above the board's bottom edge. If the guide reaches the

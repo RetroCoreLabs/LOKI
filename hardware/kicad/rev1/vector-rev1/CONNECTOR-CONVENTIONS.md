@@ -67,7 +67,7 @@ The signal meaning of IO1–IO8 depends on the Pmod type (SPI type 2/2A, UART ty
 GPIO type 1). A host connector built to this pinout with GPIO-matrix-capable pins (ESP32-S3) can serve
 any type in firmware.
 
-### LOKI rev1: J10 "PMOD (ESP32)" — debug breakout, holes only (DNP, 2026-11-28)
+### LOKI rev1: J10 "ESP32 DEBUG" — debug breakout, holes only (DNP, 2026-11-28)
 
 > **Decision 2026-11-28: J10 is a debug breakout, not a Pmod port.** In the crate the C connector is
 > at the bottom, and the component side faces right. LOKI's bottom edge therefore points **down**,
@@ -76,15 +76,14 @@ any type in firmware.
 > are useful for bench debugging (scope probe, Dupont pins). The Pmod pin order is kept only so a Pmod
 > *can* be used on the bench. See `LOKI-MECHANICAL.md`.
 
-- **Footprint:** `PinSocket_2x06_P2.54mm_Horizontal` (Pmod-host right-angle socket footprint), placed
-  at the **bottom edge, right of the ESP32-S3 mini** (pin 1 at x 150.5, y 137.4). Plated holes only:
-  not assembled, excluded from BOM and CPL. Nothing protrudes as long as the holes stay empty.
-- **Bench use only:** solder **straight male pins** for a scope probe or Dupont wires. A right-angle
-  socket (with the Pmod sticking out past the bottom edge) is only possible with the card out of the
-  crate.
-- **Orientation (Digilent spec):** looking into the socket from outside the board, pin 1 is top-left.
-  The upper row = J10 odd pins = Pmod 1–6, which is the row farther from the edge. Pad 1 is square,
-  at the left when viewed from the component side.
+- **Footprint:** plain 2×6 2.54 mm holes, `Connector_PinHeader_2.54mm:PinHeader_2x06_P2.54mm_Vertical`.
+  It sits right of the ESP32-S3 mini, between the ESP and the bus connector: pin 1 at x 150.5, y 141.0,
+  and the lowest pad edge is about 8 mm from the bottom board edge. Plated holes only: not assembled,
+  excluded from BOM and CPL. Silkscreen reads "ESP32 DEBUG 3V3 ONLY", with a signal name next to every hole.
+- **Bench use only:** solder **straight male pins** for a scope probe or Dupont wires.
+- **Layout:** odd pins (1, 3 … 11 = IO1 IO2 IO4 IO5 GND 3V3) form the lower row, with square pad 1 at
+  the left. Even pins (2, 4 … 12 = IO6 IO9 IO3 IO14 GND 3V3) form the upper row. The table below keeps
+  the Pmod numbering (Pmod n = J10 odd pin for 1–6, J10 even pin for 7–12).
 
 | Pmod pin | Signal | Pmod pin | Signal |
 |---|---|---|---|

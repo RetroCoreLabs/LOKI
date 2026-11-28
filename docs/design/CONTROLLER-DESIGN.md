@@ -313,8 +313,8 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > - **J6 UART** (PicoBlade 4-pin, CYD "P1" convention) and **J7 Qwiic** (I²C) on the ESP32-S3 companion.
 > - **J8 J_LA**: shrouded 2×10 logic-analyzer header with 16 ND-bus control signals (optional fit).
 > - **J9** (DNP holes, 2.54 mm): GND / GPIO3 / +3V3, with **LED4** on GPIO3 (active-low debug LED).
-> - **J10 "PMOD (ESP32)"** = **debug breakout only** (DNP holes at the bottom edge between the ESP32 and
->   the bus connector): 1–6 = IO1 IO2 IO4 IO5 GND 3V3, 7–12 = IO6 IO9 IO3 IO14 GND 3V3 (Pmod order),
+> - **J10 "ESP32 DEBUG"** = **debug breakout only** (DNP 2×6 2.54 mm holes between the ESP32 and the bus
+>   connector, ~8 mm above the bottom edge): 1–6 = IO1 IO2 IO4 IO5 GND 3V3, 7–12 = IO6 IO9 IO3 IO14 GND 3V3 (Pmod order),
 >   powered from the S3 mini's own 3.3 V (ESP_3V3). 3.3 V only. In the crate the C connector is at the
 >   bottom and the component side faces right, so LOKI's bottom edge points **down** into the bottom
 >   support. A Pmod module can never be plugged in there, and none is planned.
