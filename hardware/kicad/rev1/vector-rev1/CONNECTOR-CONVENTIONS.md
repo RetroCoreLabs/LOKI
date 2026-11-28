@@ -15,7 +15,8 @@ Reference: ESP32 Cheap Yellow Display P1
 | 3 | RX  | this card's UART RX (default), through 1 kΩ |
 | 4 | GND | ground |
 
-- Connector: 4-pin 1.25 mm Molex PicoBlade (LOKI uses Molex 53261-0471, SMD right-angle, LCSC C240847).
+- Connector: 4-pin 1.25 mm Molex PicoBlade or compatible, SMD right-angle (LOKI: Megastar ZX-MX1.25-4PWT,
+  LCSC C7430470, on the Molex 53261-0471 footprint; the Molex part, C240847, was out of stock).
 - Logic: 3.3 V.
 - **Straight 1:1 cable, no crossover anywhere** (not on the board, not in the cable). Two cards with
   this pinout therefore meet TX-to-TX; **one end swaps TX/RX in software**:

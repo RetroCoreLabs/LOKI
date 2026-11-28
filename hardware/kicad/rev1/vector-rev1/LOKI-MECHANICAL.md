@@ -59,6 +59,11 @@ shifts it by about 1.9 mm in that photo. Annotated measurement: `c-connector-bot
     pins 1–27, the row next to the ESP32) and **J3** = row EXT2 (module pins 28–54, the row next to the
     latches). Their pads keep the module's pin numbers. The module's outline, pin-1 mark and 3D model
     are a board-only footprint, MOD1.
+  - The ESP32-S3 mini is socketed the same way since 2026-11-28, so that JLCPCB can fit everything but
+    the two modules: **J4** = rows A+B (the two rows next to the bottom edge) and **J5** = rows C+D (the
+    two rows next to the Olimex), each a 2×8 socket 8.5 mm high, on the same 32 holes as before (no pad
+    moved, no track changed). Pads keep the module's names A1–D8. The module's outline and pin-1 mark
+    are the board-only footprint MOD2; the old part A1 is gone.
 - **Drill holes:** every through-hole pad is 1.0 mm (J1 solder pins and all 0.64 mm square header pins),
   and J1's mounting holes are 2.85 mm. J2 and J3 were checked against Olimex's own board file
   (`docs/olimex/PICO2-BB48_Rev_A.kicad_pcb`): 27 + 27 pins, 2.54 mm pitch, rows 15.24 mm apart, 1.0 mm drill.

@@ -319,6 +319,12 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 >   bottom and the component side faces right, so LOKI's bottom edge points **down** into the bottom
 >   support. A Pmod module can never be plugged in there, and none is planned.
 >
+> **UPDATE 2026-11-28 — both modules are socketed, JLCPCB fits everything else.** Olimex on **J2/J3**
+> (2 × 1×27), LOLIN S3 mini on **J4/J5** (2 × 2×8, rows A+B and C+D); the modules are bought separately
+> and plugged in. Parts that were out of stock at JLCPCB were swapped for pin-compatible ones (TI
+> SN74LVC07ADR, TI SN74LVC574ADWR, a 1.25 mm UART header from Megastar); the list with LCSC numbers is in
+> `docs/hardware/README.md`.
+>
 > **Mechanics (2026-11-28):** the C connector is the lowest backplane connector, and cards go in with the
 > component side facing right. KiCad top edge = up, bottom edge = down (toward the bottom guide),
 > J1 edge = rear, left edge = front. **Open check before ordering:** whether LOKI's bottom edge reaches
