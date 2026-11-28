@@ -1,4 +1,14 @@
-# NDModulE — ND Controller card Emulator
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/LOKI-logo.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/LOKI-logo-dark.png">
+    <img alt="LOKI — ND-100 Controller Emulator" src="assets/LOKI-logo-dark.png" width="640">
+  </picture>
+</p>
+
+# LOKI — ND Controller card Emulator
+
+*(formerly NDModulE)*
 
 An **RP2350**-based card that plugs into the Norsk Data **ND-100 / ND-110 / ND-120**
 backplane and emulates peripherals (papertape TAPE-400, floppy DMA, SMD disk).
