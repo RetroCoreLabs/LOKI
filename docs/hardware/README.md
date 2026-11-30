@@ -14,6 +14,7 @@ the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 | [`loki-rev1-ibom.html`](loki-rev1-ibom.html) | **Interactive HTML BOM**: the board front and back with every part, track and net; click a row to light up its parts, tick off "Sourced" and "Placed". Download it and open it in a browser; GitHub shows only its source. |
 | [`../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](../../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/) | Gerbers, drill files, placement file and bill of materials for JLCPCB |
 | [`../../hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`](../../hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md) | Orientation in the crate, edge distances, routing |
+| [`CHIP-SELECTION.md`](CHIP-SELECTION.md) | Every chip on the board: what it does, why it was chosen, and the alternatives |
 
 ![Interactive BOM](loki-rev1-ibom.png)
 
