@@ -166,8 +166,8 @@ sequenceDiagram
     Note over SL: binack_fall + READ + claimed:<br/>rd = dev->read(address)<br/>bd_in_n = ~rd, bdap_n = false, bdry_n = false
     SL->>DEV: read(address)
     DEV-->>SL: 16-bit value
-    SL->>FE: drive ~rd on BD, assert BDAP + BDRY
-    FE->>CPU: read data on BD, BDAP+BDRY asserted
+    SL->>FE: drive ~rd on BD, assert BDRY (not BDAP: only a DMA master drives it)
+    FE->>CPU: read data on BD, BDRY asserted
     CPU->>SL: release BIOXE (bioxe_n rises)
     Note over SL: bioxe_rise: release BDRY/BDAP/BINPUT,<br/>bd_in_n = 0xFFFFFF (release BD), phase = IDLE
     SL->>FE: high-Z the BD driver (bd_release)
@@ -296,7 +296,7 @@ sequenceDiagram
         SL->>CPU: assert BINPUT, drive ~idcode
         CPU->>SL: assert BINACK
         Note over SL: binack_fall (not READ) + idcode>0:<br/>bd_in_n = ~idcode, bdap_n=false, bdry_n=false
-        SL->>CPU: BDAP + BDRY + ident code
+        SL->>CPU: BDRY + ident code
         CPU->>SL: OUTIDENT rises
         Note over SL: outident_rise: idcode=0, release BINPUT/BDRY,<br/>bd_in_n = 0xFFFFFF (release)
     else nobody on this level (idcode == 0)
