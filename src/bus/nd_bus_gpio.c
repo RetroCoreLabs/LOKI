@@ -100,8 +100,9 @@ static void __not_in_flash_func(bd_release)(void)
     gpio_put(NDB_PIN_BD_OE_BUS, 1);
 }
 
-/* Trigger sniffs are active-LOW (74LVC14 buffers, bus lines negated HIGH). */
-static inline bool trig_active(unsigned pin) { return gpio_get(pin) == 0; }
+/* Every bus input reaches its GPIO through a 74LVC14 Schmitt INVERTER (U10/U11).
+ * The bus lines are active LOW, so at the GPIO: 1 = asserted, 0 = released. */
+static inline bool trig_active(unsigned pin) { return gpio_get(pin) != 0; }
 
 /* --- interrupt lines: LATCHED via LE_INT, gated by /OE_INT -------------- *
  * The 4 BINT levels are not dedicated GPIO. We keep the mask here (bit n = level
@@ -249,14 +250,16 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         g_slave_ready = true;
     }
 
-    /* Sample the raw bus signal levels. nd_bus_slave wants the WIRE level (1 =
-     * released/high, 0 = asserted/low) - gpio_get returns exactly that, so NO
-     * inversion here (the machine inverts BD itself). Map OUTIDENT <- the ident
+    /* Sample the bus control inputs. nd_bus_slave wants the WIRE level (1 =
+     * released/high, 0 = asserted/low). The GPIOs sit behind the 74LVC14
+     * inverters (U10/U11), so a GPIO reads 1 when the line is ASSERTED: invert
+     * here to get the wire level back. (BD is different: the input latches do
+     * not invert, and the machine inverts BD itself.) Map OUTIDENT <- the ident
      * daisy input pin (/INIDENT arriving at this slot). */
-    in.bapr_n     = gpio_get(NDB_PIN_BAPR_IN)    != 0;
-    in.bioxe_n    = gpio_get(NDB_PIN_BIOXE_IN)   != 0;
-    in.binack_n   = gpio_get(NDB_PIN_BINACK_IN)  != 0;
-    in.outident_n = gpio_get(NDB_PIN_INIDENT_IN) != 0;
+    in.bapr_n     = !trig_active(NDB_PIN_BAPR_IN);
+    in.bioxe_n    = !trig_active(NDB_PIN_BIOXE_IN);
+    in.binack_n   = !trig_active(NDB_PIN_BINACK_IN);
+    in.outident_n = !trig_active(NDB_PIN_INIDENT_IN);
 
     /* BD 0-23 as driven by the CPU, RAW (active low). TODO(hw): the input
      * latches (74LVC574) capture BD on a clock edge; whether that edge is /BAPR

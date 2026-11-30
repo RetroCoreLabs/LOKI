@@ -101,7 +101,7 @@ static uint16_t bms_iox_read(bms_sim *S, uint16_t addr, bool expect_claimed)
     for (guard = 0; S->out.bdry_n && guard < 50; guard++)
         bms_step(S);
     CHECK(!S->out.bdry_n, "iox_read: BDRY asserted");
-    CHECK(!S->out.bdap_n, "iox_read: BDAP asserted with BDRY");
+    CHECK(S->out.bdap_n, "iox_read: BDAP left released (only a DMA master drives it)");
     data = (uint16_t)((~S->out.bd_in_n) & 0xFFFFu);
 
     S->in.binack_n = true;

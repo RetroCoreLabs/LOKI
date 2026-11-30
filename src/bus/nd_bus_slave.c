@@ -136,20 +136,22 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
 
     /* --- Read answer: BINACK falling (NDBus.cpp:220-236) ------------------ *
      * CPU is ready to receive. A claimed READ drives the read data; otherwise
-     * a pending IDENT answer drives its code. Both assert BDAP + BDRY. */
+     * a pending IDENT answer drives its code. Both assert BDRY only.
+     * BDAP is NOT asserted here: on the ND-100 bus only a DMA master drives
+     * BDAP~ (ND 3207 drawings: BDAP~ comes from the DMA logic alone), so an
+     * IOX/IDENT slave must leave it released. (NDBus.cpp asserted it; that was
+     * the emulator's shortcut, wrong on a real backplane.) */
     if (binack_fall)
     {
         if (s->phase == ND_BUS_SLAVE_READ && s->bus_claimed)
         {
             uint16_t rd = s->dev->read(s->dev->ctx, s->bus_address);
             s->bd_in_n = (~(uint32_t)rd) & 0xFFFFFFu;          /* :225 invert   */
-            s->bdap_n  = false;
             s->bdry_n  = false;
         }
         else if (s->idcode > 0)
         {
             s->bd_in_n = (~(uint32_t)s->idcode) & 0xFFFFFFu;   /* :232          */
-            s->bdap_n  = false;
             s->bdry_n  = false;
         }
     }

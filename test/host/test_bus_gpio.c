@@ -73,13 +73,15 @@ static nd_bus_slave_dev  g_dev = {
     dv_claims, dv_read, dv_write, dv_ident, &g_dev_state
 };
 
-/* Present one set of sampled bus levels + input-latch contents, then poll. */
+/* Present one set of bus WIRE levels (1 = released, 0 = asserted) + input-latch
+ * contents, then poll. The control inputs reach the GPIOs through the 74LVC14
+ * inverters (U10/U11), so the pin level is the inverse of the wire level. */
 static void poll_cycle(int bapr, int bioxe, int binack, int ident, uint32_t raw)
 {
-    gm_set_pin(NDB_PIN_BAPR_IN,    bapr);
-    gm_set_pin(NDB_PIN_BIOXE_IN,   bioxe);
-    gm_set_pin(NDB_PIN_BINACK_IN,  binack);
-    gm_set_pin(NDB_PIN_INIDENT_IN, ident);
+    gm_set_pin(NDB_PIN_BAPR_IN,    !bapr);
+    gm_set_pin(NDB_PIN_BIOXE_IN,   !bioxe);
+    gm_set_pin(NDB_PIN_BINACK_IN,  !binack);
+    gm_set_pin(NDB_PIN_INIDENT_IN, !ident);
     gm_set_input_latch(raw);
     nd_bus_gpio_poll(&g_dev);
 }
@@ -104,7 +106,7 @@ int main(void)
     CHECK_EQ(gm_output_latch(), INV(DEV_RD_DATA),
              "read: inverted read data reassembled in the 3 output latches");
     CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "read: BDRY asserted");
-    CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 0, "read: BDAP asserted");
+    CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 1, "read: BDAP left released (only a DMA master drives it)");
     CHECK_EQ(g_dev_state.last_read_addr, DEV_RD_ADDR,
              "read: device saw the logical addr (chunk read + de-invert)");
 
