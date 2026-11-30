@@ -11,6 +11,10 @@ connectors and LEDs are not covered.
   above each table);
   everything else is stated as general knowledge of the part family and should be checked before it
   is relied on.
+- **In KiCad:** every chip symbol (and the module sockets J2–J5) carries the same figures in hidden fields:
+  `Ratings` (the key datasheet limits, with the datasheet revision), `Chip_Doc` (the section here) and a
+  corrected `Datasheet` link; J2–J5 also have `Chip_Datasheet` for the RP2350 / ESP32-S3. Open a symbol's
+  properties (E) to see them.
 - **Stock** is JLCPCB's parts list on the date given, for 5 boards. It moves; the order page decides.
 - **Drop-in** = same footprint and pinout, only the part number changes. **Redesign** = schematic and
   board change.
