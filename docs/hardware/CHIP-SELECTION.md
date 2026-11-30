@@ -7,7 +7,8 @@ connectors and LEDs are not covered.
 - The bus drive changes of 2026-11-30 are argued in detail, with sources, in
   [`../design/BUS-DRIVE-REVIEW.md`](../design/BUS-DRIVE-REVIEW.md). This document summarises them.
 - **"Datasheet"** after a number means it was read from the maker's datasheet during the review
-  (all chips in sections 3–10 were checked on 2026-11-30, except the SMBJ5.0A);
+  (every chip in sections 1–10 was checked on 2026-11-30; the datasheet and revision are named
+  above each table);
   everything else is stated as general knowledge of the part family and should be checked before it
   is relied on.
 - **Stock** is JLCPCB's parts list on the date given, for 5 boards. It moves; the order page decides.
@@ -61,6 +62,24 @@ The ND-100 bus facts everything below is measured against:
 - **Socketed:** JLCPCB does not have to place an RP2350 and its support parts, and the module can be
   replaced. Two 1×27 2.54 mm sockets (J2/J3, YIXINYING YXY-PM2.54-1X27PIN-DIP-H8.5Y, C56435451).
 
+Datasheet numbers (Raspberry Pi RP2350 datasheet, release 9, §14.9 tables 1680–1684 and appendix C)
+and what they mean on LOKI. The module (flash, PSRAM, 3.3 V regulator) is Olimex's; LOKI only sees the
+RP2350's pins and the module's 3.3 V output.
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| IOVDD | 3.63 V abs. max. | the module's own 3.3 V regulator; LOKI's +3V3 logic runs from the same rail, so the RP2350 and the latches/receivers power up together |
+| Pin voltage, fault-tolerant (FT) pins, GPIO0–39 | 5.5 V abs. max. **only while IOVDD is 3.3 V**; 3.63 V with IOVDD = 0 ("very little current flows") | no GPIO sees 5 V: every bus line reaches the RP2350 through U10/U11 or the 74LVC574A latches, all on 3.3 V. Matters only for the S3 link when one module is powered and the other is not (R31/R32 470 Ω, R30 1 k in series) |
+| Pin voltage, standard pins (GPIO40–47, the ADC pins) | −0.5 to IOVDD + 0.5 V | LOKI uses them only as outputs into 3.3 V logic: OE_INT_n (U16), BAPR/BDRY/BINPUT/BDAP/BREQ_OUT (U12), the two U14 /OE inputs |
+| VIH / VIL at IOVDD 3.3 V | ≥ 2.0 V / ≤ 0.8 V; hysteresis ≥ 0.2 V with the Schmitt trigger on | inputs come from push-pull LVC outputs (≥ VCC − 0.2 V / ≤ 0.2 V at light load): wide margin |
+| Input leakage | ≤ 1 µA | |
+| Output | VOH ≥ 2.62 V, VOL ≤ 0.5 V at the selected drive (2/4/8/12 mA; default 4 mA) | loads are CMOS inputs plus the 10 k pull-ups on the OE/strobe lines (0.33 mA) |
+| Total GPIO current | 100 mA sourced and 100 mA sunk, all pins together | far under; the heartbeat LED is the module's own (GPIO25) |
+| Internal pull-up / pull-down | 32–86 kΩ / 36–113 kΩ | too weak to hold power-up states on their own: LOKI uses 10 k external pull-ups on every enable |
+| ESD | HBM 2 kV (FT pins 4 kV), CDM 500 V | handling only; no GPIO goes to a connector directly |
+| Ambient temperature | −40 to 85 °C | |
+| Erratum RP2350-E9 (A2 stepping) | "increased leakage current on Bank 0 GPIO when pad input is enabled"; fixed from A3 | a pin held only by the internal pull-down can float up. LOKI's inputs are driven push-pull; DBUS (GPIO12–19) floats between transfers, so firmware must not rely on internal pull-downs there. Check the stepping printed on the module's chip |
+
 **Options**
 
 | Option | For | Against |
@@ -82,6 +101,20 @@ reset on GPIO2), has the J6 UART and J7 Qwiic connectors.
 - Small (34 × 25 mm), USB-C on board, its own 3.3 V regulator, cheap and widely sold.
 - **Socketed** on two 2×8 2.54 mm sockets (J4/J5, BOOMELE 2.54-2*8P, C30734): JLCPCB fits the sockets,
   the module is plugged in.
+
+Datasheet numbers (Espressif ESP32-S3 Series Datasheet v2.2, §5.1–5.4) and what they mean on LOKI.
+LOKI connects to the S3 mini's pins, so these are the chip's limits; the LOLIN board adds its regulator
+and USB.
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Supply pins | −0.3 to 3.6 V abs. max., 3.0–3.6 V recommended; supply should deliver ≥ 500 mA | the S3 mini's own regulator from its VBUS (5V_LOCAL through D4, or its USB) |
+| Input voltage | VIH ≥ 0.75 × VDD (2.48 V) up to **VDD + 0.3 V (3.6 V)**; VIL ≤ 0.25 × VDD (0.83 V) | **not 5 V tolerant**: nothing from the ND bus reaches the S3. Its inputs come from the RP2350 (3.3 V) and from J6/J7 through U17/U18 and R33/R34 |
+| Input current | ≤ 50 nA | |
+| Output | VOH ≥ 0.8 × VDD, VOL ≤ 0.1 × VDD (light load); typ. 40 mA source at 2.64 V, 28 mA sink at 0.495 V (drive setting 3) | MISO and INT_FROM_ESP go to the RP2350 through R31/R32 (470 Ω): with the RP2350 unpowered, at most 3.3 V / 470 Ω ≈ 7 mA into its pin |
+| Cumulative I/O current | 1 500 mA (abs. max.) | far under |
+| Internal pull-up / pull-down | typ. 45 kΩ | EN is driven by RP2350 GPIO2 through R30 (1 k); the S3 mini has its own EN pull-up and capacitor |
+| Strapping | GPIO0 and GPIO46 select boot mode at reset (GPIO0 high = normal SPI boot) | keep GPIO0 free of anything that pulls it low at reset |
 
 **Options**
 
@@ -155,6 +188,23 @@ Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
   LOKI's own cycles.
 - Stock 2026-11-30: 2 074 (C458772).
 
+Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Supply | 2.7–3.6 V operating | +3V3 |
+| Input / output voltage | −0.5 to 7 V abs. max. (outputs in Hi-Z or off) | BD lines rest at 3.0 V, other cards drive them to TTL highs up to 5 V |
+| VIH / VIL | ≥ 2.0 V / ≤ 0.8 V | A side is fed by the 74LVC574A latches (3.3 V) |
+| Output low | VOL ≤ 0.5 V at 32 mA (typ. 0.3 V), ≤ 0.55 V at 64 mA (typ. 0.4 V), VCC 3.0 V | a BD line needs 38 mA at 0.5 V: worst case ≈ 0.51 V, typical ≈ 0.32 V, inside ND's 0–0.5 V |
+| Output current, recommended | IOL 32 mA continuous; 64 mA at ≤ 50 % duty and ≥ 1 kHz; IOH −32 mA (VOH ≥ 2.0 V) | 38 mA only while LOKI drives its own cycle: well under 50 % duty |
+| Output current, abs. max. | 128 mA low, −64 mA high per pin | 38 mA per line |
+| Ground pins | 8 GND, 4 VCC for 16 outputs | U4 with all 16 lines low: 16 × 38 mA = 608 mA, ≈ 76 mA per GND pin |
+| Power | Ptot 500 mW (TSSOP-48) | U4 with all 16 lines low: 16 × 38 mA × 0.51 V ≈ 0.31 W, only for the length of a cycle |
+| Power-off leakage | IOFF ±100 µA (VCC = 0, pins 0–4.5 V) | with LOKI off, at most 0.1 mA per BD line against ND's 0.8 mA per slot |
+| Power-up | outputs 3-state while VCC ramps | plus /OE pulled up (10 k): no glitch onto BD at power-up |
+| Bus hold | none on the 74LVT16245B (the LVTH version has it: 75 µA hold, 500 µA overdrive) | the receive side does not load BD |
+| Propagation delay | A→B 1.0–3.3 ns, /OE→B (enable) ≤ 4.5 ns at 3.0–3.6 V | negligible next to the ~40 ns BD set-up ND's CPU needs |
+
 **Options**
 
 | Option | Kind | For / against |
@@ -180,6 +230,19 @@ U10A's output also clocks the input latches.
   the 3.4 V standby-terminated lines while LOKI is off do not exceed the rating.
 - Input leakage ±5 µA (datasheet): nothing against the 0.8 mA per slot.
 - Fast (a few ns), so the input latches see BAPR promptly.
+
+Datasheet numbers (Nexperia 74LVC14A Rev. 11, February 2024) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Supply | 1.65–3.6 V | +3V3 |
+| Input voltage | −0.5 to 6.5 V abs. max., 0–5.5 V recommended, no VCC condition | 5 V bus highs and the 3.4 V standby-terminated lines with LOKI off: inside |
+| Thresholds at VCC 3.0–3.6 V | VT+ 1.2–2.0 V, VT− 0.8–1.5 V, hysteresis 0.3–1.2 V | ND "0" ≥ 2.4 V is above the highest VT+ (2.0 V); ND "1" ≤ 0.5 V is below the lowest VT− (0.8 V). At least 0.3 V of noise is rejected |
+| Input leakage | ±5 µA | against ND's 0.8 mA per slot |
+| Power-off leakage | **not specified** | the known gap above |
+| Output | VOH ≥ VCC − 0.2 V at 100 µA, ≥ 2.2 V at −24 mA; VOL ≤ 0.2 V at 100 µA, ≤ 0.55 V at 24 mA (VCC 3.0 V) | loads are RP2350 inputs and the latch clock: CMOS |
+| Propagation delay | 1.0–6.4 ns (typ. 3.2 ns) at 3.0–3.6 V | BAPR → latch clock within 6.4 ns; the CPU holds the address ~50 ns after BAPR |
+| Abs. max. currents | ±50 mA per output, 100 mA through VCC or GND, Ptot 500 mW (SO14) | far under |
 
 **Known gap:** neither Nexperia nor TI (which removed the claim) specifies a power-off leakage (IOFF)
 for the 74LVC14A. Accepted 2026-11-30.
@@ -207,6 +270,16 @@ for the 74LVC14A. Accepted 2026-11-30.
   on-resistance is specified.
 - Same pinout and footprint as the 74LVC07A it replaced, and the same part as U10/U11: one BOM line.
 
+Datasheet numbers (Nexperia 74LVC14A Rev. 11; Diodes DMG1012T DS31783) and what they mean here:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Output high | ≥ VCC − 0.2 V at 100 µA (≥ 3.1 V at 3.3 V) | gate load: R38–R42 100 k (33 µA) plus the gate charge; VGS ≥ 3.1 V against the 2.5 V at which RDS(on) ≤ 0.5 Ω is specified, and well under the MOSFET's ±6 V VGS limit |
+| Output low | ≤ 0.2 V at 100 µA | below the MOSFET's lowest VGS(th) of 0.5 V: off |
+| Input thresholds | VT+ ≤ 2.0 V, VT− ≥ 0.8 V | driven by RP2350 GPIO41–45 (VOH ≥ 2.62 V, VOL ≤ 0.5 V) |
+| Propagation delay | ≤ 6.4 ns | plus ~5 + 7 ns MOSFET turn-on |
+| Gate charging | DMG1012T Qg 0.74 nC | at the rated 24 mA: 0.74 nC / 24 mA ≈ 31 ns at most; less in practice |
+
 **Options:** 74LVC04A (inverter without hysteresis, also drop-in); drive the gates straight from the
 RP2350 (one chip less, but inverted firmware polarity and the boot state then rests on the gate
 pull-downs alone).
@@ -226,6 +299,24 @@ from U16) low; releases them to the backplane terminations otherwise.
   no limit.
 - No shared ground pin: each MOSFET has its own source to the plane.
 - Stock 2026-11-30: 14 350 (C20512).
+
+Datasheet numbers (Diodes DMG1012T, DS31783 Rev. 8-2) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| VDSS | 20 V | drain sees at most the 5 V termination rail |
+| VGSS | ±6 V | gate driven 0–3.3 V |
+| ID continuous | 0.63 A at 25 °C, 0.45 A at 85 °C; IDM 3 A pulsed | worst case 56 mA (control line pulled to 0 V) |
+| PD / RθJA | 0.28 W / 452 °C/W | 55 mA × 55 mA × 0.5 Ω ≈ 1.5 mW → under 1 °C rise |
+| VGS(th) | 0.5–1.0 V | gate pull-downs (R38–R42 100 k, R17–R20) hold it at 0 V: off |
+| RDS(on) | ≤ 0.4 Ω at VGS 4.5 V, ≤ 0.5 Ω at 2.5 V, ≤ 0.7 Ω at 1.8 V | at VGS ≥ 3.1 V: VOL ≤ 55 mA × 0.5 Ω ≈ 28 mV, against ND's 0.5 V |
+| IDSS (off) | ≤ 100 nA at 20 V | no load on the line when released, also with LOKI unpowered |
+| IGSS | ±1 µA | |
+| Capacitance | Ciss 61 pF, Coss 9.7 pF, Crss 5.4 pF | Coss adds ~10 pF per bus line |
+| Gate charge | Qg 0.74 nC | |
+| Switching (4.5 V, 10 Ω test) | td(on) 5.1 ns, tr 7.4 ns, td(off) 26.7 ns, tf 12.3 ns | release ≈ 40 ns, then the line rises through the terminations |
+| ESD (gate) | 2 kV HBM | the gates are on-board only |
+| Pinout (SOT-523) | 1 G, 2 S, 3 D | matches the footprint used |
 
 **Options**
 
@@ -255,6 +346,20 @@ to answer an IDENT or take a DMA grant itself. R1/R2 (4.7 k to GND) hold /OE low
   unplugged. ND: an empty slot breaks both chains.
 - VCC 4.5–5.5 V, so it cannot run from 5V_LOCAL (behind D1's drop); IOL/IOH 8 mA, VOL ≤ 0.44 V.
 - Same pinout and footprint as the 74LVC125A it replaced. Stock 2026-11-30: 5 259.
+
+Datasheet numbers (TI SN74AHCT125) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Supply | 4.5–5.5 V operating, 7 V abs. max. | 5V_BUS (backplane +5 V before F1/D1) |
+| Input voltage | −0.5 to 7 V abs. max., 0–5.5 V recommended; II ±1 µA, also specified at VCC = 0 | INIDENT/INGRANT from the bus (R43/R44 1 k to 5V_BUS), /OE from the RP2350 at 3.3 V |
+| VIH / VIL | ≥ 2.0 V / ≤ 0.8 V (TTL) | the RP2350's 3.3 V /OE drive is a valid high |
+| Extra supply current, input at 3.4 V | ΔICC ≤ 1.5 mA per input | a 3.3 V /OE high costs about 1.5 mA from 5V_BUS: negligible |
+| Output | VOH ≥ 3.8 V at −8 mA, VOL ≤ 0.44 V at 8 mA (VCC 4.5 V); ±25 mA abs. max. | sinking R23/R24 (10 k, 0.5 mA) plus a downstream 1 k pull-up (5 mA) = 5.5 mA: VOL ≤ 0.44 V, inside ND's 0.5 V |
+| Output voltage | −0.5 to VCC + 0.5 V abs. max.; no Ioff | outputs never see more than 5V_BUS; the chip is powered whenever the backplane is |
+| Hi-Z leakage | IOZ ±2.5 µA | |
+| Supply current | ICC ≤ 20 µA static | |
+| Propagation delay | A→Y ≤ 8.5 ns (50 pF), /OE enable ≤ 8 ns, disable ≤ 10 ns | added to the chain once per LOKI card; ND gives no limit, the 3207 uses one S/F gate (~5 ns) |
 
 **Options**
 
@@ -304,7 +409,7 @@ only (R33/R34 are already in the UART lines).
 - **D3:** TVS clamp on 5V_LOCAL against surges and ESD from the backplane.
 
 **Why these parts:** SS34 is a 3 A / 40 V Schottky in SMA, far above the currents here, a JLCPCB
-basic-library part. SMBJ5.0A is the standard 5 V-standoff TVS in SMB (its ratings not re-read here).
+basic-library part. SMBJ5.0A is the standard 5 V-standoff TVS in SMB.
 
 SS34 datasheet numbers (MDD SS32 thru SS3200, Rev 2024A5) and what they mean on LOKI:
 
@@ -316,6 +421,21 @@ SS34 datasheet numbers (MDD SS32 thru SS3200, Rev 2024A5) and what they mean on 
 | Reverse leakage IR | ≤ 0.5 mA at 40 V, 25 °C; ≤ 5 mA at 125 °C | at the ~5 V seen here far less (typical curve); the back-feed it allows is negligible |
 | Surge IFSM | 80 A (8.3 ms half sine) | inrush into C1 and the module capacitors |
 | Thermal | RθJA 70 °C/W (5 × 5 mm pads), TJ ≤ 125 °C | D1 at 1 A ≈ 0.4 W → about 28 °C rise |
+
+SMBJ5.0A datasheet numbers (MDD SMBJ5.0(C)A thru SMBJ440(C)A, Rev 2025A7) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Stand-off VRWM | 5.0 V | 5V_LOCAL is the bus 5 V minus D1, about 4.3–4.6 V: under the stand-off |
+| Leakage IR at VRWM | ≤ 800 µA at 5.0 V | at 4.3–4.6 V much less; even 0.8 mA is 4 mW and nothing to the 5 V budget |
+| Breakdown VBR | 6.40–7.00 V at 10 mA | starts conducting only above ~6.4 V: a slow over-voltage on the bus is clamped there (F1 then trips) |
+| Clamping VC | ≤ 9.2 V at IPP 65.3 A (10/1000 µs) | during a full-rated surge the modules' 5 V inputs see up to ~9 V for microseconds; that is the limit of what a TVS can do |
+| Peak pulse power | 600 W (10/1000 µs) | backplane transients and ESD on J1 |
+| Steady-state power | 5.0 W at TA 50 °C | |
+| Surge IFSM | 100 A (8.3 ms half sine), forward direction | a reversed supply is shorted through D3 until F1 trips |
+| Thermal | RθJA 100 °C/W, RθJL 20 °C/W, TJ −65 to 150 °C | |
+
+Note: D3 is on 5V_LOCAL, so U14 on 5V_BUS (ahead of F1 and D1) is not behind it; U14's own limits (7 V abs. max.) apply there.
 
 **Options**
 
