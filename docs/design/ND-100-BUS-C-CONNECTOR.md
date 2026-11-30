@@ -136,6 +136,8 @@ The following signals also enter the CPU through **74F244** bus receivers, but *
 > **Note on readback signals**: Several signals appear in both the CPU output list (driven via 7407/7438/74F241) and this CPU input list (received via 74F244). This is because the CPU needs to **read back** the state of signals it also drives. For example, /BAPR is driven out via the 7407 open-collector buffer, but also read back via the 74F244 so the CPU can monitor the actual bus state. This is standard practice for bus controllers that participate in shared-bus protocols.
 
 > **Controller design note**: Since these signals have **no pull-up on the CPU card**, if these are wired-OR signals, the pull-up must exist elsewhere (backplane termination or another card). If you are designing a controller that drives /BDAP or /BDRY, verify that a pull-up exists somewhere in the system. If your controller is the only device in the system besides the CPU, you may need to provide the pull-up on your card.
+>
+> **Settled (2026-11-30):** ND's sheet "ND-100-BUS termination" (General Product Information, 30 June 1988) says the backplane ends every control line at both ends with 180 ohm to +5V and 390 ohm to ground (BREF, BDRY, BINACK, BMCL, BMEM and BMINH to +5V standby instead), and BD0-23 with 220/330 ohm. BDAP and BDRY are therefore pulled up by the backplane, not by a card. Full table: NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`.
 
 ### CPU Output Signals via 7407 (Open-Collector Buffer)
 
@@ -268,6 +270,8 @@ The 74F241 has mixed inverting/non-inverting buffers: one group of 4 is invertin
 > **Design implication for open-collector signals**: Since the 7407/7406/7438 CPU outputs are open-collector, controller cards that also need to drive BINPUT, BAPR, or BMCL (e.g., for DMA or reset) can safely do so with their own open-collector/open-drain drivers. There is no risk of bus contention on these signals because neither side has a totem-pole output that could fight the other.
 
 > **Pull-up note**: The pull-up resistors for open-collector signals may be on the CPU card, on the backplane, or on a bus termination card. When designing a controller, do not add additional pull-ups without checking if one already exists, as parallel pull-ups reduce the effective resistance and increase the LOW-state current sink requirement.
+>
+> **Settled (2026-11-30):** ND's sheet "ND-100-BUS termination" (General Product Information, 30 June 1988) says the backplane ends every control line at both ends with 180 ohm to +5V and 390 ohm to ground (BREF, BDRY, BINACK, BMCL, BMEM and BMINH to +5V standby instead), and BD0-23 with 220/330 ohm. BDAP and BDRY are therefore pulled up by the backplane, not by a card. Full table: NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`.
 
 ### BD 0-23 Bus Connection on ND-120 3202D CPU
 
