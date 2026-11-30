@@ -6,7 +6,8 @@ connectors and LEDs are not covered.
 
 - The bus drive changes of 2026-11-30 are argued in detail, with sources, in
   [`../design/BUS-DRIVE-REVIEW.md`](../design/BUS-DRIVE-REVIEW.md). This document summarises them.
-- **"Datasheet"** after a number means it was read from the maker's datasheet during the review;
+- **"Datasheet"** after a number means it was read from the maker's datasheet during the review
+  (all chips in sections 3–10 were checked on 2026-11-30, except the SMBJ5.0A);
   everything else is stated as general knowledge of the part family and should be checked before it
   is relied on.
 - **Stock** is JLCPCB's parts list on the date given, for 5 boards. It moves; the order page decides.
@@ -109,9 +110,20 @@ reset on GPIO2), has the J6 UART and J7 Qwiic connectors.
 - LVC at 3.3 V: inputs accept 5 V (the BD lines are 5 V TTL levels), outputs at 3.3 V straight into
   the RP2350.
 - Flow-through pinout (D on one side, Q on the other) routes cleanly.
-- Input load is microamps, far under ND's 0.8 mA per slot.
 - **TI SN74LVC574ADWR** instead of Nexperia 74LVC574AD (C6097) because Nexperia stock was short
   (2026-11-28: 20 of the 35 needed; TI 5 410).
+
+Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Input voltage | −0.5 to 6.5 V abs. max., 0–5.5 V recommended, at any VCC | BD lines rest at 3.0 V and are driven to TTL highs: inside |
+| Input leakage II | ±5 µA (VI = 5.5 V or GND, VCC 3.6 V) | U1–U3 load each BD line with ≤ 5 µA, ND allows 0.8 mA per slot |
+| Power-off leakage Ioff | ±10 µA (VCC = 0, VI or VO = 5.5 V); "Ioff supports partial power-down" | U1–U3 tolerate bus voltage with LOKI off |
+| Output | 24 mA at VOL ≤ 0.55 V / VOH ≥ 2.2 V (VCC 3 V) | Loads are only RP2350 inputs, LVT16245 inputs and the U16 → MOSFET gates with 10 k pull-downs (0.33 mA) |
+| Current through VCC or GND | ±100 mA continuous | far above the loads above |
+| Timing at 3.3 V | setup 2 ns, hold 2 ns, CLK→Q ≤ 7 ns, OE→Q ≤ 7.5 ns, fmax 150 MHz | The CPU holds the address about 50 ns after BAPR (ND-06.016.01 III-2-8), well over the 2 ns hold plus U10A's delay in the clock path |
+| Supply | 1.65–3.6 V operating | +3V3 |
 
 **Options**
 
@@ -260,8 +272,22 @@ to answer an IDENT or take a DMA grant itself. R1/R2 (4.7 k to GND) hold /OE low
 
 **Does:** clamps the two signal lines of each cable connector to its supply and ground.
 
-**Why this part:** low-capacitance two-line TVS array in SOT-23-6, a JLCPCB stock part, the usual
-choice for UART/I²C lines that leave the board on a cable. (Ratings not re-read in this review.)
+**Why this part:** a two-line TVS array with a rail clamp in SOT-23-6, a JLCPCB stock part, the usual
+choice for lines that leave the board on a cable.
+
+Datasheet numbers (ST DS4260 Rev 7) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| ESD | IEC 61000-4-2 level 4: 8 kV contact, 15 kV air | cable plugged in by hand |
+| Stand-off VRM / leakage IRM | 5.25 V / ≤ 150 nA | U17's VBUS pin is on UART_5V (5V_LOCAL behind D5, about 4.3–4.6 V); U18's on ESP_3V3: both under 5.25 V |
+| Breakdown VBUS–GND | ≥ 6 V at 1 mA | |
+| Clamping VCL, I/O to GND | ≤ 12 V at 1 A, ≤ 17 V at 5 A (8/20 µs) | the ESP32-S3 pins are also behind R33/R34 (1 k) on the UART |
+| Capacitance I/O–GND | 2.5 typ / 3.5 pF max | negligible at UART and I²C speeds |
+| Forward voltage | ≤ 1.1 V at 10 mA | an I/O line is clamped to about VBUS + 1.1 V |
+
+Note: the I/O lines clamp to the VBUS pin, so a signal can never rise above that rail: on U17 the UART
+lines are 3.3 V signals against a ~4.5 V rail, on U18 the Qwiic lines against 3.3 V. Both are as intended.
 
 **Options:** TI TPD2E2U06, Nexperia PESD-series dual diodes, Littelfuse SP0502; or series resistors
 only (R33/R34 are already in the UART lines).
@@ -277,8 +303,19 @@ only (R33/R34 are already in the UART lines).
 - **D5:** 5V_LOCAL → F2 → D5 → J6 pin 1 (5 V for a UART device). A powered cable cannot feed LOKI.
 - **D3:** TVS clamp on 5V_LOCAL against surges and ESD from the backplane.
 
-**Why these parts:** SS34 is a 3 A / 40 V Schottky in SMA — low drop, far above the currents here,
-a JLCPCB basic-library part. SMBJ5.0A is the standard 5 V-standoff TVS in SMB.
+**Why these parts:** SS34 is a 3 A / 40 V Schottky in SMA, far above the currents here, a JLCPCB
+basic-library part. SMBJ5.0A is the standard 5 V-standoff TVS in SMB (its ratings not re-read here).
+
+SS34 datasheet numbers (MDD SS32 thru SS3200, Rev 2024A5) and what they mean on LOKI:
+
+| Rating | Value | On LOKI |
+|---|---|---|
+| Reverse voltage VRRM / VDC | 40 V | the highest reverse voltage here is ~5 V |
+| Average forward current | 3.0 A | D1 carries the whole card (the 5 V path is sized for 1 A, F1 holds 2 A) |
+| Forward voltage | ≤ 0.55 V at 3.0 A (SS32–SS34) | at the card's ≤ 1 A, roughly 0.35–0.45 V from the typical curve: this is why 5V_LOCAL is below 4.5 V at times and U14 runs from 5V_BUS |
+| Reverse leakage IR | ≤ 0.5 mA at 40 V, 25 °C; ≤ 5 mA at 125 °C | at the ~5 V seen here far less (typical curve); the back-feed it allows is negligible |
+| Surge IFSM | 80 A (8.3 ms half sine) | inrush into C1 and the module capacitors |
+| Thermal | RθJA 70 °C/W (5 × 5 mm pads), TJ ≤ 125 °C | D1 at 1 A ≈ 0.4 W → about 28 °C rise |
 
 **Options**
 
