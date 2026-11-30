@@ -108,6 +108,36 @@
  * Documented in docs/design/CONTROLLER-DESIGN.md (DESIGN UPDATE banner, 2026-11-28). */
 #define NDB_PIN_OE_INT        40u   /* /OE of the interrupt latch (active-low)       */
 
+/* Bit layout of that 4th latch (U16) - one byte written over DBUS with LE_INT.
+ * Bits 0-3 are the BINT mask above. Bits 4 and 5 were added on LOKI rev1
+ * (2026-11-30, docs/design/BUS-GLUE-LOGIC.md); bits 6-7 are not connected.
+ * Every write must carry the whole byte: keep one shadow copy and change bits
+ * in it, never write a bare mask.
+ *
+ * BMEM (bit 4): 1 = LOKI asserts BMEM~ through N-MOSFET Q10 (gate pull-down R45).
+ *   Only a DMA master drives BMEM~. Set it for LOKI's own memory cycle, clear it
+ *   when the cycle ends. It is 0 whenever U16 is disabled (/OE_INT high).
+ *
+ * CAPTURE (bit 5): the input latches U1-U3 are clocked by
+ *       LATCH_CLK = BAPR_IN XOR CAPTURE        (U19, 74LVC1G86; pull-down R46)
+ *   With CAPTURE = 0 this is plain BAPR_IN: the ADDRESS is captured in hardware
+ *   on the BAPR~ falling edge. That is the only time-critical capture on the bus
+ *   (the CPU holds the address ~25 ns; the path U10 + U19 needs <= 11.4 ns).
+ *   To read the DATA word, pulse CAPTURE 0 -> 1 -> 0 during the data phase: the
+ *   pulse gives exactly one rising clock edge (on its leading edge if BAPR~ has
+ *   been released, on its trailing edge if BAPR~ is still low), which re-clocks
+ *   the SAME latches with whatever is on BD now.
+ *   Rules:
+ *   - Read the address out of the latches BEFORE pulsing: the pulse overwrites it.
+ *   - Pulse only while the data is held: IOX write = after BIOXE~ falls and
+ *     before LOKI asserts BDRY~; DMA read = after BDRY~ falls and before LOKI
+ *     releases BDAP~.
+ *   - Leave CAPTURE at 0. Left at 1 it inverts the clock, and the address would
+ *     be captured when BAPR~ is released instead of when it falls. */
+#define NDB_INTLATCH_BINT_MASK   0x0Fu  /* bits 0-3: BINT10..13, 1 = assert       */
+#define NDB_INTLATCH_BMEM        0x10u  /* bit 4: 1 = assert BMEM~ (DMA master)   */
+#define NDB_INTLATCH_CAPTURE     0x20u  /* bit 5: pulse to re-clock U1-U3         */
+
 /* ---- BERROR (bus error / bus timeout), input only (LOKI rev1) ------------ *
  * Bus BERROR~ (C connector Cb21, active low, wired-OR, terminated like the
  * other control lines) -> 74LVC14 U11 (pin 11 -> 10) -> GPIO3. So the pin is

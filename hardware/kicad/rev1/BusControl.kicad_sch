@@ -14176,4 +14176,432 @@
 		)
 		(uuid "d38aeb61-83f7-4fa1-871a-5c82ffc21c44")
 	)
+	(symbol
+		(lib_id "Transistor_FET:DMG1012T")
+		(at 274.32 144.78 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "d9582a4b-f87c-4585-b8bb-2480a559ea2a")
+		(property "Reference" "Q10"
+			(at 276.86 144.78 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "DMG1012T"
+			(at 276.86 147.32 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-523"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "LCSC" "C20512"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "DMG1012T-7"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Manufacturer" "Diodes Incorporated"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Ratings" "VDSS 20 V; VGSS ±6 V; ID 0.63 A (25 °C), 0.45 A (85 °C); PD 0.28 W, RθJA 452 °C/W; VGS(th) 0.5-1.0 V; RDS(on) ≤0.4 Ω @4.5 V, ≤0.5 Ω @2.5 V, ≤0.7 Ω @1.8 V; IDSS ≤100 nA; Ciss 61 pF, Coss 9.7 pF; Qg 0.74 nC; td(off)+tf ≈39 ns. Pinout 1 G, 2 S, 3 D. LOKI: ≤56 mA per line, VOL ≤28 mV. Source: Diodes DS31783 Rev.8-2"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+			(at 276.86 149.86 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "https://www.diodes.com/assets/Datasheets/ds31783.pdf"
+			(at 276.86 152.4 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "20V Vds, 0.63 Id, N-Channel MOSFET with ESD protection, SOT-523"
+			(at 276.86 154.94 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/4b9a2883-108d-4135-bc7f-59c4ee4d33b3"
+					(reference "Q10")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 269.24 144.78) (xy 266.7 144.78)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "95975c19-4976-4073-ba1d-2c9a3f82b941")
+	)
+	(wire
+		(pts
+			(xy 276.86 139.7) (xy 276.86 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "aa13a188-f6bc-41ff-971a-e83609f257b7")
+	)
+	(wire
+		(pts
+			(xy 276.86 149.86) (xy 276.86 152.4)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "58302822-dc29-47b5-85f9-282ea0868021")
+	)
+	(global_label "BMEM_OUT"
+		(shape bidirectional)
+		(at 266.7 144.78 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "81a9f748-22f6-4f99-aee3-eef7c8579684")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 266.7 144.78 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+				(hide yes)
+			)
+		)
+	)
+	(global_label "BMEM_BUS"
+		(shape bidirectional)
+		(at 276.86 137.16 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "ac8db1f4-2270-4fa0-b336-3074b6e72bad")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 276.86 137.16 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+				(hide yes)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 276.86 152.4 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "941b226a-fc16-4016-80b6-f979f9288eb2")
+		(property "Reference" "#PWR332"
+			(at 279.40000000000003 152.4 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 279.40000000000003 154.94 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 279.40000000000003 157.48000000000002 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 279.40000000000003 160.02 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 279.40000000000003 162.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/4b9a2883-108d-4135-bc7f-59c4ee4d33b3"
+					(reference "#PWR332")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 294.64 236.22 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "0442e8a0-b586-4238-b67d-0ce3b59ea14c")
+		(property "Reference" "R45"
+			(at 297.18 236.22 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "10k"
+			(at 297.18 238.76 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
+			(at 297.18 241.3 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL"
+			(at 297.18 241.3 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "0603WAF1002T5E"
+			(at 297.18 241.3 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "LCSC" "C25804"
+			(at 297.18 241.3 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 297.18 243.84 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 297.18 246.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/4b9a2883-108d-4135-bc7f-59c4ee4d33b3"
+					(reference "R45")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 294.64 232.41) (xy 294.64 229.87)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7f57ab69-0202-46d1-b64c-7a03d336c92a")
+	)
+	(wire
+		(pts
+			(xy 294.64 240.03) (xy 294.64 242.57)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d929b904-b9c2-4c71-a02c-f91e7f23a59b")
+	)
+	(global_label "BMEM_OUT"
+		(shape bidirectional)
+		(at 294.64 229.87 90)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "88120592-d224-47c1-822a-b8ba0ede5192")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 294.64 229.87 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+				(hide yes)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 294.64 242.57 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "43a0c32d-7c82-49d9-a7f3-3468f88317c7")
+		(property "Reference" "#PWR333"
+			(at 297.18 242.57 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 297.18 245.10999999999999 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 297.18 247.65 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 297.18 250.19 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 297.18 252.73 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/4b9a2883-108d-4135-bc7f-59c4ee4d33b3"
+					(reference "#PWR333")
+					(unit 1)
+				)
+			)
+		)
+	)
 )

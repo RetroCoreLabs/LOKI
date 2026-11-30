@@ -1,161 +1,123 @@
-# LOKI rev1 — bus glue logic: data latches, drive interlock, master clear, chain latches
+# LOKI rev1 — bus glue logic: what hardware does, what firmware does
 
-**Status: PROPOSAL, 2026-11-30. Not in the schematic yet.** Capture waits for the answers to the
-questions in the last section. Source of the findings: the ND-Schematics review of ND's 3207
-controller, the ND-120 Verilog and ND-06.016.01, forwarded 2026-11-30.
+**Status 2026-11-30: in the schematic (ERC clean). The PCB is not updated yet.**
+
+Background: the ND-Schematics review of ND's 3207 controller, the ND-120 Verilog and ND-06.016.01
+(forwarded 2026-11-30) listed six hardware findings. The 3207 is a hard-wired card, so it solves
+all of them with logic chips. LOKI has PIO, which is hardware-timed logic, so only what firmware
+physically cannot do was added to the board. The larger design that was considered first is kept at
+the end, for a later revision if the test rig shows it is needed.
 
 Signal names: `X_IN` is the bus line X~ after its 74LVC14 inverter (U10/U11), so **`X_IN` = 1 means
-X~ is asserted**. `_n` means active low on the board.
+X~ is asserted**.
 
-## What is wrong today
+## The rule this design rests on
 
-| # | Problem | Consequence |
-|---|---|---|
-| 1 | U1–U3 are clocked by BAPR only | The address is captured, the data word never is |
-| 2 | BD driver enable is one firmware GPIO | A firmware fault leaves LOKI driving BD0–23 |
-| 3 | BMCL~ only reaches a GPIO | A stuck firmware ignores master clear |
-| 4 | U14's enables are firmware GPIOs | INIDENT/INGRANT leak to the next card before firmware blocks them |
-| 5 | LOKI has no BMEM~ driver | A DMA master must assert BMEM~; LOKI cannot |
-| 6 | Enables rely on 10 k pull-ups in reset | RP2350 pins leave reset with an internal pull-down (≥ 36 kΩ): 3.3 V × 36/46 = 2.58 V, only 0.58 V above the 2.0 V threshold |
+**Only the address is time-critical.** The CPU holds the address about 25 ns after BAPR~ falls
+(ND-120 simulation; the manual says 50 ns). Nothing in firmware can react that fast, so the address
+is captured in hardware.
 
-There are no free RP2350 GPIOs, so everything below uses existing pins: GPIO26–28 (today OE_IN_0..2),
-GPIO40 (OE_INT), GPIO46/47 (the two U14 enables) and the four unused outputs of U16.
+**Everything else is a handshake that waits for LOKI**, up to the CPU's bus timeout (8 µs by the
+1980 manual, 19.5–32.5 µs on the ND-120):
 
-## 1. Data capture
-
-- **U1–U3: 74LVC574A → 74LVC16374** (TSSOP-48). Each chip has two independent 8-bit registers.
-  Register 1 keeps the address, clocked by `BAPR_IN` as today. Register 2 takes the data, clocked
-  by `DATA_CLK`.
-- **`DATA_CLK` = `DSEL` ? `BDRY_IN` : `BIOXE_IN`** (one 74LVC1G157).
-  - `DSEL` = 0, LOKI is a slave: the CPU's write data is latched on the BIOXE~ falling edge.
-  - `DSEL` = 1, LOKI is DMA master: memory's read data is latched on the BDRY~ falling edge.
-  - BAPR is never part of this clock. BDAP~ (LOKI acting as memory) is **not** supported in rev1: it
-    would need a third select and is not a LOKI function.
-- **`DSEL` and `BMEM_OUT`** are two of U16's spare outputs (Q5, Q4), each with a pull-down, so they
-  are 0 whenever U16 is disabled. `BMEM_OUT` drives a new open-drain driver Q10 (DMG1012T) on BMEM~.
-- **Read enables through a 74LVC138.** GPIO26–28 become a 3-bit code: 0–2 address bytes, 3–5 data
-  bytes, 6 status buffer, 7 nothing. The pull-ups give code 7 in reset, so nothing drives DBUS.
-
-**Why the select cannot make a false clock edge.** A 2:1 mux can only produce a rising edge on a
-select change if the input it switches *to* is high. `DSEL` is written by LOKI alone, and only while
-LOKI owns the bus and both `BIOXE_IN` and `BDRY_IN` read 0:
-
-| Change | When firmware does it | State of the strobes |
-|---|---|---|
-| 0 → 1 | After LOKI has the grant, before it asserts BAPR~ | The CPU has given the bus away, so BIOXE~ is high; the previous cycle's BDRY~ has been released (PIO checks both pins first) |
-| 1 → 0 | After LOKI released BDAP~ and saw BDRY~ go high, in the same latch write that releases BMEM~ | Both high. The CPU cannot assert BIOXE~ until it has the bus back and has run an address phase: ≥ 76 ns gap plus ≥ 25 ns address phase, against ~10 ns for the select to settle |
-
-With both inputs low the mux output is low for either select, so there is no edge. As a second
-guard, firmware always reads the data registers before it changes `DSEL`.
-
-**Timing.** Clock path: U10 ≤ 6.4 ns + mux ≈ 5 ns. The latch needs 2 ns set-up and 2 ns hold. The CPU
-holds write data until LOKI answers with BDRY~; memory holds read data until LOKI releases BDAP~.
-
-## 2. Armed flip-flop and master clear
-
-One half of a 74LVC74: D = 1, CLK = `ARM_CLK` (GPIO47), CLR~ = `BMCL_n` AND `ARM_EN` (GPIO46).
-`BMCL_n` comes from the spare inverter in U11.
-
-- RP2350 in reset: GPIO46 is low → the flip-flop is held cleared. No power-on guess.
-- BMCL~ asserted: cleared at once, in hardware, whatever firmware is doing.
-- Only firmware can set it again (raise `ARM_EN`, pulse `ARM_CLK`), and only after BMCL~ is released.
-  A stuck firmware never re-arms, so the card stays off the bus. No reboot.
-- BMCL~ still goes to GPIO35 as an interrupt, so firmware clears its own state.
-
-**Not armed means, in hardware:**
-
-| Driver | How it is switched off |
+| Cycle | Who holds what, until when |
 |---|---|
-| BD0–23 (U4, U5) | `ARMED` is an input of the drive gate in section 3 |
-| BAPR, BDRY, BINPUT, BDAP, BREQ (Q1–Q5) | U12 becomes a 74LVC540A (inverting, with output enable); OE~ = `ARMED_n`; the 100 k gate pull-downs turn the MOSFETs off |
-| BINT10–13, BMEM (Q6–Q10), `DSEL`, chain wishes | U16's OE~ = `ARMED_n`; pull-downs on every U16 output |
-| OUTIDENT, OUTGRANT | The chain flip-flops are held cleared, so U14 passes both chains |
+| IOX write | The CPU holds the data on BD until LOKI asserts BDRY~ |
+| IOX read | The CPU waits for LOKI's BINPUT~, answers BINACK~, then waits for BDRY~ |
+| DMA write (LOKI is master) | LOKI holds address, then data, until memory asserts BDRY~ |
+| DMA read (LOKI is master) | Memory holds the data until LOKI releases BDAP~ |
 
-U16's OE~ no longer needs its own GPIO (firmware loads the latch with 0, then arms), which frees
-GPIO40.
+To be confirmed on the rig or from the ND-120 Verilog: that the CPU really keeps IOX write data on
+BD until BDRY~ falls, and memory its read data until BDAP~ rises. The DMA half matches ND-06.016.01
+Fig. V.4.1/V.4.2 ("master drives data until BDRY").
 
-## 3. BD drive gate
+## What was added to the board
 
-`BD_OE_n` = NOT( `ARMED` AND `FW_DRIVE` AND ( `BINACK_IN` OR `IDENT_ACT` OR `GRANT_TAKEN` ) )
-
-- `FW_DRIVE` is the existing firmware enable (GPIO32). It stands for "LOKI is addressed": the address
-  decode is in firmware, so hardware cannot know that by itself.
-- `BINACK_IN`: an IOX read may only drive BD after the CPU's BINACK~. **BIOXE~ alone never opens the
-  drivers** (the CPU still drives the A register on BD when BIOXE~ falls).
-- `IDENT_ACT` = `IDENT_TAKEN` AND `INIDENT_IN`: LOKI is the card answering this IDENT.
-- `GRANT_TAKEN`: LOKI holds the DMA grant. Firmware keeps `FW_DRIVE` off in the data phase of a
-  DMA read.
-- BMCL~ acts through `ARMED`.
-
-## 4. Chain latches
-
-The other 74LVC74 package. U14's two enables come from these flip-flops, not from GPIOs.
-
-| Chain | D | Clock | Result |
-|---|---|---|---|
-| IDENT | `WANT_IDENT` (U16 Q6: LOKI has an interrupt pending) | `BAPR_IN` rising (BAPR~ leading edge) | `IDENT_TAKEN` = 1 blocks INIDENT → OUTIDENT for this cycle |
-| GRANT | BREQ asserted by LOKI (the Q5 gate signal) | `BMEM_IN` rising (BMEM~ leading edge) | `GRANT_TAKEN` = 1 blocks INGRANT → OUTGRANT |
-
-Both are cleared while not armed. Each is reloaded on its next clock edge, so a wish that arrives in
-the middle of a cycle cannot cut a chain pulse short.
-
-**IDENT level.** The latch blocks whenever LOKI has *any* interrupt pending. If the IDENT turns out
-to be for a level LOKI is not interrupting on, firmware passes it on late (U16 Q7 `IDENT_HOLD` = 0
-clears the flip-flop). Passing late is safe; blocking late is not. A hardware level compare is
-possible but needs the facts asked for below.
-
-## 5. Status buffer and BERROR
-
-- A 74LVC125A on read code 6 puts `IDENT_TAKEN`, `GRANT_TAKEN`, `ARMED` and `BERR_SEEN` on DBUS0–3.
-- `BERR_SEEN` is the spare flip-flop: set by `BERROR_IN` rising, cleared by GPIO40. BERROR~ is a
-  ~76 ns pulse, so a latched copy is safer than sampling. GPIO3 still reads the live line.
-
-## 6. Pull-ups
-
-R3 and R7–R9 change from 10 k to 4.7 k: 3.3 V × 36/40.7 = 2.92 V in reset.
-
-## Pins and parts
-
-| Pin | Today | New |
-|---|---|---|
-| GPIO26–28 | OE_IN_0..2 (one per latch) | `RD_SEL0..2`, code into the 74LVC138 |
-| GPIO32 | BD_OE_BUS_n | `FW_DRIVE_n`, one input of the drive gate |
-| GPIO40 | OE_INT_n | `BERR_CLR_n` |
-| GPIO46 | OE_DAISY_GRANT_n | `ARM_EN` |
-| GPIO47 | OE_DAISY_IDENT_n | `ARM_CLK` |
-| U16 Q4–Q7 | unused | `BMEM_OUT`, `DSEL`, `WANT_IDENT`, `IDENT_HOLD` |
-
-| Change | Part |
+| Part | Does |
 |---|---|
-| U1–U3 | 74LVC574A → 74LVC16374 (TSSOP-48) |
-| U12 | 74LVC14A → 74LVC540A (SOIC-20) |
-| New | 74LVC138A, 74LVC1G157, 2 × 74LVC74A, 74LVC125A, about two small gate packages, Q10 + gate pull-down, pull-downs on U16 Q4–Q7, decoupling |
+| **U19** 74LVC1G86 (single XOR, SOT-353), C30, R46 | Latch clock for U1–U3 becomes `LATCH_CLK` = `BAPR_IN` XOR `CAP_STROBE` |
+| **Q10** DMG1012T, R45 | Open-drain driver for BMEM~, which a DMA master must assert |
+| R3, R7–R9: 10 k → 4.7 k | More margin on the enables while the RP2350 is in reset |
 
-That is about eight new packages on a 100 × 100 mm board that is already full. Placement has to be
-checked before this is committed to; LCSC numbers are chosen from stock at capture.
+No GPIO was used. Both new controls are spare outputs of U16, the latch that already holds the
+interrupt mask:
 
-## Firmware
+| U16 bit | Signal | Meaning |
+|---|---|---|
+| 0–3 | BINT10–13 | 1 = assert the interrupt line (unchanged) |
+| 4 | `BMEM_OUT` | 1 = assert BMEM~ |
+| 5 | `CAP_STROBE` | Pulse to re-clock U1–U3 |
+| 6–7 | – | Not connected |
 
-Done 2026-11-30: (a) the control inputs are read through the inverters, 1 = asserted
-(`nd_bus_gpio.c`); (b) the slave no longer asserts BDAP~ (`nd_bus_slave.c`); (h) BDRY~ is released on
-the BIOXE~ rising edge, which the code already did.
+### Capturing the data word
 
-Open: (c) BINPUT~ on IDENT and (g) BD16–23 wait for the answers below; (d) is solved by section 4;
-(e) the ~100 ns BDRY~ delay and the rule that PIO owns every bus-facing output come with the PIO bus
-engine, which has to match the final hardware; (f) clear the interrupt enable on IDENT; watchdog on.
+With `CAP_STROBE` = 0 the clock is plain `BAPR_IN`, so the address is latched on the BAPR~ falling
+edge exactly as before. The XOR adds at most 5 ns: the address must now stay valid 6.4 ns (U10) +
+5 ns (U19) + 2 ns (latch hold) = 13.4 ns after BAPR~ falls, against the 25 ns the CPU gives.
 
-## Questions that must be answered before capture
+To read data, firmware pulses `CAP_STROBE` 0 → 1 → 0. An XOR output changes on every input change,
+so the pulse produces exactly one rising clock edge:
 
-1. **DMA grant, edge by edge, as the 3207 does it.** Who drives BMEM~, and when, relative to BREQ~,
-   INGRANT~, BAPR~, BDAP~ and BDRY~? What is on the D input and the clock of 27A/5B, and what clears
-   them? Does the winning card drive BMEM~ itself during its cycle, and would that edge re-clock its
-   own grant latch? When does it release BREQ~? What exactly ends the grant?
-2. **IDENT, edge by edge.** Where is the level (which BD bits, valid at which edge)? How is the D
-   input of 13A formed (level compare, interrupt-pending flip-flop)? Is BINACK~ asserted in an IDENT
-   cycle? Which signal opens the card's BD drivers for the ident code, and when does the card assert
-   and release BDRY~? Does the 3207 assert BINPUT~ in an IDENT cycle? What clears 13A?
-3. **IOX read.** The card opens BD on BINACK~. Does it close BD on BIOXE~ high or on BINACK~ high?
-4. **BD16–23.** What does the 3207 drive there on an IOX read and on IDENT?
-5. **BMCL~.** Minimum pulse width from the software bit and at power-up. Is it asserted while only
-   standby power is present?
-6. **BERROR~ against BDRY~.** By how much does BERROR~ lead BDRY~ in a timeout, measured?
+| BAPR~ during the pulse | Rising clock edge on |
+|---|---|
+| Released (`BAPR_IN` = 0) | The leading edge of the pulse |
+| Still asserted (`BAPR_IN` = 1) | The trailing edge of the pulse |
+
+Either way the same latches take whatever is on BD during the data phase. Rules for firmware:
+
+1. Read the address out of the latches **before** the pulse; the pulse overwrites it.
+2. Pulse only while the data is held (table above).
+3. Leave `CAP_STROBE` at 0. Left at 1, the clock is inverted and the address would be captured when
+   BAPR~ is released.
+
+R46 pulls `CAP_STROBE` low while U16's outputs are off, so the address capture works from power-up.
+
+### Pull-ups in reset
+
+RP2350 pins leave reset with an internal pull-down of at least 36 kΩ. Against it, a 10 k pull-up
+gives 3.3 V × 36/46 = 2.58 V, only 0.58 V above the 2.0 V threshold of the enables. With 4.7 k it is
+3.3 V × 36/40.7 = 2.92 V. Changed: R3 (BD driver enable) and R7–R9 (input latch enables).
+
+## What firmware does, and what it costs
+
+| Finding | Firmware solution | Risk that remains |
+|---|---|---|
+| BD drivers have no hardware interlock | A PIO program owns the BD enable: it opens only inside the BINACK~ window (never on BIOXE~ alone), closes when BIOXE~ goes high, and needs a fresh "go" from the C code for every cycle. A hung C program leaves nothing driven. | A bug in the PIO program itself |
+| BMCL~ (master clear) | GPIO interrupt clears the card state. Watchdog on: a hung firmware is reset, the pins float and the pull-ups turn every driver off. | A hung firmware keeps an interrupt line asserted until the watchdog fires |
+| Chain may pass and answer in one cycle | Block the chain **before** asserting the interrupt or BREQ~, not when the cycle arrives. PIO changes the block only while the chain input is idle. If an IDENT is for a level LOKI is not interrupting on, pass it on late (passing late is safe, blocking late is not). | About 15 ns in which a change can clip a chain pulse; a hardware latch would make it about 2 ns |
+| BERROR~ is a ~76 ns pulse | PIO samples it at the BDRY~ edge | – |
+| BDRY~ ~100 ns after the data | A PIO delay | – |
+| Release BDRY~ when BIOXE~ goes high | Already how `nd_bus_slave.c` works; do not wait for BINACK~ | – |
+
+Why these risks are acceptable for rev1: the failure is a hung ND that needs master clear or a
+power cycle, not damage; the bus engine is tested on the Tang rig before a real machine; and each
+item can still get a chip in a later revision.
+
+Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no BDAP~ from the slave
+are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt enable on IDENT,
+(g) BD16–23, and the PIO bus engine itself.
+
+## DMA as bus master: what the board provides
+
+| Step | Line | On LOKI |
+|---|---|---|
+| Ask for the bus | BREQ~ out | Q5 |
+| Get it | INGRANT~ in, OUTGRANT~ blocked | U11, U14 |
+| Address | BD0–23 out, BAPR~ out | U7–U9 → U4/U5, Q1 |
+| Memory cycle | **BMEM~ out** | **Q10 (new)** |
+| Direction | BINPUT~ out (low = write) | Q3 |
+| Data strobe | BDAP~ out | Q4 |
+| Write data | BD0–15 out | U7–U9 → U4/U5 |
+| Memory answers | BDRY~ in — wait for it, with no time limit other than the CPU's timeout | U10 |
+| Read data | BD0–15 in | U1–U3, clocked by `CAP_STROBE` **(new)** |
+| Failed cycle | BERROR~ in | U11 → GPIO3 |
+
+## Not built: the full hardware version
+
+For reference, the design that was worked out before the decision above, about eight more packages:
+separate data registers (3 × 74LVC16374) with a 74LVC138 for the read enables; an "armed" flip-flop
+cleared by BMCL~ that turns off every driver until firmware re-arms; a BD drive gate (armed AND
+firmware enable AND (BINACK~ OR answering IDENT OR holding the grant)); IDENT latched at the BAPR~
+edge and GRANT at the BMEM~ edge in a 74LVC74; a status buffer and a latched BERROR~. Facts that
+would be needed first: the DMA grant and IDENT sequences of the 3207 edge by edge, when the card
+closes BD on an IOX read, and the BMCL~ pulse width.

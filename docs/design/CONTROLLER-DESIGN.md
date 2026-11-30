@@ -1087,8 +1087,11 @@ Design 2 uses three logical groups:
                /BD 8-15   -> 74LVC574 #2 D inputs
                /BD 16-23  -> 74LVC574 #3 D inputs
 
-  Clock:       /BAPR -> 74LVC14 inverter -> CLK pin (rising edge = falling edge of /BAPR)
+  Clock:       /BAPR -> 74LVC14 inverter -> U19 XOR -> CLK pin (rising edge = falling edge of /BAPR)
                                             (all three latches share same CLK)
+               LOKI rev1 (2026-11-30): the other XOR input is CAP_STROBE (U16 bit 5). Firmware
+               pulses it in the data phase to re-clock the same latches with the DATA word.
+               See BUS-GLUE-LOGIC.md.
 
   MCU side:    /OE_IN_0 controlled by PIO -> 74LVC574 #1 /OE
                /OE_IN_1 controlled by PIO -> 74LVC574 #2 /OE
