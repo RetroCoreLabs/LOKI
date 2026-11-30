@@ -88,6 +88,10 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 0.2 mm copper to board edge. The board has 8.0 m of track (4.2 m front, 3.8 m back) and 502 vias:
 411 on signals, 61 from GND pads and 30 from +3V3 pads into the planes.
 
+> **2026-11-30:** the schematic now has new bus drivers (2× TSSOP-48 74LVT16245B instead of 3× SOIC-20W,
+> 9 SOT-523 MOSFETs, U13/U6/LED4/R37/J9 removed). The placement and routing described here are of the board
+> **before** that change; they must be redone. See `docs/design/BUS-DRIVE-REVIEW.md`.
+
 ### Where copper is kept away from the edges
 
 | Edge | Rule used when routing | As routed |

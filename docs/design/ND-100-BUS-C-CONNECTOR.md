@@ -112,10 +112,10 @@ What follows from this for a card designer (LOKI included):
   resistor. So a driver on a control line must sink **about 50 mA** at a valid LOW (0.4-0.5 V),
   and a BD driver **about 40 mA**. (ND's own cards use 7406/7407/7438 open-collector and 74AS648
   drivers on these lines; their output-low ratings were not looked up for this note.)
-- **Open:** whether every driver on LOKI rev1 can sink those currents at a valid LOW has not been
-  checked in this document. The parts named elsewhere (74LVC06/07 at 3.3 V supply, 74LVT245)
-  have datasheet output-low ratings that must be compared with 50 mA / 40 mA per line; that
-  comparison belongs to the hardware review and is not settled here.
+- **Settled 2026-11-30 (hardware review):** 74LVC06/07 and 74LVC245 at 3.3 V (24 mA at 0.55 V)
+  cannot. LOKI rev1 now drives the control lines and BINT10-13 with N-MOSFETs (DMG1012T, VOL
+  ≤ 28 mV at 55 mA) and BD0-23 with 74LVT16245B (VOL ≤ 0.5 V at 32 mA, ≤ 0.55 V at 64 mA). ND's
+  own 3207 uses 7438 and 74S240 (VOL ≤ 0.55 V at 64 mA). Details: `BUS-DRIVE-REVIEW.md`.
 - **Which slot is "an end"**, and which pack pin carries which line on a real backplane, is not on
   the sheet. The sheet is general ND-100 information; that it also applies to the ND-100 Compact
   backplane (324409) is assumed, not stated.
@@ -703,7 +703,7 @@ Asynchronous handshake response from the accessed device signalling that data ha
 
 **Full name**: Bus Error
 
-Signals that an error was detected during a bus cycle, for example a fatal memory error. Wired-OR line. Reserved for future extensions.
+Signals that a bus cycle failed. Active low, wired-OR, terminated like the other control lines (rests at 3.4 V). Driven by the CPU on bus timeout as a ~50 ns pulse together with BDRY~ (see "Bus Cycle Termination and Timeout"); the manual also names a fatal memory error as a cause. Read by DMA controllers (the 3207 latches it into a status bit). Not reserved: ND's own cards use it.
 
 #### BINACK - Bus Input Acknowledge
 
@@ -788,7 +788,7 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 
 **Capture behavior**: Response to BCRQ indicating that control over the bus is available. A unit wanting full bus control captures INCONTR and does not pass it to OUTCONTR.
 
-> **Note**: Both INCONTR/OUTCONTR and BCRQ/BERROR are reserved for future extensions (Source: E, Used: E). These signals may not be connected on the ND-120 3202D CPU card. For controller card design, these pins should be left unconnected or passed through (INCONTR to OUTCONTR) to maintain compatibility with future systems.
+> **Note**: INCONTR/OUTCONTR and BCRQ are reserved for future extensions (Source: E, Used: E) and may not be connected on the ND-120 3202D CPU card. **BERROR is not reserved**: the ND-120 drives it on bus timeout and the 3207 reads it (see "Bus Cycle Termination and Timeout"). For controller card design, these pins should be left unconnected or passed through (INCONTR to OUTCONTR) to maintain compatibility with future systems.
 
 ---
 
@@ -1191,29 +1191,57 @@ At the time of allocation, the BCU starts a **timeout timer**. The timer is rese
 
 **Timeout abort:**
 
-If BDRY is not received within **8 microseconds**, the BCU aborts the bus cycle. This prevents a faulty device from causing a permanent system hang-up. The aborted cycle is reported to the CPU as an **internal interrupt on level 14** (power failure level).
+If no BDRY arrives in time, the CPU ends the stuck cycle **itself, by driving BDRY~ and BERROR~
+low**, so the cycle closes as if a device had answered and BERROR~ says that it did not. The
+missing answer is also reported inside the CPU as an internal interrupt on **level 14**.
+
+- **Who drives it (ND-120, 3202D rev D, sheet 7, chip 3A):** the timer output TOUT enables a
+  74F241. Its output 2Y3 (input tied to GND) pulls **BERROR~** low; 2Y4, whose input is the
+  BERROR~ net itself, pulls **BDRY~** low one gate delay later. (Wiring: shown on the drawing.)
+- **How long BERROR~ is low:** a **pulse of about 50 ns**. The CPU's own BDRY~ returns through a
+  50 ns delay line (BDRY50_n), sets A631, drops TOUT and releases the 74F241; BERROR~ and BDRY~
+  release together. (Inferred from the nd-120 Verilog, `DECODE_DGA_POW.v`; the manuals do not
+  give the duration.)
+- **Order:** BERROR~ falls **before** BDRY~. A card that samples BERROR~ only after it has seen
+  BDRY~ may catch the end of the pulse or miss it: latch BERROR~ over the whole cycle instead.
+- **Timeout length - the manuals disagree:** 8 us (ND-06.016.01 p94 sec II.4.2: BCU timer started
+  at bus allocation, reset by BDRY), 10 us (ND-06.015.02 p189, IOX), 15 us (ND-06.015.02 p169;
+  ND-06.026 p155, p165). The ND-120 has no per-cycle counter: a refresh watchdog in the DECODE
+  gate array (A630/A631/A633/A636, TOUT = NOR(A631.Q, RFCLK), RFCLK = 39.3216 MHz / 512 =
+  76.8 kHz) fires about 19.5-32.6 us after a stuck cycle starts (inferred). **Design for 8 us.**
+- **Level 14 is the internal-interrupt level**, not "the power-fail level": ND-06.016.01 Fig II.4.2
+  (p95) lists four causes - power fail, memory out of range (MOR), parity error and IOX error
+  (IOXERR). The CPU's level-14 handler reads which one it was.
+- **Other drivers:** ND-06.016.01 p215 says BERROR~ reports "an error detected during a bus cycle,
+  e.g. fatal memory error" (the 1988 termination sheet lists sources C and M). No memory-card
+  drawing has been found, so whether a memory card drives it is not known.
 
 ```
   Normal cycle:
 
-  BCU Timer  [============================]
-  BDRY       __________________________|=|__
-                                       ^ timer reset,
-                                         cycle released
+  BCU timer  [============================]
+  BDRY~      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|____  device answers, timer stops
+  BERROR~    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  stays high
 
-  Timeout abort (faulty device does not respond):
+  Timeout (nobody answers):
 
-  BCU Timer  [==============================X  (8 us limit)
-  BDRY       ________________________________  (never asserted)
-                                            ^
-                                         BCU aborts cycle,
-                                         raises level 14
-                                         interrupt
+  BCU timer  [==============================X    (8-15 us by the manuals)
+  BERROR~    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|_|~~ ~50 ns pulse, falls first
+  BDRY~      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|_|~ driven by the CPU, one gate later
+                                              ^ cycle closed; level 14 inside the CPU
 ```
 
-> **Controller card design rule**: Your controller **must** assert BDRY within 8 microseconds of being addressed, or the BCU will abort the cycle and generate a level 14 interrupt. If your controller needs time to prepare data, it should still respond within the timeout. If a controller card is removed or fails, the missing BDRY will trigger the timeout on every attempted access to that device.
-
-> **Note on level 14**: The bus timeout triggers the same interrupt level as power failure. This means the CPU's power-fail handler must distinguish between actual power failure and bus timeout conditions.
+> **Controller card design rules:**
+> - **As an IOX slave:** assert BDRY well inside 8 us of being addressed. If BERROR~ is seen in a
+>   cycle addressed to this card, the card answered too late (log it). A removed or failed card
+>   causes a timeout on every access to its addresses.
+> - **As a DMA master:** BDRY~ alone is **not** success, because on a timeout the CPU drives BDRY~
+>   too. Success = BDRY~ with **no BERROR~ during that cycle**. Latch BERROR~ while waiting for
+>   BDRY~ (ND's 3207 presets a 74LS74 status flip-flop from BERROR~ during its own DMA cycle,
+>   cleared by software). On BERROR~ the read data are invalid / the write did not happen:
+>   abort, release the bus, report the error in the controller status, no blind retry.
+> - LOKI reads BERROR~ on GPIO3 through a 74LVC14 (`NDB_PIN_BERROR_IN`, active high) and never
+>   drives it. See `docs/design/BUS-DRIVE-REVIEW.md`.
 
 #### CPU Allocation Request (BUSRQ)
 

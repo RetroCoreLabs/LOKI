@@ -52,7 +52,7 @@ the released/idle BD value is `0xFFFFFF` (`ND_BUS_RELEASED`, `nd_bus_slave.c:16`
 | `ingrant_n` / `outgrant_n` | grant daisy token in/out | BCU → us → next module | `nd_bus_master.c:220-227` daisy pass-through |
 | `bd_out_n` / `bd_in_n` | BD 0..23, raw active-low | see per-scenario | `bd_in_n` = driven back to CPU (slave) / read data (master); `bd_out_n` = driven by CPU (slave) / by us (master) |
 | `bmcl_n` / `berror_n` | master clear / bus error (**wired-OR**) | any card | not exercised in the scenarios below; listed for completeness |
-| `BINT10..13` | interrupt request lines (**wired-OR**) | us | open-drain via 74LVC07, driven from the **LE_INT latch** (mask flushed over DBUS, not dedicated GPIO — see §6), **never gated by ownership** (`nd_bus_arbiter.c:93-96`) |
+| `BINT10..13` | interrupt request lines (**wired-OR**) | us | open-drain (rev1: N-MOSFETs Q6-Q9), driven from the **LE_INT latch** (mask flushed over DBUS, not dedicated GPIO — see §6), **never gated by ownership** (`nd_bus_arbiter.c:93-96`) |
 
 The lines marked **wired-OR** above (BAPR, BDRY, BINPUT, BDAP, BREQ, BMCL, BERROR, BINT10-13)
 are the ones the card both **drives and receives** across different cycles — e.g. BDRY is
@@ -60,7 +60,7 @@ card-driven in a slave read but *received from memory* during the card's own DMA
 CPU-driven in a slave cycle but *card-driven* as DMA master. On the real-pins backend they
 therefore use **open-drain** drivers: a card may only pull them **LOW or release**, **never
 actively drive them HIGH**, or two masters collide. (This firmware already enforces that
-discipline — the 74LVC07 open-drain buffers in `nd_bus_gpio.c`, plus the arbiter releasing all
+discipline — the open-drain drivers (rev1: 74LVC14 + N-MOSFETs Q1-Q5) behind `nd_bus_gpio.c`, plus the arbiter releasing all
 control lines when it is not the owner, `nd_bus_arbiter.c:88-90`.) Ground truth:
 `nd100-bus-dma.md:73-77`, Appendix F.2.
 
@@ -69,7 +69,7 @@ Front-end hardware (from `nd_bus_pins.h` + `nd_bus_gpio.c`):
 - **Input latches**: 3× 74LVC574 capture BD 0-7 / 8-15 / 16-23; read one chunk at a time
   via `/OE_IN_0..2` onto the shared 8-bit DBUS (`bd_read24()`, only one latch enabled at
   a time so the DBUS never has two drivers).
-- **Output latches + driver**: 3× 74LVC574 loaded via `LE_OUT_0..2`, then the 74LVT245 is
+- **Output latches + driver**: 3× 74LVC574 loaded via `LE_OUT_0..2`, then the 74LVT16245 drivers (U4, U5) are
   enabled by **`/BD_OE_BUS`** (`bd_drive24()`; LOW = we drive the bus).
 - **Trigger sniffs**: GPIO20-23 = BAPR/BIOXE/BDAP/BDRY, contiguous with DBUS (GPIO12-19)
   so a future `IN PINS, 12` reads data+triggers atomically (`nd_bus_pins.h` banner invariant).
@@ -91,7 +91,7 @@ flowchart TD
 
     subgraph FE["Latch / driver front-end (nd_bus_pins.h)"]
         INLAT["3x 74LVC574 input latches -> /OE_IN -> DBUS (bd_read24)"]
-        OUTLAT["3x 74LVC574 output latches -> 74LVT245 -> /BD_OE_BUS (bd_drive24)"]
+        OUTLAT["3x 74LVC574 output latches -> 74LVT16245 -> /BD_OE_BUS (bd_drive24)"]
         TRIG["trigger sniffs GPIO20-23"]
     end
 
@@ -338,7 +338,7 @@ scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge order.
 ## 6. Scenario: Interrupt assertion (we raise BINT10..13)
 
 Interrupts are **orthogonal** to bus ownership: BINT10-13 are their own open-drain wires
-(74LVC07) and are **never gated** by the arbiter (`nd_bus_arbiter.c:93-96`, `int_drive =
+(open drain, rev1 MOSFETs Q6-Q9) and are **never gated** by the arbiter (`nd_bus_arbiter.c:93-96`, `int_drive =
 int_pending` passthrough). The core-1 loop watches the aggregate interrupt bits each iteration
 and reports changes; the level→bus drive is `nd_bus_gpio_set_int()`.
 
@@ -660,7 +660,7 @@ between granted words.
 
 In the **PIO realisation** (`docs/design/PIO-BUS-ARBITER.md`) this becomes a hardware
 interlock: the drive state machine stalls on the arbiter SM's IRQ flag, so it *physically*
-cannot enable the 74LVT245 without the grant.
+cannot enable the 74LVT16245 BD drivers without the grant.
 
 > **[DISCREPANCY — must flag]** As of the current tree the arbiter is a **host-tested golden
 > model only**: grep finds callers only in `test/host/test_bus_arbiter.c` and

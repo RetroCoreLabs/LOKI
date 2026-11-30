@@ -51,7 +51,10 @@
 #define NDB_PIN_LE_OUT_0      29u   /* BD 0-7  output latch */
 #define NDB_PIN_LE_OUT_1      30u   /* BD 8-15 output latch */
 #define NDB_PIN_LE_OUT_2      31u   /* BD 16-23 output latch */
-#define NDB_PIN_BD_OE_BUS     32u   /* master OE for the 74LVT245 output drivers */
+#define NDB_PIN_BD_OE_BUS     32u   /* master OE for the 74LVT16245 BD drivers (U4, U5).
+                                     * Pulse it: they sink 38 mA per BD line, rated 32 mA
+                                     * continuous / 64 mA at <= 50 % duty. Never leave the
+                                     * BD drivers enabled outside our own bus cycles.     */
 
 /* ---- Non-time-critical input sniffs (read via gpio_get, not PIO) ------- */
 #define NDB_PIN_BMEM_IN       33u
@@ -74,9 +77,11 @@
  *                                                                       *
  * On THIS board that is guaranteed two ways, and a future real-pins      *
  * DMA-master backend MUST keep BOTH:                                    *
- *   1. the 74LVC07 open-drain buffers below (GPIO HIGH -> output floats),*
+ *   1. the open-drain N-MOSFET drivers below (GPIO HIGH -> line floats), *
  *   2. nd_bus_arbiter releasing the control lines whenever we are not    *
  *      the bus owner (nd_bus_gpio.c poll gates them on ctrl_drive_enable).*
+ * LOKI rev1 only DRIVES BAPR, BDRY, BINPUT, BDAP, BREQ and BINT10-13.    *
+ * BMCL and BERROR are received only (BERROR: NDB_PIN_BERROR_IN below).   *
  * See docs/design/BUS-SCENARIOS.md sec 1 (signal legend / wired-OR).     *
  * ===================================================================== */
 
@@ -87,8 +92,8 @@
  * BINT10..13 through the open-drain buffers (active low). This replaces 4 wires
  * with 1 strobe - saving 3 header pins on a pin-tight board (the Tang rig).
  * Formerly BINT10/11/12/13 = GPIO39/40/2/3 (direct drive). On LOKI rev1 GPIO2
- * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO3 is the debug
- * LED / J9 spare (NDB_PIN_DBG_LED below) and GPIO40 is reused as the latch
+ * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO3 reads BERROR
+ * (NDB_PIN_BERROR_IN below) and GPIO40 is reused as the latch
  * output enable (NDB_PIN_OE_INT below). DBUS byte layout + rationale:
  * docs/design/PIO-BUS-ARBITER.md sec 2a. */
 #define NDB_PIN_LE_INT        39u   /* 4th latch-enable: strobe the interrupt/config mask */
@@ -96,33 +101,61 @@
 /* Output enable of that 4th latch (U16 /OE, active-low) - LOKI rev1 PCB wiring.
  * Board: GPIO40 -> OE_INT_n, 10k pull-UP (R11) so the latch outputs are Hi-Z from
  * power-up until firmware enables them; the latch outputs have 10k pull-DOWNs
- * (R17-R20) into the 74LVC06 inverting open-drain drivers (U13), so Hi-Z = all
- * BINT10..13 released. Bring-up order: flush mask 0 via LE_INT, THEN drive this
- * pin LOW. Drive HIGH again to release all four BINT lines at once.
+ * (R17-R20) that hold the gates of the BINT N-MOSFETs Q6-Q9 low, so Hi-Z = all
+ * BINT10..13 released (a latch output HIGH turns its MOSFET on = BINT asserted).
+ * Bring-up order: flush mask 0 via LE_INT, THEN drive this pin LOW. Drive HIGH
+ * again to release all four BINT lines at once.
  * Documented in docs/design/CONTROLLER-DESIGN.md (DESIGN UPDATE banner, 2026-11-28). */
 #define NDB_PIN_OE_INT        40u   /* /OE of the interrupt latch (active-low)       */
 
-/* ---- Debug LED / spare GPIO (LOKI rev1) -------------------------------- *
- * GPIO3 -> LED4 (green 0805) wired +3V3 -> R37 (1k) -> LED4 -> GPIO3, so the
- * LED is ACTIVE-LOW: gpio_put(NDB_PIN_DBG_LED, NDB_DBG_LED_ON) lights it
- * (~1.3 mA sink). The same net is on the J9 debug holes (pin1 GND, pin2 GPIO3,
- * pin3 +3V3, 2.54 mm pitch, DNP) for a scope/Dupont probe or a spare input.
- * The Olimex module also has a 2.2k pull-up on GPIO3 (its I2C1_SCL position),
- * so the pin idles HIGH (LED off) when undriven or configured as an input. */
-#define NDB_PIN_DBG_LED       3u    /* debug LED4 / J9 pin 2 (active-low LED)        */
-#define NDB_DBG_LED_ON        0u    /* gpio_put level that turns LED4 on             */
-#define NDB_DBG_LED_OFF       1u    /* gpio_put level that turns LED4 off            */
+/* ---- BERROR (bus error / bus timeout), input only (LOKI rev1) ------------ *
+ * Bus BERROR~ (C connector Cb21, active low, wired-OR, terminated like the
+ * other control lines) -> 74LVC14 U11 (pin 11 -> 10) -> GPIO3. So the pin is
+ * ACTIVE HIGH like the other *_IN signals: 1 = bus error. LOKI never drives it.
+ * (The debug LED4/R37 and the J9 holes that used GPIO3 were removed
+ * 2026-11-30; the heartbeat is the Olimex user LED on GPIO25.)
+ *
+ * What drives it: the CPU on BUS TIMEOUT (ND-120 3202D chip 3A, a 74F241
+ * enabled by TOUT, pulls BERROR~ low and - from that net, one gate later -
+ * BDRY~ low, so the stuck cycle ends as if answered). The CPU's own BDRY~
+ * comes back through a 50 ns delay line and clears TOUT, so BERROR~ is a
+ * PULSE of about 50 ns that falls BEFORE BDRY~ (inferred from the nd-120
+ * Verilog; the manuals give no duration). Possibly also a memory card on a
+ * fatal memory error (ND-06.016.01 p215; no drawing found). Timeout length:
+ * 8 us (ND-06.016.01), 10-15 us (ND-06.015.02, ND-06.026); design for 8 us.
+ *
+ * Firmware rules:
+ *  - DMA master: success = BDRY with NO BERROR seen during that cycle. Sample
+ *    BERROR continuously while waiting for BDRY and latch it (as ND's 3207
+ *    does in a flip-flop); a sample only at the BDRY edge can miss the pulse.
+ *    On BERROR the read data are invalid / the write did not happen: abort,
+ *    release the bus, report it in the emulated controller's status word, no
+ *    blind retry. One PIO instruction can take it with the data and BDRY:
+ *    IN PINS, 24 from GPIO12 covers GPIO12..31 and wraps to GPIO0..3.
+ *  - IOX slave: BERROR during a cycle addressed to us = we answered too
+ *    slowly (must be well inside 8 us): log it.
+ * The Olimex module's 2.2k pull-up on GPIO3 (its I2C1_SCL position) is
+ * harmless; U11 drives the pin. See docs/design/BUS-DRIVE-REVIEW.md. */
+#define NDB_PIN_BERROR_IN     3u    /* 1 = BERROR~ asserted on the bus (bus timeout)  */
 
-/* ---- Bus control outputs (open-drain via 74LVC07) --------------------- */
+/* ---- Bus control outputs ------------------------------------------------- *
+ * GPIO -> 74LVC14 (U12, inverting) -> gate of an N-MOSFET (Q1-Q5, DMG1012T,
+ * open drain onto the bus, ~0.5 ohm). Polarity is unchanged from the old
+ * 74LVC07 path: GPIO LOW = line asserted (pulled low), GPIO HIGH / 10k
+ * pull-up during boot = released. The MOSFETs release in ~40 ns (typical),
+ * slower than the old buffer; ND gives no release-time limit. On an IOX
+ * read, have BD valid >= 40 ns before asserting BDRY (ND-120 PAL note). */
 #define NDB_PIN_BAPR_OUT      41u   /* drive BAPR during DMA address phase       */
 #define NDB_PIN_BDRY_OUT      42u   /* drive BDRY when we respond                */
 #define NDB_PIN_BINPUT_OUT    43u   /* IOX-read response / DMA write             */
 #define NDB_PIN_BDAP_OUT      44u   /* drive BDAP during DMA cycles              */
 #define NDB_PIN_BREQ_OUT      45u   /* request DMA (bus master)                  */
 
-/* ---- Daisy-chain pass-through control (74LVC125 /OE, active-low) ------- *
+/* ---- Daisy-chain pass-through control (74AHCT125 /OE, active-low) ------ *
  * Default LOW = pass-through ENABLED (hardware forwards INGRANT/INIDENT in a
  * few ns). Drive HIGH to BREAK the chain and capture the cycle ourselves.
+ * U14 runs on the backplane +5V (5V_BUS), so the chains also pass while the
+ * RP2350 is unpowered or booting; its TTL inputs accept our 3.3 V /OE.
  * NOTE (E9/A2): these are the fail-safe pull-DOWN pins - use 4.7k, not 10k. */
 #define NDB_PIN_OE_DAISY_GRANT 46u
 #define NDB_PIN_OE_DAISY_IDENT 47u

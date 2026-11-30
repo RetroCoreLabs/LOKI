@@ -59,6 +59,12 @@
 
 ---
 
+> **⚠ The LOKI rev1 schematic (`hardware/kicad/rev1`) differs from the allocation below** (2026-11-30, see
+> `BUS-DRIVE-REVIEW.md`): BD drivers are **2× 74LVT16245B** (U4 = BD0-15, U5 = BD16-23; no U6); the control
+> lines are driven by **N-MOSFETs Q1-Q5** (DMG1012T) with **U12 = 74LVC14** as gate driver (GPIO LOW = asserted),
+> BINT10-13 by **Q6-Q9** from the U16 latch (**no U13**); **U14 = 74AHCT125 on 5V_BUS**; INIDENT/INGRANT 1k
+> pull-ups (R43, R44) + 100 pF (C28); BERROR (Cb21) → U11 → GPIO3. The schematic is the authority.
+
 ## Reference Designator Allocation
 
 Fix these names in KiCad **before** placing any components. Once they are stable, the BOM, CPL, and PCB silkscreen all line up.

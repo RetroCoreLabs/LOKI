@@ -3,6 +3,12 @@
 Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5; planes 1 mm inside
 the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 
+> **⚠ Do not order from these files yet (2026-11-30).** The schematic has changed after the board below was
+> made: the bus drivers were too weak for the backplane's termination and were replaced (control lines and
+> BINT10-13 by N-MOSFETs Q1-Q9, BD0-23 by two 74LVT16245B, U14 by a 74AHCT125 on 5V_BUS), BERROR is now read
+> on GPIO3, and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, placement file and BOM in this folder are
+> from **before** that change and must be redone. Details: `docs/design/BUS-DRIVE-REVIEW.md`.
+
 | Document | What it is |
 |---|---|
 | [`loki-rev1-ibom.html`](loki-rev1-ibom.html) | **Interactive HTML BOM**: the board front and back with every part, track and net; click a row to light up its parts, tick off "Sourced" and "Placed". Download it and open it in a browser; GitHub shows only its source. |
@@ -78,7 +84,7 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
    - Each socket has its own row in the placement file, at the middle of its body, and each pair is one
      line of two in `bom-jlcpcb.csv`. They are through-hole: JLCPCB charges for those separately.
    - The modules themselves (outlines MOD1 and MOD2 on the board) are bought separately and are in no list.
-   - **J9, J10**: holes only, no part. **J8** (logic analyser header) is fitted; untick it at JLCPCB to
+   - **J10**: holes only, no part (J9 is removed in the 2026-11-30 schematic). **J8** (logic analyser header) is fitted; untick it at JLCPCB to
      leave it off.
 3. **Rotation and position are not checked against JLCPCB's own part models.** `positions.csv` is KiCad's
    placement with JLCPCB's column names; no correction table is applied. Confirm in JLCPCB's placement

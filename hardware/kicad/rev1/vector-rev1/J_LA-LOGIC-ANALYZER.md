@@ -43,7 +43,7 @@ header in, 0.1" single-row pins out labelled CH0–15/GND) so the Logic16 lead h
 channel. The Logic16's individual 0.1" lead sockets also fit inside the shroud directly, but then the
 keying no longer protects you; check pin 1.
 
-- **CH0–CH8 are invisible to the RP2350:** BREQ and BINT10–13 are only driven by LOKI (U12/U13), so
+- **CH0–CH8 are invisible to the RP2350:** BREQ and BINT10–13 are only driven by LOKI (MOSFETs Q5-Q9, since 2026-11-30), so
   the wired-OR bus level from other cards is never read back. OUTIDENT/OUTGRANT are LOKI's daisy-chain
   outputs (U14). INCONTR→OUTCONTR is a pass-through (R25).
 - **CH9–CH15 are also seen by the RP2350** (as `*_IN` after the receivers). Use them to line up the
