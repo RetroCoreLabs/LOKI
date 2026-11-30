@@ -55,7 +55,8 @@ keying no longer protects you; check pin 1.
 ## Saleae Logic16 setup
 
 - Threshold: the **1.8–3.6 V setting** (high ≥ 1.4 V, low ≤ 0.7 V). Do **not** use the 5 V setting:
-  it needs ≥ 3.6 V for a high, which a terminated open-collector bus may never reach.
+  it needs ≥ 3.6 V for a high, which a terminated open-collector bus may never reach. (ND's 1988
+  "ND-100-BUS termination" sheet confirms it: idle lines rest at 3.4 V (control) and 3.0 V (BD).)
 - Inputs tolerate 0–5 V continuously (−0.9…6 V absolute), so the 5 V bus is safe.
 - Sample rate: 12.5 MS/s with all 16 channels (80 ns resolution). Fewer channels sample faster
   (up to 100 MS/s with 2 channels).

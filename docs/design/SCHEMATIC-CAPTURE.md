@@ -152,7 +152,7 @@ Fix these names in KiCad **before** placing any components. Once they are stable
 
 > **Read this section before drawing anything.** Getting polarity wrong will silently break the bus.
 
-The ND-100 bus is **active LOW**: signals idle HIGH (~5 V) and assert LOW (~0 V). All level shifters on this card **invert** as they cross the 5 V ↔ 3 V3 boundary so the BB48R sees a clean **active-HIGH** world. This is intentional and uniform across **every** signal:
+The ND-100 bus is **active LOW**: signals idle HIGH and assert LOW (~0 V). (Idle HIGH is about **3.0 V on BD0-23 and 3.4 V on the control lines**, not 5 V: the backplane terminates every line with a 220/330 or 180/390 ohm divider at both ends - ND "ND-100-BUS termination", 30 June 1988, typed out in NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`. Corrected 2026-11-30 from "~5 V".) All level shifters on this card **invert** as they cross the 5 V ↔ 3 V3 boundary so the BB48R sees a clean **active-HIGH** world. This is intentional and uniform across **every** signal:
 
 | Side | Voltage | Polarity | "Asserted" means |
 |------|---------|----------|------------------|
@@ -378,7 +378,7 @@ The BB48R exposes SWDIO/SWCLK on a 3-pin header on top of the module (SWD1). You
 | 14 | PA 3 | `PA3` | Slot position bit 3 |
 | 15 | BINT 10 | `BINT10_BUS` | Wired-OR interrupt level 10 |
 | 16 | BINT 12 | `BINT12_BUS` | Wired-OR interrupt level 12 |
-| 17 | PANREQ | `PANREQ_BUS` | Panel request -- not used on a device card |
+| 17 | PANREQ (1988 sheet: SEMRQ) | `PANREQ_BUS` | Panel request -- not used on a device card. ND's 1988 termination sheet names this pin SEMRQ (CPU to memory); the name is an open disagreement, see `ND-100-BUS-C-CONNECTOR.md` |
 | 18 | BINPUT | `BINPUT_BUS` | Bidir |
 | 19 | BDRY | `BDRY_BUS` | Bidir |
 | 20 | BAPR | `BAPR_BUS` | Bidir |
@@ -416,7 +416,7 @@ The BB48R exposes SWDIO/SWCLK on a 3-pin header on top of the module (SWD1). You
 | 15 | CONTINUE | `CONTINUE_BUS` | CPU-crate-only |
 | 16 | STOP | `STOP_BUS` | CPU-crate-only |
 | 17 | BLANK | (not used) | |
-| 18 | BPERR | (memory cards only) | |
+| 18 | BPERR (1988 sheet: BPARERR) | (memory cards only) | |
 | 19 | BINACK | `BINACK_BUS` | In only |
 | 20 | BMCL | `BMCL_BUS` | In only -- master clear |
 | 21 | BERROR | (future) | |
@@ -501,6 +501,8 @@ Pinout (SOIC-20 standard):
 ### U4, U5, U6 — 74LVT245 Output Driver (×3, SOIC-20)
 
 74LVT245 is an octal bus transceiver with **3.3 V → 5 V level translation** and high drive (32 mA per pin). **DIR is fixed HIGH** (tied to 3V3) so the chip is one-way A → B (latch outputs → bus). All three OE pins are tied to a single net `BD_OE_BUS_n` so all 24 BD lines drive simultaneously.
+
+> **Load each pin must sink (2026-11-30):** every BD line is terminated on the backplane with 220 ohm to +5V and 330 ohm to GND at **both** ends (ND 1988 termination sheet). Holding a line LOW takes about **39.4 mA at 0.4 V** (37.9 mA at 0.5 V, 45.5 mA at 0 V). The "32 mA per pin" figure above is less than that; whether the 74LVT245's real output-low rating covers 40 mA at a valid LOW is **open** - check the datasheet before trusting this stage on a real backplane.
 
 The A-side is **NOT** driven directly from DBUS — it is fed by the output latches U7/U8/U9 (see below). This lets us load all 24 bits into the latches first (3 sequential byte writes), then drop `BD_OE_BUS_n` to put the full 24-bit value on the bus in one atomic step.
 
@@ -697,7 +699,7 @@ We need 9 inverting open-drain channels (5 bidirectional bus drives + 4 BINTs), 
 
 > **Reset-safe**: BB48R GPIOs power up as inputs (high-Z with internal pull-down). 74LVC06 inputs see 0 → outputs high-Z → bus pull-ups float HIGH → bus signals are idle. Power-up state is safe -- no spurious bus assertions.
 
-> **Pull-ups for open-drain outputs**: The bus already has pull-ups on the wired-OR signals (BAPR, BREQ, BDRY, BINPUT, BDAP, BMCL, BINTs). These live on the **backplane** in our design. The controller card does not need additional pull-ups on the open-drain output side.
+> **Pull-ups for open-drain outputs**: The bus already has pull-ups on the wired-OR signals (BAPR, BREQ, BDRY, BINPUT, BDAP, BMCL, BINTs). These live on the **backplane** in our design. The controller card does not need additional pull-ups on the open-drain output side. Confirmed by ND's "ND-100-BUS termination" sheet (30 June 1988): 180 ohm to +5V and 390 ohm to GND at both ends of each control line (BDRY and BMCL to +5V standby), idle 3.4 V. Each 74LVC06 output must therefore sink about **50 mA** to pull a line LOW (49.1 mA at 0.4 V, 47.4 mA at 0.5 V). **Open:** whether a 74LVC06 at a 3.3 V supply manages that at a valid LOW has not been checked.
 
 > **Decoupling**: 0.1 µF (C18, C19) per chip.
 
@@ -879,8 +881,8 @@ External components:
 | **R10** | 10 kΩ | `MODE_SELECT` to 3V3 | Default = device mode |
 | **R11** | 10 kΩ | `INT_BB48R` to GND | Pi Zero handshake idle LOW |
 | **R12** | 10 kΩ | `INT_FROM_ZERO` to GND | |
-| **R13-R17** | 4.7 kΩ × 5 | (optional) `BAPR_BUS`, `BDRY_BUS`, `BINPUT_BUS`, `BDAP_BUS`, `BREQ_BUS` to 5V_BUS | **Only if backplane lacks pull-ups**. Normally these live on the backplane. |
-| **R18-R21** | 4.7 kΩ × 4 | (optional) `BINT10_BUS`-`BINT13_BUS` to 5V_BUS | Optional, backplane provides |
+| **R13-R17** | 4.7 kΩ × 5 | (optional) `BAPR_BUS`, `BDRY_BUS`, `BINPUT_BUS`, `BDAP_BUS`, `BREQ_BUS` to 5V_BUS | **Only if backplane lacks pull-ups**. Normally these live on the backplane. A real ND-100 backplane always terminates these lines (ND 1988 sheet), so leave unfitted there; fitting them adds about 1 mA each to the sink load. |
+| **R18-R21** | 4.7 kΩ × 4 | (optional) `BINT10_BUS`-`BINT13_BUS` to 5V_BUS | Optional, backplane provides (ND 1988 sheet: 180/390 ohm at both ends) |
 | **R22-R30** | 1 kΩ | LED current limiters (for LED1-LED9) | |
 
 ### Decoupling capacitors

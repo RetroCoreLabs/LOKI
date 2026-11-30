@@ -126,6 +126,15 @@ roughly 0.5–1.5 µs, versus 200–320 ns on a real ND-100. That is protocol-co
   LOAD/STOP/… and (per the 3202D traces) the 4.7 k BD pull-up networks. A LOKI in slot 1 does not
   have them. Put them on the **test backplane** (it is a separate PCB in the plan anyway), rather than
   as a fitted/unfitted option on LOKI — that keeps one LOKI BOM for JLCPCB.
+  **Correction (2026-11-30):** ND's "ND-100-BUS termination" sheet (General Product Information,
+  30 June 1988; typed out in NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) puts
+  the bus termination on the **backplane**, at both ends: BD0–23 220 Ω to +5V / 330 Ω to GND
+  (idle 3.0 V); 20 control lines 180/390 Ω to +5V (idle 3.4 V); BREF, BDRY, BINACK, BMCL, BMEM,
+  BMINH 180/390 Ω to +5V standby; PA0–3 and the three daisy-chain pairs not terminated. So the
+  pull-ups that hold the bus up are not a CPU-card feature; the 3202D's own pull-ups (read from its
+  traces) sit in parallel with them. A test backplane built to that sheet (as ND-Schematics'
+  4-slot `324409` backwiring is) already gives CPU mode its termination, and every driver on the
+  bus must then sink about 50 mA per control line / 40 mA per BD line at a valid LOW.
 - **Memory.** With no ND memory card, the CPU-mode LOKI must answer DMA memory cycles itself (BMEM +
   BDRY + data) — possible with the existing device-mode response path, firmware only.
 - Front panel signals are not supported (would need another '245 and pull-ups).
@@ -155,7 +164,8 @@ Decision points:
 1. Add CPU mode to rev1 (U17/U18/U19 + interlock), or keep rev1 controller-only and reserve the
    space/pins for rev2?
 2. Is refresh (BREF) needed, i.e. will the test rig contain real ND DRAM memory cards?
-3. Will the test backplane carry the bus pull-ups/termination?
+3. Will the test backplane carry the bus pull-ups/termination? (A backplane built to ND's 1988
+   termination sheet does - see the correction in §6.)
 
 ---
 
@@ -164,7 +174,11 @@ Decision points:
 ## 9. What a CPU card is, electrically (ND-120 3202D, from the C-connector reference)
 
 The CPU card is the **mirror image** of a controller: what is an input on LOKI is an output on the
-CPU card, and it also carries the bus **pull-ups** that controllers rely on.
+CPU card, and it also carries the bus **pull-ups** that controllers rely on. (Correction 2026-11-30:
+what controllers rely on is the **backplane** termination at both ends of the bus, per ND's 1988
+"ND-100-BUS termination" sheet - see §6. The CPU-card pull-ups below are in parallel with it. In the
+table, PANREQ (A17) is named SEMRQ and BPERR (B18) BPARERR on that sheet; the A17 name is an open
+disagreement between ND's 1980 and 1988 tables.)
 
 | Group | Signals | CPU card drive / receive |
 |---|---|---|
@@ -189,6 +203,7 @@ slow control latch + status buffer (BREF, BMCL, RUN, BMINH, BINT, panel lines, B
 | Pins needed / available | 15 extra signals squeezed into a full 48-pin map via latch + buffer | ~32 (+7 ESP link) of 48 — **comfortable**, fast lines can all be direct | ~32 of **34** usable Tang header balls — **fits, but no spare** |
 | Bus timing | 0.5–1.5 µs per cycle (control lines go through a latch) | ~real ND timing possible (PIO, direct lines) | real ND timing, cycle-accurate possible |
 | Pull-ups / termination | not on LOKI (would need a BOM variant) → must be on the test backplane | **on the card**, as on a real CPU card | **on the card** |
+| (2026-11-30) | ND 1988 sheet: termination belongs on the **backplane** for all three options | same | same |
 | Push-pull outputs (BIOXE, BINACK, OUTIDENT…) | open-drain stand-ins | proper tri-state drivers ('125/'244) | proper tri-state drivers |
 | Memory for DMA tests | RP2350 answers memory cycles | RP2350 / PSRAM answers memory cycles | Tang's on-package SDRAM |
 | New PCB | no (rev1 grows +3 ICs, tight on 100×100) | yes | yes |

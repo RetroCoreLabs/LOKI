@@ -4,6 +4,19 @@ Status: architecture analysis, no schematic yet. Working name **LOKI-CPU**. Bus 
 `docs/design/ND-100-BUS-C-CONNECTOR.md` (ND-120 3202D CPU traces); LOKI facts from the rev1 netlist.
 Companion to `CPU-MODE-ANALYSIS.md` (which compared dual-mode LOKI vs. separate card).
 
+> **Correction (2026-11-30) - bus termination is on the backplane.** ND's "ND-100-BUS termination"
+> sheet (General Product Information, 30 June 1988; typed out in NDInsight
+> `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) terminates the bus on the **backplane** at
+> both ends: BD0–23 220 Ω to +5V / 330 Ω to GND (idle 3.0 V); 20 control lines (including BREQ,
+> BINT10–13/15, LOAD, RESTART, CONTINUE, STOP) 180/390 Ω to +5V (idle 3.4 V); BREF, BDRY, BINACK,
+> BMCL, BMEM, BMINH 180/390 Ω to +5V standby; PA0–3 and the daisy-chain pairs not terminated. The
+> "CPU-card pull-ups" below copy what the 3202D carries; they are not what holds the bus up, and on a
+> backplane built to that sheet LOKI-CPU does not need them (each one only adds about 1 mA to every
+> driver's sink load). Whether to keep them is **open**. Every driver on the bus must sink about
+> **50 mA** per control line (49.1 mA at 0.4 V) and **40 mA** per BD line (39.4 mA at 0.4 V).
+> Pin names: A17 is PANREQ in the 1980 table but SEMRQ on the 1988 sheet (open disagreement); B18
+> BPERR is BPARERR on the 1988 sheet.
+
 ## 1. Purpose and scope
 
 A card for the **CPU slot** of an ND-100 crate / LOKI test backplane that does everything the bus

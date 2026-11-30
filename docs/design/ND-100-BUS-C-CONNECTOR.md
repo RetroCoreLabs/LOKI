@@ -74,9 +74,60 @@ The Source and Used columns use these abbreviations:
 
 ## Electrical Characteristics
 
-### Pull-Up Resistors
+### Backplane Termination (ND, 1988) - the authority for pull-ups and idle levels
 
-All **BD (Bus Data)** signals have **4.7K pull-up resistor networks** in 4610X_101_472 SMD package format. These pull the bus lines HIGH (inactive) when no device is driving them.
+**Source:** Norsk Data, "ND-100 / General Product Information - ND-100-BUS termination", dated
+30 June 1988 (880630). Typed out in full in NDInsight (RetroCoreLabs/NDInsight):
+`SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`. The per-signal facts are also in
+ND-Schematics (RetroCoreLabs/RetroSchematic): `src/catalog/signals/nd-bus-nd100.json`
+(`termination` on each signal, and the `disagreementsTermination` block).
+
+The **backplane** ends the bus lines at **both ends** with a resistor to the supply and a resistor
+to ground (a "split" or Thevenin termination). A line therefore sees two of each in parallel.
+
+| Group | Lines | Each end | Both ends together | Idle (rest) level |
+|---|---|---|---|---|
+| Data / address | BD0-BD23 (24) | 220 ohm to +5V, 330 ohm to GND | 110 ohm up, 165 ohm down (66 ohm from 3.0 V) | **3.0 V** |
+| Control | LOAD, BREQ, RESTART, RUN, BINT10-13, BINT15, CONTINUE, STOP, SEMRQ (a17), BLANK, BINPUT, BPARERR (b18), BDAP, BIOXE, BAPR, BERROR, BCRQ (20) | 180 ohm to +5V, 390 ohm to GND | 90 ohm up, 195 ohm down (61.6 ohm from 3.42 V) | **3.4 V** |
+| Control on standby power | BREF, BDRY, BINACK, BMCL, BMEM, BMINH (6) | 180 ohm to **+5V standby**, 390 ohm to GND | as above | **3.4 V** |
+| Not terminated | PA0-PA3, INCONTR/OUTCONTR, INIDENT/OUTIDENT, INGRANT/OUTGRANT | - | - | set by whatever drives them |
+
+What follows from this for a card designer (LOKI included):
+
+- **A card does not provide its own bus pull-ups.** Every terminated line is already pulled up
+  (and down) on the backplane. Extra pull-ups on a card only add to the current a driver must sink.
+- **Idle lines rest at about 3.0 V (BD) and 3.4 V (control), not at 5 V.** They are still a clean
+  TTL HIGH (above 2.0 V). With a +5.25 V supply (+5 %) the control lines rest at 3.59 V and BD at
+  3.15 V.
+- **Current a driver must sink to pull one line LOW** (current through the two pull-ups, minus the
+  small current the two pull-downs take from the line):
+
+  | Line group | Line at 0 V | Line at 0.4 V | Line at 0.5 V |
+  |---|---|---|---|
+  | Control (two 180 ohm to +5V) | 5.0/90 = **55.6 mA** | 4.6/90 - 0.4/195 = **49.1 mA** | 4.5/90 - 0.5/195 = **47.4 mA** |
+  | BD (two 220 ohm to +5V) | 5.0/110 = **45.5 mA** | 4.6/110 - 0.4/165 = **39.4 mA** | 4.5/110 - 0.5/165 = **37.9 mA** |
+
+  With a +5.25 V supply add about 2.8 mA (control) and 2.3 mA (BD). If a card on the bus also
+  has its own 4.7 kOhm pull-up on the line (see the 3202D notes below), add about 1 mA per such
+  resistor. So a driver on a control line must sink **about 50 mA** at a valid LOW (0.4-0.5 V),
+  and a BD driver **about 40 mA**. (ND's own cards use 7406/7407/7438 open-collector and 74AS648
+  drivers on these lines; their output-low ratings were not looked up for this note.)
+- **Open:** whether every driver on LOKI rev1 can sink those currents at a valid LOW has not been
+  checked in this document. The parts named elsewhere (74LVC06/07 at 3.3 V supply, 74LVT245)
+  have datasheet output-low ratings that must be compared with 50 mA / 40 mA per line; that
+  comparison belongs to the hardware review and is not settled here.
+- **Which slot is "an end"**, and which pack pin carries which line on a real backplane, is not on
+  the sheet. The sheet is general ND-100 information; that it also applies to the ND-100 Compact
+  backplane (324409) is assumed, not stated.
+
+Where this document below says the pull-ups are "on the CPU card", that comes from reading the
+ND-120 3202D CPU card schematic. It is kept as what that card carries, but it is **not** what holds
+the bus lines up: the backplane termination above does that, on every line except the ten listed
+as not terminated.
+
+### Pull-Up Resistors (on the ND-120 3202D CPU card)
+
+All **BD (Bus Data)** signals have **4.7K pull-up resistor networks** in 4610X_101_472 SMD package format on the 3202D CPU card. These pull the bus lines HIGH (inactive) when no device is driving them. (They are in parallel with the backplane termination above, which sets the actual idle level of 3.0 V.)
 
 The following signals have **pull-up resistors on the CPU card input side** (before the 74F244 input buffer). The pull-ups hold these lines HIGH (inactive/negated) when no device is driving them LOW. I/O controllers driving these signals **must** use open-drain/open-collector outputs.
 
@@ -118,7 +169,7 @@ The pull-up resistors on the **input side** (bus side) of the 74F244 ensure that
 | /BINT 11 | Bus to CPU | 74F244 | Yes | Interrupt level 11. Wired-OR |
 | /BINT 10 | Bus to CPU | 74F244 | Yes | Interrupt level 10 (lowest). Wired-OR |
 
-> **Controller design confirmation**: The pull-up resistors are on the CPU card. Your controller card does **not** need to add pull-ups for these signals. Use open-collector or open-drain outputs to assert (pull LOW). When your controller releases the signal (output off), the CPU card's pull-up will return the line to HIGH.
+> **Controller design confirmation**: Your controller card does **not** need to add pull-ups for these signals. Use open-collector or open-drain outputs to assert (pull LOW). When your controller releases the signal (output off), the **backplane termination** (180 ohm to +5V / 390 ohm to GND at both ends, ND 1988 sheet, see "Backplane Termination" above) returns the line to its 3.4 V idle level. The CPU card's own pull-ups, where present, are in parallel with it. (Corrected 2026-11-30: this note used to say the CPU card's pull-ups do it.)
 
 ### CPU Input Signals via 74F244 (Without Pull-Up)
 
@@ -126,9 +177,9 @@ The following signals also enter the CPU through **74F244** bus receivers, but *
 
 | Signal | Direction | Input Buffer | Pull-Up | Notes |
 |--------|-----------|-------------|---------|-------|
-| /PANREQ | Bus to CPU | 74F244 | **No** | Panel Request readback. CPU schematic name: SEMREQ (CPU also drives via 7438) |
+| /SEMRQ (a17; 1980 name PANREQ) | Bus to CPU | 74F244 | **No** | Readback. CPU schematic name: SEMREQ (CPU also drives via 7438). Backplane-terminated 180/390 |
 | /BINPUT | Bus to CPU | 74F244 | **No** | Bus Input readback (CPU also drives via 7407) |
-| /BPERR | Bus to CPU | 74F244 | **No** | Bus Parity/ECC Error from memory |
+| /BPARERR (b18; 1980 name BPERR) | Bus to CPU | 74F244 | **No** | Bus Parity/ECC Error from memory. Backplane-terminated 180/390 |
 | /BDAP | Bus to CPU | 74F244 | **No** | Bus Data Present |
 | /BDRY | Bus to CPU | 74F244 | **No** | Bus Data Ready readback (CPU also drives via 74F241) |
 | /BAPR | Bus to CPU | 74F244 | **No** | Bus Address Present readback (CPU also drives via 7407) |
@@ -196,7 +247,7 @@ This means the CPU's internal logic sense is **opposite** to what appears on the
 
 **Table footnotes:**
 
-\* **PANREQ** is the bus signal name (pin A17). On the ND-120 3202D CPU card schematic it is labelled **SEMREQ** (Semaphore Request). Same physical signal, different naming convention -- PANREQ is the bus-level name, SEMREQ is the CPU-internal name.
+\* **Pin A17.** The 1980 bus table names it **PANREQ** (Panel Request, source I, used C). ND's 1988 termination sheet names it **SEMRQ** (source C, used M) and terminates it 180/390 ohm to +5V like any control line. The ND-120 3202D CPU card schematic labels it **SEMREQ**, and the NDInsight spreadsheet and the ND-120 Verilog (`SEMRQ_n`) also use SEMRQ. Same pin; which name and direction is right for which machine is recorded as a disagreement in ND-Schematics `src/catalog/signals/nd-bus-nd100.json` (`disagreementsTermination`) and is **not settled**. (Corrected 2026-11-30: this footnote used to say PANREQ is "the bus-level name" and SEMREQ only the CPU-internal name.)
 
 \*\* **IOXERR** (I/O Execute Error) and **MOR** (Memory Out of Range) share the 74F241 with the bus signals but are **not exposed on the C connector**. They are CPU-internal signals only. They are listed here because they occupy channels on the same IC.
 
@@ -281,7 +332,7 @@ The BD 0-23 bus data lines use **separate ICs for input and output** on the ND-1
 
 - Latches bus data at a precise clock edge, providing **stable data capture** decoupled from bus timing
 - ALS (Advanced Low-power Schottky) -- slower but lower power, ideal for stable sampling
-- The 4.7K pull-up resistor networks on the BD lines hold them HIGH (inactive) when no device is driving
+- The 4.7K pull-up resistor networks on the BD lines hold them HIGH (inactive) when no device is driving (in parallel with the backplane's 220/330 ohm termination, which sets the idle level at 3.0 V)
 - Output enable can isolate the latch outputs from internal CPU logic when needed
 
 **Output path (CPU to bus):** Via **74AS648** (x3 for 24 bits) - Octal bus transceiver/register with **inverting** outputs and 3-state.
@@ -306,7 +357,7 @@ Both ICs are **inverting**, which is consistent with the active-low bus conventi
 
 > **WARNING**: Bus contention (two devices driving BD lines simultaneously) can damage the CPU's 74AS648 output drivers. The 74AS648 must only drive when the CPU owns the bus. Controller cards **must** use tri-state buffers and only enable their BD drivers during their allocated data phase.
 
-**Note on /PANREQ**: This signal is both an input and output on the CPU card. It enters via 74F244 (no pull-up) and is driven out via 7438 (open-collector). The CPU card schematic uses the name **SEMREQ** (Semaphore Request) for this signal; the bus-level name is **PANREQ** (Panel Request). Pin A17.
+**Note on /PANREQ (SEMRQ)**: This signal is both an input and output on the CPU card. It enters via 74F244 (no pull-up on the card) and is driven out via 7438 (open-collector). The CPU card schematic uses the name **SEMREQ** (Semaphore Request); the 1980 bus table names pin A17 **PANREQ** (Panel Request); ND's 1988 termination sheet names it **SEMRQ** (source CPU, used by memory) and terminates it on the backplane 180/390 ohm. The name and direction are an open disagreement between the two ND tables (see the footnote above).
 
 **Note on INGRANT/INIDENT**: These are **not** CPU-card signals in the traditional sense. They are daisy-chain signals that arrive at each controller card's INGRANT/INIDENT pins and are either captured or passed through to OUTGRANT/OUTIDENT. The CPU originates them via OUTGRANT (74F00) and OUTIDENT (74F241). See the daisy-chain sections for details.
 
@@ -407,7 +458,7 @@ The IDENT phase requires **round-trip** delay accounting because the signal ente
 
 ### Wired-OR Signals
 
-Several signals are **wired-OR** (active LOW, open-collector or open-drain). Multiple devices can assert the signal simultaneously. These signals require pull-up resistors (provided on the backplane or CPU card).
+Several signals are **wired-OR** (active LOW, open-collector or open-drain). Multiple devices can assert the signal simultaneously. These signals require pull-up resistors; ND's 1988 termination sheet puts them on the **backplane** (180 ohm to +5V / 390 ohm to GND at both ends - see "Backplane Termination" above). A driver must sink about 50 mA to pull one of them LOW.
 
 Wired-OR signals: `BINT10-13`, `BINT15`, `BINPUT`, `BDRY`, `BAPR`, `BMCL`, `BREQ`, `LOAD`, `RESTART`, `CONTINUE`, `STOP`, `BLANK`, `BERROR`, `BCRQ`
 
@@ -445,7 +496,7 @@ These signals propagate through card positions via daisy-chain (nearest card has
 | 14 | PA 3 | Position Address 3 | I | I | -- | Card position code. Defines device numbers of analogue and digital process interfaces |
 | 15 | BINT 10 | Bus Interrupt 10 | I | C | **Input** | Interrupt level 10 (lowest priority). Wired-OR |
 | 16 | BINT 12 | Bus Interrupt 12 | I | C | **Input** | Interrupt level 12. Wired-OR |
-| 17 | PANREQ | Panel Request | I | C | **Input** | Signal indicating that the control panel wants to communicate with the CPU |
+| 17 | PANREQ (1988: SEMRQ) | Panel Request | I | C | **Input** | Signal indicating that the control panel wants to communicate with the CPU. **1988 termination sheet disagrees:** names the pin SEMRQ, source C, used M, terminated 180/390 ohm. Not settled |
 | 18 | BINPUT | Bus Input | CI | C | **Input**/Output | Bus Input signalled by a unit which will transmit data. I/O interfaces must wait for BINACK before enabling data and BDRY. Wired-OR |
 | 19 | BDRY | Bus Data Ready | MI | C | **Input** | Signals that data are ready or have been accepted, given by answering device. Wired-OR |
 | 20 | BAPR | Bus Address Present | CI | CMI | Bidirectional | Address strobe. Signals that a valid address is present on the multiplexed data and address bus. Wired-OR |
@@ -483,7 +534,7 @@ These signals propagate through card positions via daisy-chain (nearest card has
 | 15 | CONTINUE | Continue | I | C | **Input** | May be used to start a CPU that is in STOP mode. Wired-OR (CPU crate only) |
 | 16 | STOP | Stop | I | C | **Input** | Forces the CPU to enter STOP mode after completion of the current instruction. Wired-OR (CPU crate only) |
 | 17 | BLANK | Output Blanking | I | I | -- | Output Blanking signal for process interface. Wired-OR signal generated by monitoring device |
-| 18 | BPERR | Bus Parity Error | M | CX | **Input** | Fatal or correctable error from memory, according to the ECC register |
+| 18 | BPERR (1988: BPARERR) | Bus Parity Error | M | CX | **Input** | Fatal or correctable error from memory, according to the ECC register. The 1988 termination sheet names it BPARERR, used C, terminated 180/390 ohm |
 | 19 | BINACK | Bus Input Acknowledge | C | C | **Output** | Signals that an interface requesting an input operation may enable data. Generated by controlling unit |
 | 20 | BMCL | Bus Master Clear | CI | CMI | Bidirectional | Logic initialization at power up and when Master Clear button is pushed. Wired-OR |
 | 21 | BERROR | Bus Error | E | E | Reserved | Signals that an error was detected during a bus cycle, e.g., fatal memory error. Wired-OR |
@@ -553,7 +604,8 @@ The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fa
 | BD 16-23 | B | 3-10 | Bits 16-23 | Upper 8 address bits (bank select) |
 
 **Electrical notes:**
-- All BD lines have **4.7K pull-up resistors** (4610X_101_472 network)
+- All BD lines are terminated on the **backplane**, at both ends, 220 ohm to +5V and 330 ohm to GND (ND 1988 termination sheet). Idle level **3.0 V**. A driver must sink about **40 mA** to hold a BD line at 0.4-0.5 V
+- The 3202D CPU card also carries **4.7K pull-up resistors** (4610X_101_472 network) on all BD lines
 - Source: CMI (CPU, Memory, or I/O can drive)
 - Accent low (active low)
 - Directly driven, active pull-up by pull-up resistors
@@ -572,7 +624,8 @@ The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fa
 
 - **Direction**: Input to CPU (Source: I, Used: C)
 - **Type**: Wired-OR (active low, open-collector from I/O devices)
-- **CPU input path**: Via 74F244 with pull-up resistors on CPU card (hold lines HIGH/inactive when no interrupt asserted)
+- **CPU input path**: Via 74F244 with pull-up resistors on CPU card
+- **Termination**: backplane, 180 ohm to +5V / 390 ohm to GND at both ends (ND 1988 sheet) - this is what holds the lines at their 3.4 V idle level when no interrupt is asserted
 - These interrupt lines go directly to the **interrupt detect controller (PID register)** in the CPU
 
 **Interrupt level priority** (low to high): 10 < 11 < 12 < 13 < 14 < 15
@@ -623,7 +676,7 @@ All are wired-OR. These come from the control panel or diagnostic devices.
 | BMCL | 20 | B | CI | Bidir | Wired-OR | Master clear (power-up/reset) |
 | BREF | 12 | A | C | Output | Active | Memory refresh request |
 | BREQ | 12 | C | I | Input | Wired-OR | DMA bus request |
-| BPERR | 18 | B | M | Input | Active | Parity/ECC error from memory |
+| BPERR (1988: BPARERR) | 18 | B | M | Input | Active | Parity/ECC error from memory |
 
 #### BAPR - Bus Address Present (Address Strobe)
 
@@ -825,7 +878,7 @@ When the CPU executes an IOX/IOXT instruction, the device register address on th
 
 ### Open-Collector / Wired-OR Implementation
 
-For wired-OR signals, your controller must use open-collector (or open-drain) outputs. The bus provides pull-up resistors. Recommended drivers:
+For wired-OR signals, your controller must use open-collector (or open-drain) outputs. The backplane provides the pull-ups (180/390 ohm at both ends, ND 1988 sheet), so each output must sink about **50 mA** at a valid LOW (49.1 mA at 0.4 V, 47.4 mA at 0.5 V; see "Backplane Termination"). Check the chosen part's output-low rating against that. Recommended drivers (not yet checked against 50 mA):
 
 - **74LS05** - Hex inverter, open-collector
 - **74LS38** - Quad 2-input NAND, open-collector
@@ -878,7 +931,7 @@ With a TXS0108E level shifter in the signal path:
 
 #### Voltage Concerns
 
-The ND-100 bus operates at 5V TTL levels. If the +5V power supply runs slightly above 5.0V (typical PSU tolerance is +/- 5%, meaning up to 5.25V), the pull-up resistors will pull idle bus lines to that voltage. The TXS0108E is rated for VCCA up to 3.6V and VCCB up to 5.5V, so it can handle slight overvoltage on the bus side. The RP2040 GPIO inputs are **not** 5V tolerant - they must never see more than 3.3V + 0.3V = 3.6V.
+The ND-100 bus operates at 5V TTL levels. Because the backplane terminates the lines with a divider (220/330 or 180/390 ohm), idle lines do **not** rise to the supply: they rest at about 3.0 V (BD) and 3.4 V (control), or 3.15 V / 3.59 V with a 5.25 V supply (ND 1988 termination sheet). (Corrected 2026-11-30: this paragraph used to say the pull-ups pull idle lines to the full supply voltage.) A push-pull driver on another card can still drive a line up to about 5 V while it is enabled, so 3.3 V parts must still be protected. The TXS0108E is rated for VCCA up to 3.6V and VCCB up to 5.5V, so it can handle slight overvoltage on the bus side. The RP2040 GPIO inputs are **not** 5V tolerant - they must never see more than 3.3V + 0.3V = 3.6V.
 
 ---
 
@@ -899,11 +952,11 @@ This is consistent with standard TTL negative logic as used throughout the ND-10
 |----------|-------|---------|
 | Data/Address | 24 | BD 0-23 |
 | Interrupts | 5 | BINT 10-13, 15 |
-| Bus Control | 11 | BAPR, BMEM, BIOXE, BINPUT, BINACK, BDAP, BDRY, BMCL, BREF, BREQ, BPERR |
+| Bus Control | 11 | BAPR, BMEM, BIOXE, BINPUT, BINACK, BDAP, BDRY, BMCL, BREF, BREQ, BPERR (1988: BPARERR) |
 | CPU Control | 5 | LOAD, RESTART, RUN, CONTINUE, STOP |
 | Daisy-chain | 6 | INGRANT/OUTGRANT, INIDENT/OUTIDENT, INCONTR/OUTCONTR |
 | Position | 4 | PA 0-3 |
-| Panel | 2 | PANREQ, BLANK |
+| Panel | 2 | PANREQ (1988: SEMRQ, see A17 footnote), BLANK |
 | Power | 8 types | GND, +5V, +12V, +/-15V, 5V Standby, An.Return, POW.SENSE |
 | Memory Ctrl | 1 | BMINH |
 | Future | 2 | BERROR, BCRQ |
@@ -962,7 +1015,7 @@ block-beta
     style vcc fill:#FFF3E0,stroke:#E65100,color:#E65100
 ```
 
-*Figure: BCU allocation logic. BUSRQ and RFRQ are internal to the CPU module. BREQ comes from the external bus with a pull-up resistor to Vcc (float high when no DMA controller is requesting).*
+*Figure: BCU allocation logic. BUSRQ and RFRQ are internal to the CPU module. BREQ comes from the external bus with a pull-up resistor to Vcc (float high when no DMA controller is requesting). On the real bus that pull-up is the backplane termination, 180 ohm to +5V / 390 ohm to GND at both ends, idle 3.4 V (ND 1988 sheet).*
 
 #### BCU Priority Allocation Rules
 
@@ -1941,7 +1994,7 @@ sequenceDiagram
 All control signals on the NORD-100 bus are **active LOW** (negated). On the physical bus:
 
 - **Asserted/Active** = signal pulled LOW (0.0 - 0.5V) by the driving device
-- **Released/Inactive** = signal floats HIGH (2.4 - 5.0V) via pull-up resistors
+- **Released/Inactive** = signal floats HIGH (2.4 - 5.0V) via pull-up resistors; with the backplane termination (ND 1988 sheet) a released line actually rests at about 3.4 V (control) or 3.0 V (BD)
 
 All ASCII timing diagrams show **correct physical polarity**: HIGH (---) = idle, LOW (___) = asserted. Signal names use the "/" prefix (e.g., /BAPR, /BDRY). Direction arrows: `-->` = drives (out), `<--` = drives (in).
 

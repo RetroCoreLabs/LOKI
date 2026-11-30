@@ -4292,7 +4292,8 @@ The 50 ns BAPR address hold window is the tight constraint, but with hardware la
 
 **Recommended**: **74LVC07** (hex open-drain buffer)
 
-- Bus pull-ups (on CPU card) handle the HIGH state
+- Bus pull-ups handle the HIGH state. On a real ND-100 these are the **backplane** termination, 180 ohm to +5V / 390 ohm to GND at both ends, idle 3.4 V (ND "ND-100-BUS termination", 30 June 1988; NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) - not the CPU card as this line used to say
+- Each output must sink about **50 mA** to hold the line LOW (49.1 mA at 0.4 V, 47.4 mA at 0.5 V; see `ND-100-BUS-C-CONNECTOR.md`, "Backplane Termination"). **Open:** whether a 74LVC07 at a 3.3 V supply can do that at a valid LOW has not been checked against its datasheet
 - Our card pulls LOW to assert
 - 5V tolerant input -- safe with /BAPR sniff
 - Use 74LVC1G07 single-gate version if only 1-2 outputs needed
@@ -4350,6 +4351,8 @@ Same approach for INGRANT/OUTGRANT.
 **Total external chips for bus interface**: ~10 ICs (small SOIC-14/16 packages)
 
 > **Note**: The 74LVC245 is the **primary choice** for 3.3V to 5V level shifting in this design. Substitute 74LVT245 only if drive strength is needed for heavy backplane loading. Avoid TXS0108E on the BD bus path due to auto-direction sensing variability.
+>
+> **Drive strength is needed (2026-11-30):** the real backplane terminates every BD line with two 220 ohm resistors to +5V (one at each end) and two 330 ohm to GND (ND "ND-100-BUS termination", 30 June 1988). Holding one BD line LOW means sinking about **39.4 mA at 0.4 V** (37.9 mA at 0.5 V, 45.5 mA at 0 V). Any BD driver must be checked against that; it is not settled here which part does it.
 
 ---
 
@@ -4429,7 +4432,7 @@ The BB48R only routes 4 SD pins (CLK/CMD/DAT0/CS), not the full 4-bit SDIO bus. 
 
 ### Interrupt assertion (controller -> CPU)
 
-The controller must drive **/BINT 10**, **/BINT 11**, **/BINT 12**, and **/BINT 13** based on which emulated device needs attention. These are **wired-OR** lines with pull-ups on the bus -- the controller drives them LOW via 74LVC07 open-drain buffers and releases (lets the pull-up float HIGH) to deassert.
+The controller must drive **/BINT 10**, **/BINT 11**, **/BINT 12**, and **/BINT 13** based on which emulated device needs attention. These are **wired-OR** lines with pull-ups on the bus -- the controller drives them LOW via 74LVC07 open-drain buffers and releases (lets the pull-up float HIGH) to deassert. (The pull-ups are the backplane's 180/390 ohm termination at both ends, idle 3.4 V, about 50 mA to pull one line LOW - ND 1988 termination sheet, see `ND-100-BUS-C-CONNECTOR.md`.)
 
 ### Pin Allocation (locked in)
 
@@ -5741,6 +5744,8 @@ The bulk of the C connector is shared bus -- one net per signal, every slot conn
 
 **Bus pull-ups** for the wired-OR signals (BAPR, BREQ, BINT 10-13, BDRY, BINPUT, BMCL) live on the **backplane** in this design (rather than relying on the CPU card). A 4.7 kΩ resistor to +5 V on each wired-OR signal makes the bus well-behaved even before the CPU card is plugged in. Place these in a single resistor array near the CPU slot.
 
+> **Superseded by ND's own rule (2026-11-30):** ND's "ND-100-BUS termination" sheet (General Product Information, 30 June 1988; typed out in NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) terminates the real backplane at **both ends** of the bus, not with one 4.7 kΩ array: BD0-23 220 ohm to +5V / 330 ohm to GND (idle 3.0 V); 20 control lines 180/390 ohm to +5V (idle 3.4 V); BREF, BDRY, BINACK, BMCL, BMEM, BMINH 180/390 ohm to **+5V standby**; PA0-3, INCONTR/OUTCONTR, INIDENT/OUTIDENT, INGRANT/OUTGRANT not terminated. A backplane built to match the real machine uses those values; cards then need about 50 mA (control) / 40 mA (BD) of sink per line. The ND-Schematics 4-slot backwiring (`src/sheets/nd-100/324409-nd-100-backwiring-4-slot.rsc`) is wired from that sheet. In the list above, BPERR is named BPARERR on the 1988 sheet.
+
 ### Category B -- Daisy-Chain Signals
 
 There are **three** daisy-chain pairs on the C connector. Each one originates at the CPU slot and walks through every slot in physical order. **Each pair is a sequence of point-to-point links, NOT a shared net.**
@@ -6266,7 +6271,7 @@ These cannot be answered from datasheets alone. They need a real PCB on a real N
 
 1. **Daisy-chain pass-through delay** -- measure actual `/INIDENT` → `/OUTIDENT` propagation through the 74LVC125. Datasheet says 3-5 ns; we need to confirm we stay well under the 100 ns IDENT window even with two cards in series.
 2. **Bus loading** -- how many of these cards can hang off a real ND-100 backplane before signal integrity degrades? Need to measure rise/fall times on /BAPR with 1, 2, 4, 8 cards installed.
-3. **Pull-up resistors** -- are the CPU card's existing bus pull-ups sufficient, or do we need additional bus termination on the backplane? This depends on bus length and card count.
+3. ~~**Pull-up resistors** -- are the CPU card's existing bus pull-ups sufficient, or do we need additional bus termination on the backplane? This depends on bus length and card count.~~ **Settled 2026-11-30 by ND's "ND-100-BUS termination" sheet (30 June 1988; NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`):** the backplane terminates both ends of the bus (BD 220/330 ohm, control 180/390 ohm to +5V or +5V standby). LOKI adds no bus pull-ups. What remains open is the other side of it: whether LOKI's bus drivers can sink about 50 mA per control line and 40 mA per BD line at a valid LOW (see `ND-100-BUS-C-CONNECTOR.md`, "Backplane Termination").
 4. **DMA throughput at full SMD rate** -- we calculate ~1.5-2 MB/s on the BD path, which should be plenty. Need to confirm with a real SMD-class transfer (256 KB sustained).
 5. **Pi Zero peak current during WiFi TX** -- 500 mA peak is the spec, but the 1A polyfuse and bulk caps need to be verified on a scope under real WiFi load.
 6. **Schottky OR-ing forward drop** -- SS14 has Vf ≈ 0.45 V at 1 A. With both USB and bus 5V present, the higher rail wins. Confirm both rails stay above 4.75 V at the Olimex VBUS pin under full Pi Zero + level-shifter load.

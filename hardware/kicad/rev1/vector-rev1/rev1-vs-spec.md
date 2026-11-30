@@ -11,7 +11,10 @@ ND-100/110/120 backplane peripheral emulator (TAPE-400, floppy DMA, SMD disk; la
 Olimex RP2350-PICO2-BB48R socketed module (A2 silicon, E9 erratum) on a 2-layer ~100x100 mm card
 with a DIN 41612 3x32 C-connector. BD0-23 is multiplexed through an 8-bit DBUS (GPIO12-19) with
 GPIO20-23 trigger sniffs contiguous for a single `IN PINS,12`. Bus side 5 V TTL, active low,
-wired-OR control lines with pull-ups on the CPU card/backplane.
+wired-OR control lines with pull-ups on the CPU card/backplane. (ND's 1988 "ND-100-BUS termination"
+sheet settles where: on the backplane, at both ends - BD 220/330 Ω, control 180/390 Ω, idle
+3.0 V / 3.4 V; a driver sinks about 40 mA per BD line and 50 mA per control line. See
+`docs/design/ND-100-BUS-C-CONNECTOR.md`, "Backplane Termination".)
 
 ## Target block list (current spec, with stale-doc corrections applied)
 
