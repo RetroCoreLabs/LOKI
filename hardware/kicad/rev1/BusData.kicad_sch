@@ -11287,7 +11287,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "cb59a168-b5e4-4bc7-b172-5542e2d7cd76")
-		(property "Reference" "#PWR951"
+		(property "Reference" "#PWR316"
 			(at 66.04 195.58 0)
 			(effects
 				(font
@@ -11331,9 +11331,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR951")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR316")
 					(unit 1)
 				)
 			)
@@ -11357,7 +11357,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "c9d70fbe-734f-4079-bb8e-5e8fdec20fcc")
-		(property "Reference" "#PWR952"
+		(property "Reference" "#PWR317"
 			(at 66.04 261.62 0)
 			(effects
 				(font
@@ -11401,9 +11401,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR952")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR317")
 					(unit 1)
 				)
 			)
@@ -11532,7 +11532,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "946f4b31-2008-4acc-89bc-984dd1033719")
-		(property "Reference" "#PWR953"
+		(property "Reference" "#PWR318"
 			(at 162.56 195.58 0)
 			(effects
 				(font
@@ -11576,9 +11576,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR953")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR318")
 					(unit 1)
 				)
 			)
@@ -11602,7 +11602,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "0128f56f-0bb1-4d5b-b4ab-42152c893192")
-		(property "Reference" "#PWR954"
+		(property "Reference" "#PWR319"
 			(at 162.56 261.62 0)
 			(effects
 				(font
@@ -11646,9 +11646,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR954")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR319")
 					(unit 1)
 				)
 			)
@@ -12956,7 +12956,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "c21b346f-9a9b-4517-8357-e53b214ce401")
-		(property "Reference" "#PWR955"
+		(property "Reference" "#PWR320"
 			(at 50.8 205.74 0)
 			(effects
 				(font
@@ -13000,9 +13000,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR955")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR320")
 					(unit 1)
 				)
 			)
@@ -13130,7 +13130,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "09aaaeb4-b9ea-47bf-a079-760a822ab9d0")
-		(property "Reference" "#PWR956"
+		(property "Reference" "#PWR321"
 			(at 147.32 205.74 0)
 			(effects
 				(font
@@ -13174,9 +13174,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR956")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR321")
 					(unit 1)
 				)
 			)
@@ -13252,7 +13252,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "b286ce9e-1284-43f9-8af4-eaf22481ac80")
-		(property "Reference" "#PWR957"
+		(property "Reference" "#PWR322"
 			(at 180.33999999999997 210.82 0)
 			(effects
 				(font
@@ -13296,9 +13296,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR957")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR322")
 					(unit 1)
 				)
 			)
@@ -13514,7 +13514,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "9c1f5911-480d-4898-b1ab-e9007ca7a16e")
-		(property "Reference" "#PWR958"
+		(property "Reference" "#PWR323"
 			(at 147.32 256.54 0)
 			(effects
 				(font
@@ -13558,9 +13558,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR958")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR323")
 					(unit 1)
 				)
 			)
@@ -13776,7 +13776,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "2d37233b-0a19-4186-a7c3-b8fa1fba8934")
-		(property "Reference" "#PWR959"
+		(property "Reference" "#PWR324"
 			(at 177.79999999999998 256.54 0)
 			(effects
 				(font
@@ -13820,9 +13820,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR959")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR324")
 					(unit 1)
 				)
 			)
@@ -13933,7 +13933,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "f9fe9926-de9c-404b-b00b-794ecf271770")
-		(property "Reference" "#PWR960"
+		(property "Reference" "#PWR325"
 			(at 396.24 149.86 0)
 			(effects
 				(font
@@ -13977,9 +13977,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR960")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR325")
 					(unit 1)
 				)
 			)
@@ -14003,7 +14003,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "ddd10cc0-8e6f-4d6a-95b8-5875dc9f615b")
-		(property "Reference" "#PWR961"
+		(property "Reference" "#PWR326"
 			(at 396.24 160.02 0)
 			(effects
 				(font
@@ -14047,9 +14047,9 @@
 			)
 		)
 		(instances
-			(project ""
-				(path "/ca414b8c-e189-4fd7-832b-2c681acb610d"
-					(reference "#PWR961")
+			(project "LOKI"
+				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/930aeb8f-93ce-4252-8a9c-61e97dbe9950"
+					(reference "#PWR326")
 					(unit 1)
 				)
 			)
