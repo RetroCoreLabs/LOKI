@@ -68,8 +68,54 @@ Do **not** jump to the full bus. Walk it, mirroring the firmware's Phase-E rungs
 
 ## Wiring reminders (from the diagram)
 
-- **220 Ω series** in each of the 8 `io_dbus` cables (cables 1–8) — the only bidirectional
-  wires; protects both chips on a direction-bug contention.
+- **220 Ω series** in each of the 8 `io_dbus` cables (cables 18–25 in RetroWire's
+  `wiredef.json`) — the only bidirectional wires; protects both chips on a direction-bug
+  contention.
+
+## Pull-ups, open drain and idle levels on the rig (checked 2026-11-30)
+
+The rig has no backplane, so none of ND's bus termination is there, and it is not wanted.
+**No ND bus line is shared on a wire.** Each wired-OR line (BAPR, BDRY, BINPUT, BDAP, BREQ)
+is split into two one-way wires - `/X_IN` (Tang drives, Pico reads) and `/X_OUT` (Pico
+drives, Tang reads) - the same split the card makes between its receiver and its
+open-drain driver. Each wire has ONE driver and both ends are push-pull, so nothing can
+fight on them. The wired-OR itself (CPU + memory + time-out + this card all pulling one
+line) has to happen INSIDE the Tang, with `ND_BUS_TERMINATOR` (nd-120
+`Verilog/Shared/support`), and the merged line goes back out on `/X_IN`. Today it does not:
+`nd120_tang20k_rig.v` ties every sniff high and ignores every `i_*_out` (`TODO(cpu)`).
+
+Pull-ups that exist today: none on the wires. `nd120_tang20k_rig.cst` has `PULL_MODE=NONE`
+on every rig ball; the card firmware (`nd_bus_gpio.c`) turns on no pulls; the only
+resistors are the 220 Ω in series on DBUS. (RetroWire's wiring-test firmware pulls up
+both ends - RetroWire commit 6edbdb9.)
+
+What is missing, and why it matters:
+
+- **The five control drives `/BAPR_OUT` `/BDRY_OUT` `/BINPUT_OUT` `/BDAP_OUT` `/BREQ_OUT`
+  (Pico GPIO41-45) and the active-low enables `/OE_IN_0..2`, `/BD_OE_BUS`.** An RP2350 pad
+  leaves reset with its pull-DOWN on and the pad isolated (pico-sdk 2.0.0
+  `pads_bank0.h`: `PDE_RESET 1`, `PUE_RESET 0`, `ISO_RESET 1`). Until the firmware runs
+  `nd_bus_gpio_init()` the Tang sees these wires LOW = asserted (BREQ, BDRY ... asserted,
+  DBUS drive enabled) - or, with RP2350 erratum E9 on A2 silicon, a level near 2.1 V that
+  is neither. On the card a 10 k pull-up on each pin covers this. On the rig: set
+  `PULL_MODE=UP` on those Tang inputs. Whether the Gowin pull-up wins against the RP2350
+  pull-down in that window has NOT been measured; if it does not, a 10 k resistor to the
+  Pico's 3.3 V per wire is the fix (3.3 V only, never 5 V).
+- **The sniffs (Pico GPIO20-23, 33-38)** are Tang push-pull outputs, so they need no pull
+  once the Tang is configured. While the Tang is unconfigured their level is not known
+  (not measured).
+
+Polarity: the card firmware reads every `_IN` pin as the WIRE level (1 = released, poll in
+`nd_bus_gpio.c`) and the Tang rig top drives the wire level (idle 1) - these two agree. The
+uncommitted `nd_bus_pins.h` now says the card's `_IN` pins pass a 74LVC14 and are ACTIVE
+HIGH (1 = asserted). If that is right, the card firmware disagrees with the PCB, and the rig
+has to follow whichever is chosen. Open question, not decided here.
+
+BERROR~ is not on the rig. Possible wire: Tang ball 85 (the only spare apart from 80; it is
+the SD slot's DAT1, which the CPU top does not use - its SD reader is 1-bit - and which has
+a 10 k pull-up on the Tang board) to Pico GPIO3 (the card's `NDB_PIN_BERROR_IN`). What an
+inserted SD card does on DAT1 in 1-bit mode is not checked. Needs a `wiredef.json` entry in
+nd-120 and the same polarity decision as the other `_IN` pins.
 - **2–3 GND jumpers** between the boards (mandatory common return).
 - Both sides are **3.3 V** — no level shifters.
 

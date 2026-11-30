@@ -39,6 +39,22 @@
 **     That is the one thing a logic analyser cannot show - what the     **
 **     firmware BELIEVES is happening next to what the wires are doing.  **
 **                                                                       **
+** Pull-ups / idle levels (checked 2026-11-30, details in                **
+** docs/design/nd120_tang20k_rig-BUILD.md):                              **
+**   - No bus line is shared on a wire: each wired-OR line is two one-   **
+**     way wires (/X_IN Tang->Pico, /X_OUT Pico->Tang), one push-pull    **
+**     driver each. The wired-OR happens inside the Tang.                **
+**   - There is NO pull-up on any rig wire today. RP2350 pads leave      **
+**     reset with the pull-DOWN on, so /BAPR_OUT../BREQ_OUT (GPIO41-45), **
+**     /OE_IN_0..2 and /BD_OE_BUS read ASSERTED at the Tang until        **
+**     nd_bus_gpio_init() runs. Fix belongs on the Tang side             **
+**     (PULL_MODE=UP) or as 10k to 3.3 V on the breadboard - not here,   **
+**     because this code runs too late to cover the reset window.        **
+**   - The "32 wires, BINT12/13 trimmed" notes above are older than the  **
+**     LE_INT interrupt latch: the rig is 31 wires (RetroWire            **
+**     wiredef.json) and all four BINT levels go through the latch.      **
+**   - ndm_bus_hal_init() has no caller yet (grep, 2026-11-30).          **
+**                                                                       **
 ** STATUS: SKELETON.                                                     **
 **                                                                       **
 ** Ronny Hansen                                                          **
