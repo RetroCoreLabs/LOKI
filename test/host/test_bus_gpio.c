@@ -179,13 +179,185 @@ static int breq_asserted(void)
     return gm_ctrl(NDB_PIN_BREQ_OUT) == 0;
 }
 
-/* Drive BMEM~ / INGRANT~ as the bus control unit does (wire level in, the
- * 74LVC14 inverts it on the way to the pin), then poll. */
-static void grant_poll(int bmem, int ingrant)
+/* ====================================================================== *
+ *  the machine's side of a DMA cycle, at pin level                        *
+ * ====================================================================== *
+ * A bus control unit (BMEM~, INGRANT~) and a memory (BDRY~, read data), plus
+ * the wired-OR lines LOKI drives itself and reads back through its inverters
+ * (BAPR~ clocks its own input latches). bus_tick() looks at what LOKI's pins
+ * do and reacts, as the backplane would, between two polls. */
+#define MEM_ADDR  0123456u       /* a 24-bit memory address, upper bits used */
+#define MEM_WORD  0xA5C3u
+
+typedef struct
 {
-    gm_set_pin(NDB_PIN_BMEM_IN,    !bmem);
-    gm_set_pin(NDB_PIN_INGRANT_IN, !ingrant);
-    idle_poll();
+    int      stage;          /* 0 idle, 1 BMEM out, 2 granted, 3 BDRY out        */
+    bool     parked;         /* the test plays bus control unit by hand: only    *
+                              * mirror LOKI's own lines, start no round          */
+    bool     never_answer;   /* memory is dead: no BDRY                          */
+    int      answer_delay;   /* memory is slow: this many ticks from BDAP to     *
+                              * BDRY, counted down (so: the next cycle only)     */
+    bool     berror;         /* the CPU's timeout: BERROR, then BDRY             */
+    uint32_t mem_bd;         /* what memory drives on BD (raw), or released      */
+    uint16_t mem_word;       /* the word memory answers a read with              */
+
+    /* what the machine saw */
+    uint32_t addr;
+    bool     write;
+    uint16_t data_written;
+    int      cycles;
+    bool     breq_without_block;   /* BREQ on the bus with the grant chain open  */
+    bool     bd_fight;             /* LOKI drove BD while memory was driving it  */
+} pin_bus;
+
+static pin_bus g_bus;
+
+static void bus_reset(void)
+{
+    g_bus.stage = 0;
+    g_bus.parked = false;
+    g_bus.never_answer = false;
+    g_bus.answer_delay = 0;
+    g_bus.berror = false;
+    g_bus.mem_bd = 0xFFFFFFu;
+    g_bus.mem_word = MEM_WORD;
+    g_bus.addr = 0u;
+    g_bus.write = false;
+    g_bus.data_written = 0u;
+    g_bus.cycles = 0;
+    g_bus.breq_without_block = false;
+    g_bus.bd_fight = false;
+}
+
+static void bus_tick(void)
+{
+    const int breq   = gm_ctrl(NDB_PIN_BREQ_OUT)   == 0;
+    const int bapr   = gm_ctrl(NDB_PIN_BAPR_OUT)   == 0;
+    const int bdap   = gm_ctrl(NDB_PIN_BDAP_OUT)   == 0;
+    const int binput = gm_ctrl(NDB_PIN_BINPUT_OUT) == 0;
+    const int driven = gm_bus_driven();
+
+    if (breq && !gm_ctrl(NDB_PIN_OE_DAISY_GRANT))
+        g_bus.breq_without_block = true;
+    if (driven && g_bus.mem_bd != 0xFFFFFFu)
+        g_bus.bd_fight = true;
+
+    /* BD as the bus sees it: LOKI's drivers, or memory's, or nobody. Set it
+     * before BAPR~ is mirrored: that edge clocks LOKI's input latches. */
+    gm_set_bus_bd(driven ? gm_output_latch() : g_bus.mem_bd);
+    gm_set_pin(NDB_PIN_BAPR_IN,   bapr);
+    gm_set_pin(NDB_PIN_BDAP_IN,   bdap);
+    gm_set_pin(NDB_PIN_BINPUT_IN, binput);
+
+    if (g_bus.parked)
+        return;
+
+    switch (g_bus.stage)
+    {
+    case 0:                                  /* idle: a request starts a round */
+        if (breq)
+        {
+            gm_set_pin(NDB_PIN_BMEM_IN, 1);  /* BMEM~: freezes the requests */
+            g_bus.stage = 1;
+        }
+        break;
+
+    case 1:                                  /* the grant follows */
+        gm_set_pin(NDB_PIN_INGRANT_IN, 1);
+        g_bus.stage = 2;
+        break;
+
+    case 2:                                  /* the controller's cycle */
+        if (bapr)
+        {
+            g_bus.addr  = (~gm_output_latch()) & 0xFFFFFFu;
+            g_bus.write = binput != 0;
+        }
+        if (bdap && !g_bus.never_answer)
+        {
+            if (g_bus.answer_delay > 0)
+            {
+                g_bus.answer_delay--;            /* BD still free, no BDRY yet */
+                break;
+            }
+            if (g_bus.write)
+                g_bus.data_written = (uint16_t)((~gm_output_latch()) & 0xFFFFu);
+            else
+                g_bus.mem_bd = INV(g_bus.mem_word);
+            gm_set_bus_bd(driven ? gm_output_latch() : g_bus.mem_bd);
+            if (g_bus.berror)
+                gm_set_pin(NDB_PIN_BERROR_IN, 1);
+            gm_set_pin(NDB_PIN_BDRY_IN, 1);      /* BDRY~: data ready / accepted */
+            gm_set_pin(NDB_PIN_BMEM_IN, 0);      /* its leading edge ends the grant */
+            gm_set_pin(NDB_PIN_INGRANT_IN, 0);
+            g_bus.stage = 3;
+        }
+        break;
+
+    case 3:                                  /* BDAP~ released -> BDRY~ released */
+        if (!bdap)
+        {
+            gm_set_pin(NDB_PIN_BDRY_IN, 0);
+            gm_set_pin(NDB_PIN_BERROR_IN, 0);
+            g_bus.mem_bd = 0xFFFFFFu;
+            gm_set_bus_bd(0xFFFFFFu);
+            g_bus.cycles++;
+            g_bus.stage = 0;
+        }
+        break;
+
+    default:
+        g_bus.stage = 0;
+        break;
+    }
+}
+
+/* Take the bus control unit away again (after a cycle it never answered). */
+static void bus_force_idle(void)
+{
+    gm_set_pin(NDB_PIN_BMEM_IN, 0);
+    gm_set_pin(NDB_PIN_INGRANT_IN, 0);
+    gm_set_pin(NDB_PIN_BDRY_IN, 0);
+    gm_set_pin(NDB_PIN_BERROR_IN, 0);
+    g_bus.mem_bd = 0xFFFFFFu;
+    gm_set_bus_bd(0xFFFFFFu);
+    g_bus.stage = 0;
+}
+
+/* One pass of the bus loop while a DMA word is in flight: the machine reacts,
+ * LOKI polls. The pins are left as the bus model set them. */
+static void dma_pass(void)
+{
+    bus_tick();
+    nd_bus_gpio_poll(g_active);
+}
+
+/* Move one word as nd_dma_engine does. Returns the passes it took, or -1. */
+static int dma_word(const nd_bus_hal *hal, uint32_t addr, bool is_write,
+                    uint16_t wdata, uint16_t *rdata, bool *err, int max_passes)
+{
+    int pass;
+
+    CHECK(hal->dma_start(NULL, addr, is_write, wdata), "dma: dma_start accepted");
+    CHECK(!hal->dma_start(NULL, addr, is_write, wdata), "dma: a second word is refused while busy");
+    for (pass = 1; pass <= max_passes; pass++)
+    {
+        dma_pass();
+        if (hal->dma_poll(NULL, rdata, err))
+            return pass;
+    }
+    return -1;
+}
+
+/* Nothing of ours on the bus. */
+static int bus_all_released(void)
+{
+    return !gm_bus_driven() &&
+           gm_ctrl(NDB_PIN_BAPR_OUT)   == 1 &&
+           gm_ctrl(NDB_PIN_BDAP_OUT)   == 1 &&
+           gm_ctrl(NDB_PIN_BINPUT_OUT) == 1 &&
+           gm_ctrl(NDB_PIN_BDRY_OUT)   == 1 &&
+           gm_ctrl(NDB_PIN_BREQ_OUT)   == 1;
 }
 
 int main(void)
@@ -379,64 +551,339 @@ int main(void)
     CHECK_EQ(gm_int_latch(), 0x0u, "release: no line left on the bus");
     CHECK(!chain_blocked(), "release: IDENT chain passes again");
 
-    /* ============ DMA request: BLOCK the grant chain, THEN BREQ ============== *
-     * Same rule as for interrupts. If BREQ went out with the chain open, LOKI
-     * would take a grant that also went on to the next slot: two bus masters. */
-    CHECK(!grant_blocked(), "dma: grant chain passes after init");
-    CHECK(!breq_asserted(), "dma: BREQ released after init");
-    CHECK(!nd_bus_gpio_dma_granted(), "dma: no grant after init");
+    /* ====================== DMA: LOKI as bus master ========================= *
+     * A device's DMA engine moves one word through nd_bus_gpio_dma_hal(); the
+     * bus model plays bus control unit and memory. */
+    {
+        const nd_bus_hal *hal = nd_bus_gpio_dma_hal();
+        uint16_t rd = 0u;
+        bool     err = true;
+        int      passes, strobes, i;
+        bool     saw_bapr = false, chain_open_in_cycle = false, bdry_driven = false;
 
-    nd_bus_gpio_dma_request(true);
-    CHECK(!grant_blocked() && !breq_asserted(), "dma: the request alone touches no pin");
+        bus_reset();
+        CHECK(!grant_blocked(), "dma: grant chain passes after init");
+        CHECK(bus_all_released(), "dma: nothing on the bus before the first word");
+        CHECK(!hal->dma_busy(NULL), "dma: idle");
 
-    grant_poll(REL, REL);
-    CHECK(grant_blocked(), "dma: poll 1 blocks the grant chain");
-    CHECK(!breq_asserted(), "dma: poll 1 does NOT assert BREQ yet");
+        /* ---- a memory READ ---- */
+        strobes = gm_capture_strobes();
+        CHECK(hal->dma_start(NULL, MEM_ADDR, false, 0u), "read: dma_start accepted");
+        CHECK(hal->dma_busy(NULL), "read: busy");
+        CHECK(bus_all_released(), "read: dma_start alone touches no pin");
+        passes = -1;
+        for (i = 1; i <= 200; i++)
+        {
+            dma_pass();
+            if (gm_ctrl(NDB_PIN_BAPR_OUT) == 0)
+            {
+                saw_bapr = true;
+                CHECK(gm_bus_driven(), "read: BD driven while BAPR is low");
+                CHECK_EQ(gm_output_latch(), INV(MEM_ADDR), "read: the 24-bit address on BD");
+                CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 1, "read: BINPUT released (read)");
+            }
+            if (gm_ctrl(NDB_PIN_BDAP_OUT) == 0)
+                CHECK(!gm_bus_driven(), "read: our BD drivers are off while BDAP is low");
+            if ((saw_bapr || gm_ctrl(NDB_PIN_BDAP_OUT) == 0) && g_bus.stage == 2 && !grant_blocked())
+                chain_open_in_cycle = true;
+            if (gm_ctrl(NDB_PIN_BDRY_OUT) == 0)
+                bdry_driven = true;
+            if (hal->dma_poll(NULL, &rd, &err))
+            {
+                passes = i;
+                break;
+            }
+        }
+        CHECK(passes > 0, "read: the word completed");
+        CHECK(saw_bapr, "read: an address cycle was seen");
+        CHECK(!err, "read: no error");
+        CHECK_EQ(rd, MEM_WORD, "read: the word from memory");
+        CHECK_EQ(g_bus.addr, MEM_ADDR, "read: memory saw our address, all 24 bits");
+        CHECK(!g_bus.write, "read: memory saw a read");
+        CHECK_EQ(gm_capture_strobes() - strobes, 1, "read: exactly one CAPTURE strobe");
+        CHECK(!chain_open_in_cycle, "read: grant chain blocked for the whole cycle");
+        CHECK(!bdry_driven, "read: BDRY is memory's line, never driven by the master");
+        CHECK(!g_bus.breq_without_block, "read: BREQ was never out with the grant chain open");
+        CHECK(!g_bus.bd_fight, "read: we never drove BD against memory");
+        CHECK_EQ(g_bus.cycles, 1, "read: one bus cycle");
+        dma_pass(); dma_pass();
+        CHECK(bus_all_released(), "read: nothing left on the bus");
+        CHECK(!grant_blocked(), "read: grant chain passes again");
+        CHECK(!hal->dma_busy(NULL), "read: idle again");
+        CHECK_EQ(gm_int_latch(), 0x0u, "read: the CAPTURE strobe left the interrupt mask alone");
 
-    grant_poll(REL, REL);
-    CHECK(breq_asserted(), "dma: poll 2 asserts BREQ");
-    CHECK(!nd_bus_gpio_dma_granted(), "dma: not granted yet");
+        /* ---- a memory WRITE ---- */
+        strobes = gm_capture_strobes();
+        err = true;
+        passes = dma_word(hal, MEM_ADDR + 1u, true, 0x1234u, &rd, &err, 200);
+        CHECK(passes > 0, "write: the word completed");
+        CHECK(!err, "write: no error");
+        CHECK_EQ(g_bus.addr, MEM_ADDR + 1u, "write: memory saw our address");
+        CHECK(g_bus.write, "write: memory saw the write direction (BINPUT low at BAPR)");
+        CHECK_EQ(g_bus.data_written, 0x1234u, "write: memory got the data");
+        CHECK_EQ(gm_capture_strobes() - strobes, 0, "write: no CAPTURE strobe");
+        CHECK(!g_bus.breq_without_block, "write: BREQ never out with the grant chain open");
+        CHECK_EQ(g_bus.cycles, 2, "write: one more bus cycle");
+        dma_pass(); dma_pass();
+        CHECK(bus_all_released(), "write: nothing left on the bus");
 
-    grant_poll(ASR, REL);                               /* BMEM: we are frozen in */
-    CHECK(!nd_bus_gpio_dma_granted(), "dma: BMEM alone is not a grant");
-    grant_poll(ASR, ASR);                               /* INGRANT arrives        */
-    CHECK(nd_bus_gpio_dma_granted(), "dma: the grant is ours");
-    CHECK(grant_blocked(), "dma: chain blocked, the grant does not go on");
+        /* ---- the interrupt mask survives a read's CAPTURE strobe ---- */
+        nd_bus_gpio_set_int(12u, true);
+        dma_pass(); dma_pass();
+        CHECK_EQ(gm_int_latch(), 0x4u, "strobe: level 12 asserted");
+        passes = dma_word(hal, MEM_ADDR, false, 0u, &rd, &err, 200);
+        CHECK(passes > 0 && rd == MEM_WORD, "strobe: read completed");
+        CHECK_EQ(gm_int_latch(), 0x4u, "strobe: level 12 still asserted after the CAPTURE strobe");
+        nd_bus_gpio_set_int(12u, false);
+        dma_pass(); dma_pass();
 
-    nd_bus_gpio_dma_request(false);                     /* granted: drop BREQ     */
-    grant_poll(ASR, ASR);
-    CHECK(!breq_asserted(), "dma: BREQ released once granted");
-    CHECK(nd_bus_gpio_dma_granted() && grant_blocked(),
-          "dma: grant held and chain blocked for the whole cycle");
+        /* ---- a grant that is NOT ours is passed on ---- *
+         * Another controller's round is running when we ask: BMEM is already
+         * low. Its grant reaches us after our BREQ went out. */
+        bus_reset();
+        gm_set_pin(NDB_PIN_BMEM_IN, 1);                 /* somebody's round */
+        g_bus.parked = true;                            /* we play BCU by hand */
+        CHECK(hal->dma_start(NULL, MEM_ADDR, false, 0u), "other: dma_start accepted");
+        for (i = 0; i < 6 && !breq_asserted(); i++)
+            dma_pass();
+        CHECK(breq_asserted() && grant_blocked(), "other: we are blocked and requesting");
+        gm_set_pin(NDB_PIN_INGRANT_IN, 1);              /* its grant reaches us */
+        nd_bus_gpio_poll(g_active);
+        nd_bus_gpio_poll(g_active);
+        CHECK(!grant_blocked(), "other: chain opened, the grant goes on");
+        CHECK(!breq_asserted(), "other: BREQ taken back while the chain is open");
+        CHECK(gm_ctrl(NDB_PIN_BAPR_OUT) == 1 && !gm_bus_driven(),
+              "other: we did not start a cycle on a grant that is not ours");
+        gm_set_pin(NDB_PIN_BMEM_IN, 0);                 /* that round is over */
+        gm_set_pin(NDB_PIN_INGRANT_IN, 0);
+        g_bus.parked = false;                           /* the model takes over again */
+        passes = -1;
+        for (i = 1; i <= 200; i++)
+        {
+            dma_pass();
+            if (hal->dma_poll(NULL, &rd, &err))
+            {
+                passes = i;
+                break;
+            }
+        }
+        CHECK(passes > 0, "other: our word completed in the next round");
+        CHECK(!err && rd == MEM_WORD, "other: with the right data");
+        CHECK(!g_bus.breq_without_block, "other: BREQ never out with the grant chain open");
+        dma_pass(); dma_pass();
 
-    grant_poll(REL, REL);                               /* BDRY: the BCU ends the grant */
-    CHECK(!nd_bus_gpio_dma_granted(), "dma: grant over");
-    CHECK(!grant_blocked(), "dma: grant chain passes again");
+        /* ---- an IOX to us while we WAIT for a grant is still answered ---- */
+        bus_reset();
+        g_bus.parked = true;                            /* no grant for now */
+        CHECK(hal->dma_start(NULL, MEM_ADDR, true, 0x0F0Fu), "wait: dma_start accepted");
+        for (i = 0; i < 6 && !breq_asserted(); i++)
+            nd_bus_gpio_poll(g_active);
+        CHECK(breq_asserted(), "wait: BREQ is out, no grant yet");
+        poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));   /* the CPU reads one of our registers */
+        poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+        CHECK(gm_bus_driven() && gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "wait: the IOX read is answered");
+        CHECK_EQ(gm_output_latch(), INV(DEV_RD_DATA), "wait: with the read data");
+        CHECK(breq_asserted(), "wait: BREQ stays out during the IOX");
+        poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+        CHECK(!gm_bus_driven(), "wait: IOX answer gone");
+        g_bus.parked = false;                           /* now the grant comes */
+        passes = -1;
+        for (i = 1; i <= 200; i++)
+        {
+            dma_pass();
+            if (hal->dma_poll(NULL, &rd, &err))
+            {
+                passes = i;
+                break;
+            }
+        }
+        CHECK(passes > 0 && !err, "wait: the DMA word completed afterwards");
+        CHECK_EQ(g_bus.data_written, 0x0F0Fu, "wait: with the right data");
+        dma_pass(); dma_pass();
 
-    /* ============ a grant that is NOT ours: pass it on ====================== *
-     * BMEM falls for another card's round before our BREQ is on the bus. */
-    grant_poll(ASR, REL);                               /* somebody's round begins */
-    nd_bus_gpio_dma_request(true);
-    grant_poll(ASR, REL);                               /* block written           */
-    grant_poll(ASR, REL);                               /* BREQ out, too late      */
-    CHECK(breq_asserted() && grant_blocked(), "other: we are blocked and requesting");
-    grant_poll(ASR, ASR);                               /* its grant reaches us    */
-    CHECK(!nd_bus_gpio_dma_granted(), "other: that grant is not ours");
-    CHECK(!grant_blocked(), "other: chain opened, the grant goes on");
-    CHECK(!breq_asserted(), "other: BREQ taken back while the chain is open");
-    grant_poll(REL, REL);                               /* round over              */
-    CHECK(grant_blocked(), "other: chain blocked again");
-    grant_poll(REL, REL);
-    CHECK(breq_asserted(), "other: BREQ back on the bus");
-    grant_poll(ASR, REL);                               /* the next round          */
-    grant_poll(ASR, ASR);
-    CHECK(nd_bus_gpio_dma_granted(), "other: the next grant is ours");
-    nd_bus_gpio_dma_request(false);
-    grant_poll(REL, REL);
-    CHECK(!grant_blocked() && !breq_asserted(), "other: all released afterwards");
+        /* ---- a read of the word 0 gives 0, not our own address ---- *
+         * Memory answers 0: every BD line is high, exactly as on a released
+         * bus. The input latches held our address (our own BAPR clocked it in)
+         * until the CAPTURE strobe; that address must never come back as data.
+         * Memory is slow here, so we wait some polls in the data phase with
+         * the address still in the latches. */
+        bus_reset();
+        g_bus.mem_word = 0u;
+        g_bus.answer_delay = 3;
+        rd = 0xFFFFu;
+        err = true;
+        passes = dma_word(hal, MEM_ADDR, false, 0u, &rd, &err, 200);
+        CHECK(passes > 0 && !err, "zero: the read completed");
+        CHECK_EQ(rd, 0u, "zero: the word 0 is read as 0, not as the address in the latches");
+        dma_pass(); dma_pass();
+
+        /* ---- BMEM falls at every possible moment around our request ---- *
+         * The rule: only a request that was ON THE BUS (BREQ low, grant chain
+         * blocked) when BMEM fell may take the grant of that round. The DMA
+         * master decides to request some polls before BREQ reaches the pin
+         * (the chain is blocked first). A round that starts in between is
+         * somebody else's: its grant must go on, and we start nothing. */
+        {
+            int lead;
+
+            for (lead = 0; lead <= 6; lead++)
+            {
+                bool on_bus_at_bmem, cycle_started = false, passed_on = false;
+                bool breq_while_open = false;
+
+                bus_reset();
+                g_bus.parked = true;                        /* we play BCU by hand */
+                CHECK(hal->dma_start(NULL, MEM_ADDR, false, 0u), "edge: dma_start accepted");
+                for (i = 0; i < lead; i++)
+                    dma_pass();
+
+                on_bus_at_bmem = breq_asserted() && grant_blocked();
+                gm_set_pin(NDB_PIN_BMEM_IN, 1);             /* BMEM falls: requests frozen */
+                dma_pass();
+                gm_set_pin(NDB_PIN_INGRANT_IN, 1);          /* the grant reaches our slot  */
+                for (i = 0; i < 8; i++)
+                {
+                    dma_pass();
+                    if (gm_ctrl(NDB_PIN_BAPR_OUT) == 0 || gm_bus_driven())
+                        cycle_started = true;
+                    if (!grant_blocked())
+                    {
+                        passed_on = true;
+                        if (breq_asserted())
+                            breq_while_open = true;
+                    }
+                    if (cycle_started)
+                        break;
+                }
+
+                if (on_bus_at_bmem)
+                {
+                    CHECK(cycle_started, "edge: a request on the bus at BMEM takes the grant");
+                    CHECK(!passed_on, "edge: and the grant is not passed on");
+                    g_bus.stage = 2;                        /* the model plays memory */
+                }
+                else
+                {
+                    CHECK(!cycle_started, "edge: a request not yet on the bus at BMEM starts no cycle");
+                    CHECK(passed_on, "edge: that grant goes on to the next slot");
+                    CHECK(!breq_while_open, "edge: BREQ is never out while the chain is open");
+                    gm_set_pin(NDB_PIN_BMEM_IN, 0);         /* that round is over */
+                    gm_set_pin(NDB_PIN_INGRANT_IN, 0);
+                }
+
+                g_bus.parked = false;
+                passes = -1;
+                rd = 0u;
+                err = true;
+                for (i = 1; i <= 200; i++)
+                {
+                    dma_pass();
+                    if (hal->dma_poll(NULL, &rd, &err))
+                    {
+                        passes = i;
+                        break;
+                    }
+                }
+                CHECK(passes > 0 && !err && rd == MEM_WORD, "edge: our word completes, in this round or the next");
+                CHECK(!g_bus.breq_without_block, "edge: BREQ never out with the grant chain open");
+                dma_pass(); dma_pass();
+                CHECK(bus_all_released(), "edge: nothing left on the bus");
+            }
+        }
+
+        /* ---- our grant arrives while we still answer an IOX ---- *
+         * Cannot happen on a correct machine (the bus control unit grants only
+         * a free bus), but the two must never be on the bus together. The IOX
+         * answer stays as it is until the CPU ends its cycle; only then does
+         * our own cycle start - from its address phase, with nothing skipped. */
+        bus_reset();
+        g_bus.parked = true;                            /* we play BCU by hand */
+        CHECK(hal->dma_start(NULL, MEM_ADDR + 2u, false, 0u), "both: dma_start accepted");
+        for (i = 0; i < 8 && !breq_asserted(); i++)
+            nd_bus_gpio_poll(g_active);
+        CHECK(breq_asserted() && grant_blocked(), "both: our request is on the bus");
+        poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));   /* the CPU reads one of our registers */
+        poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+        CHECK(gm_bus_driven() && gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "both: the IOX read is answered");
+        gm_set_pin(NDB_PIN_BMEM_IN, 1);                 /* BMEM: our request is frozen in */
+        poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+        gm_set_pin(NDB_PIN_INGRANT_IN, 1);              /* and the grant is ours */
+        for (i = 0; i < 6; i++)
+        {
+            poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+            CHECK(gm_bus_driven() && gm_output_latch() == INV(DEV_RD_DATA),
+                  "both: BD keeps the IOX read data");
+            CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "both: BDRY of the IOX answer stays");
+            CHECK(gm_ctrl(NDB_PIN_BAPR_OUT) == 1 && gm_ctrl(NDB_PIN_BDAP_OUT) == 1,
+                  "both: no DMA strobe while the IOX is answered");
+            CHECK(grant_blocked(), "both: the grant is kept, not passed on");
+        }
+        poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));   /* the CPU ends its cycle */
+        CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "both: IOX answer gone");
+        gm_set_pin(NDB_PIN_BINACK_IN, 0);
+        g_bus.stage = 2;                                /* the model plays memory */
+        g_bus.parked = false;
+        passes = -1;
+        rd = 0u;
+        err = true;
+        for (i = 1; i <= 200; i++)
+        {
+            dma_pass();
+            if (hal->dma_poll(NULL, &rd, &err))
+            {
+                passes = i;
+                break;
+            }
+        }
+        CHECK(passes > 0 && !err && rd == MEM_WORD, "both: our word completed afterwards");
+        CHECK_EQ(g_bus.addr, MEM_ADDR + 2u, "both: memory saw a full address phase");
+        dma_pass(); dma_pass();
+        CHECK(bus_all_released(), "both: nothing left on the bus");
+
+        /* ---- BERROR during the cycle: BDRY alone is not success ---- */
+        bus_reset();
+        g_bus.berror = true;
+        err = false;
+        passes = dma_word(hal, MEM_ADDR, false, 0u, &rd, &err, 200);
+        CHECK(passes > 0, "berror: the cycle ended (the CPU pulled BDRY)");
+        CHECK(err, "berror: reported as an error");
+        dma_pass(); dma_pass();
+        CHECK(bus_all_released(), "berror: nothing left on the bus");
+
+        /* ---- memory never answers: the backstop lets go of the bus ---- */
+        bus_reset();
+        g_bus.never_answer = true;
+        err = false;
+        passes = dma_word(hal, MEM_ADDR, true, 0xDEADu, &rd, &err, 6000);
+        CHECK(passes > 0, "stuck: the word was given up");
+        CHECK(err, "stuck: reported as an error");
+        CHECK(!gm_bus_driven() && gm_ctrl(NDB_PIN_BDAP_OUT) == 1 && gm_ctrl(NDB_PIN_BAPR_OUT) == 1,
+              "stuck: BD and the strobes released");
+        bus_force_idle();
+        nd_bus_gpio_poll(g_active);
+        nd_bus_gpio_poll(g_active);
+        CHECK(bus_all_released(), "stuck: nothing left on the bus");
+        CHECK(!grant_blocked(), "stuck: grant chain passes again");
+
+        /* ---- and the next word works again ---- */
+        bus_reset();
+        err = true;
+        passes = dma_word(hal, MEM_ADDR, false, 0u, &rd, &err, 200);
+        CHECK(passes > 0 && !err && rd == MEM_WORD, "after: a normal read works again");
+        dma_pass(); dma_pass();
+        CHECK(bus_all_released(), "after: nothing left on the bus");
+    }
+
+    /* Inside every poll so far: address on BD before BAPR, nothing changed
+     * under a strobe, strobes released before BD is let go. */
+    CHECK_EQ(gm_order_violations(), 0, "order: BD and our strobes always moved in the safe order");
 
     /* The two chains are independent halves of U14. */
     CHECK(!chain_blocked(), "dma: the IDENT chain was never touched by the grant gate");
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);          /* pins back to idle for what follows */
 
     /* ============ several devices in one slot: BINT release per device ====== *
      * Devices A and B both interrupt on level 11, C on level 13. LOKI answers
@@ -508,6 +955,8 @@ int main(void)
     idle_poll();
     CHECK(!chain_blocked(), "multi: chain passes again, nothing pending");
     g_active = &g_dev;
+
+    CHECK_EQ(gm_order_violations(), 0, "order: still none at the end of the run");
 
     TD_DONE();
 }

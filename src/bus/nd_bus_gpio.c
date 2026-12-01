@@ -13,7 +13,8 @@
 **   2. IOX rd - drive() data-out path (this file has it). Prove we answer.**
 **   3. IOX wr - sample() write-data decode.                               **
 **   4. IDENT  - daisy capture + ident drive.                             **
-**   5. DMA    - bus-master cycles (SM3 in the PIO version).               **
+**   5. DMA    - bus-master cycles: nd_bus_gpio_dma_hal(), opt-in with     **
+**               NDM_DMA_VIA_PINS (SM3 in the PIO version).                **
 ** Later: replace the bit-bang with the PIO SMs (SM_SIGNAL/ADDR/DATA) for  **
 ** timing; the seam and everything above it stay identical.                **
 **                                                                        **
@@ -32,6 +33,7 @@
 #include "nd_bus_ident_gate.h"     /* IDENT chain: block or pass, never both        */
 #include "nd_bus_grant_gate.h"     /* DMA grant chain: take or pass, never both     */
 #include "nd_intmap.h"             /* interrupt_bits (bit N = level N) -> 4-bit mask */
+#include "nd_bus_master.h"         /* the DMA master: request, grant, address, data  */
 
 /* --- low-level pin helpers --------------------------------------------- *
  * DBUS (GPIO12..19) is bidirectional: INPUT while reading an input latch,
@@ -135,12 +137,44 @@ static bool              g_chain_blocked = false;
 static bool              g_ident_shown   = false;  /* a search was shown to the slave last poll */
 
 /* DMA grant chain gate state. g_grant_blocked mirrors NDB_PIN_OE_DAISY_GRANT.
- * g_dma_want is the request (nd_bus_gpio_dma_request); g_dma_granted says a
- * grant that is ours is in. BREQ~ is written by nd_bus_gpio_poll() only. */
+ * BREQ~ is written by nd_bus_gpio_poll() only. */
 static nd_bus_grant_gate g_grant_gate;
 static bool              g_grant_blocked = false;
-static bool              g_dma_want      = false;
-static bool              g_dma_granted   = false;
+
+/* --- the DMA master on the real pins ------------------------------------ *
+ * One nd_bus_master (the verified request/grant/address/data machine), one
+ * word at a time. Device code talks to it through the nd_bus_hal returned by
+ * nd_bus_gpio_dma_hal(); the bus work is done by nd_bus_gpio_poll(). */
+
+/* A granted cycle that never ends (memory dead, bus not connected) must not
+ * hold BD and BDAP~ for ever. On a real machine the CPU's bus timeout ends it
+ * with BDRY~ + BERROR~ within microseconds; this is only the backstop, counted
+ * in polls from the grant. Waiting FOR a grant is never timed: a controller
+ * may queue behind others for as long as it takes. */
+#define DMA_STUCK_POLLS  4096u
+
+#define BD_RELEASED      0xFFFFFFu
+
+static struct
+{
+    nd_bus_master master;
+    bool     ready;
+
+    /* the word in flight (dma_start .. dma_poll true) */
+    bool     busy;
+    bool     acked;
+    bool     start_pulse;       /* dma_req to the master on the next poll      */
+    uint32_t addr;
+    bool     wr;
+    uint16_t wdata;
+    uint16_t rdata;
+    bool     err;
+
+    bool     go;                /* the arbiter let the master have the bus     */
+    bool     berror;            /* BERROR~ seen during this granted cycle      */
+    uint32_t stuck_polls;       /* polls since the grant (backstop above)      */
+    uint64_t polls;             /* free-running, for the HAL's ticks()         */
+} g_dma;
 
 /* Push the current mask through the LE_INT latch: drive DBUS, pulse LE_INT
  * (LOW->HIGH->LOW, capture on the rising edge like the LE_OUT latches), then
@@ -242,8 +276,13 @@ void nd_bus_gpio_init(void)
     g_gate_ready    = false;
     g_ident_shown   = false;
     g_grant_blocked = false;
-    g_dma_want      = false;
-    g_dma_granted   = false;
+    g_dma.ready     = false;    /* the master is (re)built on the next poll */
+    g_dma.busy      = false;
+    g_dma.acked     = false;
+    g_dma.start_pulse = false;
+    g_dma.go        = false;
+    g_dma.berror    = false;
+    g_dma.stuck_polls = 0u;
 }
 
 /* --- the poll: pins -> nd_bus_slave -> pins ----------------------------- *
@@ -291,19 +330,6 @@ static void __not_in_flash_func(grant_chain_apply)(bool want_block)
     g_grant_blocked = want_block;
 }
 
-/* --- DMA bus request ---------------------------------------------------- *
- * Only records the wish. The poll blocks the grant chain first and asserts
- * BREQ~ one poll later (nd_bus_grant_gate.h has the rules). */
-void nd_bus_gpio_dma_request(bool want)
-{
-    g_dma_want = want;
-}
-
-bool nd_bus_gpio_dma_granted(void)
-{
-    return g_dma_granted;
-}
-
 /* Drive an active-low control line: level==true releases (HIGH), false asserts
  * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released.
  * These are WIRED-OR lines (BAPR/BDRY/BINPUT/BDAP/BREQ) - we may NEVER actively
@@ -314,6 +340,135 @@ static inline void drive_ctrl_n(unsigned pin, bool level_n)
     gpio_put(pin, level_n ? 1 : 0);
 }
 
+/* Put one owner's lines on the bus, in an order that is safe at every
+ * intermediate point:
+ *   1. RELEASE the strobes that go away        (BAPR~ off before the address
+ *      leaves BD; BDAP~/BDRY~ off before the data leaves BD)
+ *   2. change BD                               (drive the new value or let go)
+ *   3. ASSERT the strobes that come on          (BINPUT~ = direction first, then
+ *      BAPR~ / BDAP~ / BDRY~: BD is valid before the strobe that announces it)
+ * drive_bd false = BD drivers off. The *_n arguments are wire levels. */
+static void __not_in_flash_func(apply_bus)(bool drive_bd, uint32_t bd_n,
+                                           bool bapr_n, bool binput_n,
+                                           bool bdap_n, bool bdry_n)
+{
+    if (bapr_n)   drive_ctrl_n(NDB_PIN_BAPR_OUT,   true);
+    if (bdap_n)   drive_ctrl_n(NDB_PIN_BDAP_OUT,   true);
+    if (bdry_n)   drive_ctrl_n(NDB_PIN_BDRY_OUT,   true);
+    if (binput_n) drive_ctrl_n(NDB_PIN_BINPUT_OUT, true);
+
+    if (drive_bd)
+        bd_drive24(bd_n);
+    else
+        bd_release();
+
+    if (!binput_n) drive_ctrl_n(NDB_PIN_BINPUT_OUT, false);
+    if (!bapr_n)   drive_ctrl_n(NDB_PIN_BAPR_OUT,   false);
+    if (!bdap_n)   drive_ctrl_n(NDB_PIN_BDAP_OUT,   false);
+    if (!bdry_n)   drive_ctrl_n(NDB_PIN_BDRY_OUT,   false);
+}
+
+/* Re-clock the input latches U1-U3 with what is on BD right now: pulse the
+ * CAPTURE bit of U16 (bit 5) 0 -> 1 -> 0. LATCH_CLK = BAPR_IN XOR CAPTURE
+ * (U19), and BAPR~ is released in a data phase, so the leading edge of the
+ * pulse is the clock edge. The interrupt mask in the same latch is written
+ * back unchanged with every byte. See nd_bus_pins.h (NDB_INTLATCH_CAPTURE)
+ * for the rules; the caller must still hold the data on the bus. */
+static void __not_in_flash_func(capture_strobe)(void)
+{
+    const uint8_t mask = (uint8_t)(g_int_mask & NDB_INTLATCH_BINT_MASK);
+
+    dbus_dir_out();
+    dbus_put((uint8_t)(mask | NDB_INTLATCH_CAPTURE));
+    gpio_put(NDB_PIN_LE_INT, 1);
+    gpio_put(NDB_PIN_LE_INT, 0);
+    dbus_put(mask);
+    gpio_put(NDB_PIN_LE_INT, 1);
+    gpio_put(NDB_PIN_LE_INT, 0);
+    dbus_dir_in();
+}
+
+/* (Re)build the DMA master for the real pins. */
+static void dma_master_reset(void)
+{
+    nd_bus_master_cfg cfg;
+
+    /* No local timeout in the master: its counter also runs while it waits
+     * for a grant, and a wait is not an error. The stuck-cycle backstop is
+     * DMA_STUCK_POLLS, counted from the grant. */
+    cfg.timeout_ticks = 0u;
+    /* Hold BINPUT~ (direction) until BDRY~, as ND's 3207 does (it drops BDAP~,
+     * BINPUT~ and its BD drivers together on BDRY~). Holding it longer than a
+     * memory that latches direction at BAPR~ needs costs nothing. */
+    cfg.binput_hold   = true;
+    cfg.early_rereq   = false;
+    /* Re-request gap: about 1.4 us between granted cycles (nd_bus_master.h).
+     * One poll is already longer than that (bd_read24 alone waits 3 us), so
+     * one tick is enough here. A faster backend must compute it with
+     * ND_DMA_MIN_GAP_TICKS() for its own step rate. */
+    cfg.min_gap_ticks = 1u;
+
+    nd_bus_master_init(&g_dma.master, &cfg);
+    g_dma.go          = false;
+    g_dma.berror      = false;
+    g_dma.stuck_polls = 0u;
+    g_dma.ready       = true;
+}
+
+/* --- the nd_bus_hal a device's DMA engine drives -------------------------- */
+
+static bool gpio_dma_start(void *ctx, uint32_t address, bool is_write, uint16_t wdata)
+{
+    (void)ctx;
+    if (g_dma.busy)
+        return false;                    /* one word at a time */
+
+    g_dma.addr        = address & 0xFFFFFFu;
+    g_dma.wr          = is_write;
+    g_dma.wdata       = wdata;
+    g_dma.busy        = true;
+    g_dma.acked       = false;
+    g_dma.start_pulse = true;            /* taken by the next poll */
+    return true;
+}
+
+static bool gpio_dma_poll(void *ctx, uint16_t *out_rdata, bool *out_err)
+{
+    (void)ctx;
+    if (!g_dma.busy || !g_dma.acked)
+        return false;                    /* the bus work is in nd_bus_gpio_poll */
+
+    if (out_rdata) *out_rdata = g_dma.rdata;
+    if (out_err)   *out_err   = g_dma.err;
+    g_dma.busy  = false;
+    g_dma.acked = false;
+    return true;
+}
+
+static bool gpio_dma_busy(void *ctx)
+{
+    (void)ctx;
+    return g_dma.busy;
+}
+
+static uint64_t gpio_dma_ticks(void *ctx)
+{
+    (void)ctx;
+    return g_dma.polls;                  /* one tick = one nd_bus_gpio_poll */
+}
+
+static const nd_bus_hal g_dma_hal = {
+    .dma_start = gpio_dma_start,
+    .dma_poll  = gpio_dma_poll,
+    .dma_busy  = gpio_dma_busy,
+    .ticks     = gpio_dma_ticks
+};
+
+const nd_bus_hal *nd_bus_gpio_dma_hal(void)
+{
+    return &g_dma_hal;
+}
+
 void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 {
     nd_bus_slave_in   in;
@@ -322,7 +477,10 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     nd_ident_gate_out gate_out;
     nd_grant_gate_in  grant_in;
     nd_grant_gate_out grant_out;
+    nd_bus_master_in  min;
+    nd_bus_master_out mout;
     bool              ident_asked;
+    bool              master_cycle;
 
     /* One-time bind of the device layer to the handshake machine. */
     if (!g_slave_ready || g_slave.dev != dev)
@@ -337,6 +495,9 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         nd_bus_grant_gate_init(&g_grant_gate);
         g_gate_ready = true;
     }
+    if (!g_dma.ready)
+        dma_master_reset();
+    g_dma.polls++;
 
     /* Sample the bus control inputs. nd_bus_slave wants the WIRE level (1 =
      * released/high, 0 = asserted/low). The GPIOs sit behind the 74LVC14
@@ -417,17 +578,17 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         int_latch_flush();
     }
 
-    /* --- DMA grant chain gate (nd_bus_grant_gate) ------------------------ *
-     * Decides: grant chain blocked or passing, whether BREQ~ may be on the
-     * bus, and whether a grant that arrives is ours. BREQ~ is a request, not
-     * a drive of the bus, so it is not gated by bus ownership below - but it
-     * goes out ONLY from here, behind a grant chain that is already blocked.
-     * TODO(hw): there is no real-pins DMA master yet. When it lands it must
-     * take its grant from nd_bus_gpio_dma_granted() (never the raw INGRANT~
-     * pin) and ask through the arbiter (master_want_bus / master_go). */
-    grant_in.bmem_n           = !trig_active(NDB_PIN_BMEM_IN);
+    /* --- the DMA master, part 1: request and grant ----------------------- *
+     * The master (nd_bus_master) decides WHEN it wants the bus; the grant chain
+     * gate (nd_bus_grant_gate) decides whether BREQ~ may be on the bus yet and
+     * whether a grant that arrives is ours. BREQ~ is a request, not a drive of
+     * the bus, so bus ownership does not gate it - but it goes out ONLY from
+     * here, behind a grant chain that is already blocked. */
+    nd_bus_master_get_out(&g_dma.master, &mout);
+
+    grant_in.bmem_n           = in.bmem_n;
     grant_in.ingrant_n        = !trig_active(NDB_PIN_INGRANT_IN);
-    grant_in.want_breq        = g_dma_want;
+    grant_in.want_breq        = !mout.breq_n;
     grant_in.chain_is_blocked = g_grant_blocked;
     nd_bus_grant_gate_step(&g_grant_gate, &grant_in, &grant_out);
 
@@ -435,61 +596,126 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
      * allowed because the block was seen in place a poll ago. */
     grant_chain_apply(grant_out.chain_block);
     drive_ctrl_n(NDB_PIN_BREQ_OUT, grant_out.breq_n);
-    g_dma_granted = !grant_out.ingrant_n;
+
+    /* --- the DMA master, part 2: one step of the cycle ------------------- */
+    min.dma_req   = g_dma.start_pulse;
+    min.dma_wr    = g_dma.wr;
+    min.dma_addr  = g_dma.addr;
+    min.dma_wdata = g_dma.wdata;
+    g_dma.start_pulse = false;
+
+    /* The master sees a grant only if it is OURS (the gate) and the arbiter has
+     * handed it the bus (g_dma.go, from the last poll). Never the raw pin. */
+    min.ingrant_n = g_dma.go ? grant_out.ingrant_n : true;
+    min.bmem_n    = in.bmem_n;
+    min.bdry_n    = !trig_active(NDB_PIN_BDRY_IN);
+
+    /* Read data. Memory puts the word on BD and says so with BDRY~; it is held
+     * while our BDAP~ is still low - and BDAP~ is still low right now, because
+     * the master only lets go of it in the step below. The input latches hold
+     * our own address (clocked by our BAPR~), so re-clock them with the CAPTURE
+     * strobe and read the word. At every other time the master is told BD is
+     * released: it must never take a stale latch value for data. */
+    min.bd_in_n = BD_RELEASED;
+    if (g_dma.master.state == ND_BUS_MASTER_DATA && !g_dma.master.wr && !min.bdry_n)
+    {
+        capture_strobe();
+        min.bd_in_n = bd_read24() & 0xFFFFFFu;
+    }
+
+    nd_bus_master_step(&g_dma.master, &min);
+    nd_bus_master_get_out(&g_dma.master, &mout);
+
+    master_cycle = (g_dma.master.state == ND_BUS_MASTER_ADDR) ||
+                   (g_dma.master.state == ND_BUS_MASTER_DATA) ||
+                   (g_dma.master.state == ND_BUS_MASTER_END);
+
+    /* BERROR~: the CPU's bus timeout ends a stuck cycle by pulling BERROR~ and
+     * then BDRY~. BDRY~ alone is therefore NOT success. Remember any BERROR~
+     * seen while the cycle is ours. (It is a pulse of some tens of ns; a poll
+     * loop will usually miss it on a real machine - a PIO version has to latch
+     * it.) */
+    if (master_cycle && trig_active(NDB_PIN_BERROR_IN))
+        g_dma.berror = true;
+
+    if (mout.dma_ack)
+    {
+        g_dma.rdata  = mout.dma_rdata;
+        g_dma.err    = mout.dma_err || g_dma.berror;
+        g_dma.acked  = true;
+        g_dma.berror = false;
+        g_dma.stuck_polls = 0u;
+    }
+    else if (master_cycle)
+    {
+        /* Backstop: a granted cycle that never ends. Let go of everything and
+         * report an error; the client decides what to do with the word. */
+        if (++g_dma.stuck_polls >= DMA_STUCK_POLLS)
+        {
+            dma_master_reset();
+            nd_bus_master_get_out(&g_dma.master, &mout);
+            master_cycle = false;
+            g_dma.rdata  = 0u;
+            g_dma.err    = true;
+            g_dma.acked  = true;
+        }
+    }
+    else
+    {
+        g_dma.stuck_polls = 0u;
+    }
 
     /* --- bus-ownership interlock (nd_bus_arbiter) ----------------------- *
-     * The slave's response only reaches the shared BD transceiver / control
-     * lines when the arbiter grants SLAVE ownership. This is the anti-collision
-     * gate (docs/design/PIO-BUS-ARBITER.md): when the real-pins DMA-master
-     * backend lands it feeds its intents into the SAME arbiter (the master_*
-     * fields below), so a DMA cycle and an IOX answer can never drive the bus at
-     * once. Until then the master side is dormant, so this is behaviour-
-     * preserving - owner is SLAVE for the whole slave cycle, NONE when idle. */
+     * BD and the handshake strobes reach the bus ONLY for the owner the arbiter
+     * names: SLAVE while a CPU cycle addressed to us is in progress, MASTER
+     * while we hold a grant, nobody otherwise. So an IOX answer and a DMA cycle
+     * can never drive the bus at once (docs/design/PIO-BUS-ARBITER.md).
+     *
+     * The master is "wanting the bus" for the arbiter only from the moment a
+     * grant is OURS - not while BREQ~ is merely out. While we wait for a grant
+     * the CPU is still running cycles, and one of them may be an IOX to us: the
+     * slave must stay free to answer it. When the grant is ours no CPU cycle is
+     * in progress, so the slave is idle and the master gets the bus at once. */
     {
         nd_arb_in  ai;
         nd_arb_out ao;
 
         /* Derive the slave's intent from its outputs + phase (the same mapping
          * validated in test/host/test_bus_arbiter_integration.c). */
-        ai.slave_drive_bd   = (out.bd_in_n != 0xFFFFFFu);
+        ai.slave_drive_bd   = (out.bd_in_n != BD_RELEASED);
         ai.slave_drive_ctrl = (!out.binput_n) || (!out.bdap_n) || (!out.bdry_n);
         ai.slave_active     = (g_slave.phase != ND_BUS_SLAVE_IDLE) ||
                               (g_slave.idcode > 0) ||
                               ai.slave_drive_bd || ai.slave_drive_ctrl;
 
-        /* No real-pins DMA master on the physical bus yet - TODO(hw). The
-         * virtual DMA path (nd_bus_master_hal + nd_ndmem) has its own memory and
-         * never touches these pins, so it does not contend here. */
-        ai.master_want_bus   = false;
-        ai.master_active     = false;
-        ai.master_drive_bd   = false;
-        ai.master_drive_ctrl = false;
+        ai.master_active     = master_cycle;
+        ai.master_want_bus   = master_cycle || !grant_out.ingrant_n;
+        ai.master_drive_bd   = (mout.bd_out_n != BD_RELEASED);
+        ai.master_drive_ctrl = (!mout.bapr_n) || (!mout.bdap_n) || (!mout.binput_n);
         ai.bapr_fall_at_us   = false;
         ai.int_pending       = false;
 
         nd_bus_arbiter_step(&g_arb, &ai, &ao);
+        g_dma.go = ao.master_go;                 /* for the master's next step */
 
-        /* BD transceiver: enabled ONLY when the arbiter says an owner drives it
-         * (here, SLAVE). Otherwise high-Z so we never fight the bus. */
-        if (ao.bd_oe_enable)
-            bd_drive24(out.bd_in_n);
-        else
-            bd_release();
-
-        /* Handshake control lines (open-drain, active low): driven only while we
-         * own the bus, else released (HIGH) so we never assert BDRY/BDAP/BINPUT
-         * out of turn. */
-        if (ao.ctrl_drive_enable)
+        if (ao.owner == ND_ARB_MASTER && ao.ctrl_drive_enable)
         {
-            drive_ctrl_n(NDB_PIN_BINPUT_OUT, out.binput_n);
-            drive_ctrl_n(NDB_PIN_BDAP_OUT,   out.bdap_n);
-            drive_ctrl_n(NDB_PIN_BDRY_OUT,   out.bdry_n);
+            /* Our own DMA cycle: address + BAPR~, then data/BD-free + BDAP~.
+             * BDRY~ belongs to memory in this cycle - never driven here. */
+            apply_bus(ao.bd_oe_enable, mout.bd_out_n,
+                      mout.bapr_n, mout.binput_n, mout.bdap_n, true);
+        }
+        else if (ao.owner == ND_ARB_SLAVE && ao.ctrl_drive_enable)
+        {
+            /* A CPU cycle addressed to us: IOX answer or IDENT code. BAPR~ and
+             * BDAP~ belong to the CPU / a DMA master - never driven here. */
+            apply_bus(ao.bd_oe_enable, out.bd_in_n,
+                      true, out.binput_n, true, out.bdry_n);
         }
         else
         {
-            drive_ctrl_n(NDB_PIN_BINPUT_OUT, true);   /* released */
-            drive_ctrl_n(NDB_PIN_BDAP_OUT,   true);
-            drive_ctrl_n(NDB_PIN_BDRY_OUT,   true);
+            /* Nobody owns the bus (or the owner drives nothing): all released. */
+            apply_bus(false, BD_RELEASED, true, true, true, true);
         }
     }
 }

@@ -361,6 +361,15 @@ The arbiter enters `MASTER` "armed" the moment the engine wants the bus, but
 its address/data phases — i.e. after the grant. During the request latency the
 arbiter owns the bus logically (locking out the slave) but drives nothing.
 
+**On the real pins (`nd_bus_gpio.c`, 2026-12-01) "wants the bus" starts later:**
+`master_want_bus` is true from the moment a grant is ours (the grant chain gate
+says so), not from the request. A controller can wait a long time for a grant, and
+during that wait the CPU still runs IOX and IDENT cycles to us that must be
+answered. When the grant is ours no CPU cycle is running, so the slave is idle and
+the master gets the bus on the next poll; the master is shown the grant only after
+the arbiter has said `master_go`. See `BUS-GLUE-LOGIC.md` "DMA cycle on the real
+pins".
+
 `nd_bus_master` already models req→grant→data with a timeout and a min-gap; the
 arbiter does **not** re-implement grant — it supervises cross-exclusion and the
 physical enable. Keeping that split is deliberate: two small proven FSMs beat one

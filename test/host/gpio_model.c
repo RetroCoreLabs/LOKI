@@ -24,6 +24,10 @@ static int inv_[GM_NPINS];     /* level the external ND-bus side drives (0/1) */
 static int latch_in_[3];       /* 3x 74LVC574 input latch bytes (raw BD)     */
 static int latch_out_[3];      /* 3x 74LVC574 output latch bytes (Pico->BD)  */
 static int int_latch_;         /* 4th 74LVC574: interrupt mask (bit n=lvl 10+n) */
+static int capture_bit_;       /* 4th 74LVC574 bit 5: CAPTURE (re-clocks U1-U3)  */
+static uint32_t live_bd_;      /* what is on BD0-23 right now (raw, active low)  */
+static int cap_strobes_;       /* input-latch clocks caused by the CAPTURE bit   */
+static int order_bad_;         /* BD and strobes moved in the wrong order        */
 static int int_first_enable_;  /* int_latch_ the first time /OE_INT went active, -1 = never */
 
 /* The 4th latch's /OE_INT (GPIO40) has a 10k pull-UP on the board: the outputs
@@ -42,7 +46,53 @@ static void int_note_enable(int was_active)
         int_first_enable_ = int_latch_ & 0x0F;
 }
 
+/* The input latches U1-U3 are clocked by LATCH_CLK = BAPR_IN XOR CAPTURE
+ * (U19, 74LVC1G86). BAPR_IN is the pin level behind the inverter: 1 = BAPR~
+ * asserted on the bus. On a rising edge of LATCH_CLK the latches take what is
+ * on BD at that moment. */
+static int latch_clk(int bapr_in, int capture)
+{
+    return (bapr_in ? 1 : 0) ^ (capture ? 1 : 0);
+}
+
+static void latch_clock_edge(int old_clk, int new_clk)
+{
+    if (!old_clk && new_clk)
+    {
+        latch_in_[0] = (int)( live_bd_        & 0xFFu);
+        latch_in_[1] = (int)((live_bd_ >> 8)  & 0xFFu);
+        latch_in_[2] = (int)((live_bd_ >> 16) & 0xFFu);
+    }
+}
+
 /* --- helpers ----------------------------------------------------------- */
+
+static uint8_t dbus_pico_byte(void);
+
+/* One of OUR strobes that says "BD is valid" is low on the bus right now:
+ * BAPR~ (address), BDAP~ (write data), BDRY~ (read data / ident code). */
+static int drives_low(unsigned pin)
+{
+    return dir_[pin] == GPIO_OUT && outv_[pin] == 0;   /* an input pin drives nothing */
+}
+
+static int strobe_out_low(void)
+{
+    return drives_low(NDB_PIN_BAPR_OUT) ||
+           drives_low(NDB_PIN_BDAP_OUT) ||
+           drives_low(NDB_PIN_BDRY_OUT);
+}
+
+/* Load one output latch byte. While the BD drivers are on and a strobe is
+ * low, the value on BD must not change under that strobe. */
+static void latch_out_load(int k)
+{
+    const int byte = dbus_pico_byte();
+
+    if (byte != latch_out_[k] && drives_low(NDB_PIN_BD_OE_BUS) && strobe_out_low())
+        order_bad_++;
+    latch_out_[k] = byte;
+}
 
 /* The 8-bit byte the Pico is currently driving on the shared DBUS
  * (GPIO12..19), assembled from its output register - regardless of dir. */
@@ -116,16 +166,38 @@ void gpio_put(unsigned pin, int level)
     if (pin == NDB_PIN_OE_INT)
         int_note_enable(was_active);
 
+    /* Order of BD against our own strobes (within one poll):
+     *  - BAPR~ may only go low with the address already driven on BD;
+     *  - the BD drivers may only go off after every strobe is released. */
+    if (pin == NDB_PIN_BAPR_OUT && old == 1 && lvl == 0 && !drives_low(NDB_PIN_BD_OE_BUS))
+        order_bad_++;
+    if (pin == NDB_PIN_BD_OE_BUS && old == 0 && lvl == 1 && strobe_out_low())
+        order_bad_++;
+
     /* 74LVC574 output latch: capture the DBUS byte on the LE rising edge
      * (nd_bus_gpio's bd_drive24 pulses LOW->HIGH->LOW; capture on 0->1). */
     if (old == 0 && lvl == 1)
     {
-        if      (pin == NDB_PIN_LE_OUT_0) latch_out_[0] = dbus_pico_byte();
-        else if (pin == NDB_PIN_LE_OUT_1) latch_out_[1] = dbus_pico_byte();
-        else if (pin == NDB_PIN_LE_OUT_2) latch_out_[2] = dbus_pico_byte();
-        /* 4th latch: LE_INT captures the low nibble of DBUS = the interrupt mask
-         * (bit n = BINT level 10+n). */
-        else if (pin == NDB_PIN_LE_INT)  int_latch_ = dbus_pico_byte() & 0x0F;
+        if      (pin == NDB_PIN_LE_OUT_0) latch_out_load(0);
+        else if (pin == NDB_PIN_LE_OUT_1) latch_out_load(1);
+        else if (pin == NDB_PIN_LE_OUT_2) latch_out_load(2);
+        /* 4th latch (U16): LE_INT captures the DBUS byte. Bits 0-3 = the
+         * interrupt mask (bit n = BINT level 10+n), bit 5 = CAPTURE. A change
+         * of CAPTURE moves LATCH_CLK and may clock the input latches. */
+        else if (pin == NDB_PIN_LE_INT)
+        {
+            const uint8_t byte    = dbus_pico_byte();
+            const int     new_cap = (byte & NDB_INTLATCH_CAPTURE) ? 1 : 0;
+            const int     bapr    = inv_[NDB_PIN_BAPR_IN];
+            const int     old_clk = latch_clk(bapr, capture_bit_);
+            const int     new_clk = latch_clk(bapr, new_cap);
+
+            int_latch_ = byte & 0x0F;
+            if (!old_clk && new_clk)
+                cap_strobes_++;
+            capture_bit_ = new_cap;
+            latch_clock_edge(old_clk, new_clk);
+        }
     }
 }
 
@@ -188,12 +260,38 @@ void gm_reset(void)
      * a clean mask is caught (gm_int_latch_at_first_enable() != 0). */
     int_latch_ = 0x0B;
     int_first_enable_ = -1;
+    capture_bit_ = 0;
+    live_bd_     = 0xFFFFFFu;   /* BD released */
+    cap_strobes_ = 0;
+    order_bad_   = 0;
 }
 
 void gm_set_pin(unsigned pin, int level)
 {
+    int old;
     if (pin >= GM_NPINS) return;
+    old = inv_[pin];
     inv_[pin] = level ? 1 : 0;
+
+    /* BAPR~ on the bus clocks the input latches (through U10 and U19). */
+    if (pin == NDB_PIN_BAPR_IN)
+        latch_clock_edge(latch_clk(old, capture_bit_),
+                         latch_clk(inv_[pin], capture_bit_));
+}
+
+void gm_set_bus_bd(uint32_t bd_raw24)
+{
+    live_bd_ = bd_raw24 & 0xFFFFFFu;
+}
+
+int gm_capture_strobes(void)
+{
+    return cap_strobes_;
+}
+
+int gm_order_violations(void)
+{
+    return order_bad_;
 }
 
 void gm_set_input_latch(uint32_t bd_raw24)

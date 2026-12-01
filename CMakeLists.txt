@@ -174,6 +174,19 @@ option(NDM_DMA_VIA_MASTER "Device DMA via nd_bus_master (virtual BCU)" OFF)
 if(NDM_DMA_VIA_MASTER AND NOT (NDM_ENABLE_FAT AND NDM_ENABLE_BUSSIM))
     message(FATAL_ERROR "NDM_DMA_VIA_MASTER=ON requires NDM_ENABLE_FAT=ON and NDM_ENABLE_BUSSIM=ON")
 endif()
+# Route device DMA to the REAL ND-100 bus: the DMA master in the gpio backend
+# (nd_bus_gpio_dma_hal) asserts BREQ, takes the grant and reads/writes the
+# machine's own memory over the pins. Default OFF: with BUSGPIO alone the
+# devices answer IOX/IDENT on the pins but still move their DMA words in the
+# virtual nd_ndmem window, so the card never becomes bus master. Turn this on
+# for step 5 of the bring-up ladder (DMA). UNVALIDATED on hardware.
+option(NDM_DMA_VIA_PINS "Device DMA over the real bus pins (needs BUSGPIO, UNVALIDATED)" OFF)
+if(NDM_DMA_VIA_PINS AND NOT (NDM_ENABLE_FAT AND NDM_ENABLE_BUSGPIO))
+    message(FATAL_ERROR "NDM_DMA_VIA_PINS=ON requires NDM_ENABLE_FAT=ON and NDM_ENABLE_BUSGPIO=ON")
+endif()
+if(NDM_DMA_VIA_PINS AND NDM_DMA_VIA_MASTER)
+    message(FATAL_ERROR "NDM_DMA_VIA_PINS and NDM_DMA_VIA_MASTER are alternatives: choose one")
+endif()
 # Embed the norskdata-ndfs library (submodule) as an optional module: `ndfs <file>`
 # opens a FAT image as an ND filesystem over the block-IO seam. Requires FAT.
 option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
@@ -364,6 +377,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_BUSSIM=$<BOOL:${NDM_ENABLE_BUSSIM}>
     NDM_ENABLE_BUSGPIO=$<BOOL:${NDM_ENABLE_BUSGPIO}>
     NDM_DMA_VIA_MASTER=$<BOOL:${NDM_DMA_VIA_MASTER}>
+    NDM_DMA_VIA_PINS=$<BOOL:${NDM_DMA_VIA_PINS}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
 )
 

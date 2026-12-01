@@ -138,7 +138,8 @@ item can still get a chip in a later revision.
 Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no BDAP~ from the slave
 are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01. (f) clear the
 interrupt enable on IDENT was already there: every device core does it in its own `ident()`.
-Open: (g) BD16–23, and the PIO bus engine itself.
+The DMA master drives the real pins since 2026-12-01 (polled, slow rig only; see "DMA cycle on the
+real pins" below). Open: (g) BD16–23, IOX write data on the real pins, and the PIO bus engine itself.
 
 ## DMA as bus master: what the board provides
 
@@ -269,8 +270,9 @@ point is the BMEM~ leading edge, the token is INGRANT~.
 
 What is in the code (`src/bus/nd_bus_grant_gate.c`, wired into `src/bus/nd_bus_gpio.c`):
 
-- `nd_bus_gpio_dma_request()` only records the wish; `nd_bus_gpio_poll()` writes the chain pin and
-  BREQ~. `nd_bus_gpio_dma_granted()` reports a grant only if it is LOKI's.
+- The DMA master (`nd_bus_master`, inside `nd_bus_gpio.c`) decides when it wants the bus; its
+  request goes to the gate, never to the pin. `nd_bus_gpio_poll()` writes the chain pin and BREQ~.
+  The master is shown a grant only if the gate says it is LOKI's.
 - BREQ~ is on the bus only behind a confirmed block. If a grant for another card has to be passed
   on, BREQ~ is taken back while the chain is open and asserted again when the block is back. So the
   bus control unit never freezes a request LOKI could not safely take.
@@ -285,15 +287,68 @@ What is in the code (`src/bus/nd_bus_grant_gate.c`, wired into `src/bus/nd_bus_g
 
 Limits:
 
-- **There is still no DMA master on the real pins.** The gate makes BREQ~ and the grant chain safe
-  for it; the address, strobes and data of the cycle itself are not wired to pins yet. Until they
-  are, do not call `nd_bus_gpio_dma_request(true)`: a grant nobody uses ends in the CPU's bus
-  timeout.
 - The same timing limits as for the IDENT chain: polled bit-bang code, several microseconds per
   poll, good for the slow-clocked rig only. A grant passed on is late by one poll. The pin is never
   raised while INGRANT~ reads low; what remains is the time between that read and the write.
-- The request does not go through the bus arbiter (`nd_bus_arbiter`) yet. The master backend must
-  ask there first.
+- The DMA master decides to request two polls before BREQ~ reaches the pin (the chain is blocked
+  first). A BMEM~ edge in between belongs to somebody else's round: the gate, not the master's own
+  freeze latch, says so, and that grant is passed on. `host_bus_gpio` tries every alignment.
+
+## DMA cycle on the real pins
+
+Since 2026-12-01 a device's DMA word is a real bus-master cycle: `nd_bus_gpio_dma_hal()` in
+`src/bus/nd_bus_gpio.c` gives the device DMA engine the usual start/poll interface, and
+`nd_bus_gpio_poll()` does the bus work, one step per poll. Build option `NDM_DMA_VIA_PINS`
+(default **OFF**, needs `NDM_ENABLE_BUSGPIO`): without it the devices still move their DMA words in
+the virtual memory window and LOKI never asks for the bus.
+
+One word, poll by poll:
+
+| Step | On the pins | Rule |
+|---|---|---|
+| Device calls `dma_start` | nothing | One word at a time; a second start is refused. |
+| Request | grant chain blocked, one poll later BREQ~ low | See the grant chain section above. |
+| Grant is LOKI's | BREQ~ released, chain stays blocked | The bus arbiter hands the bus to the master only if no IOX or IDENT answer of ours is on the bus. |
+| Address | BINPUT~ low for a write, then the 24-bit address on BD, then BAPR~ low; three polls | BD is valid before BAPR~ falls. |
+| Data, write | BAPR~ released, then the data on BD, then BDAP~ low | BD only changes with no strobe low. |
+| Data, read | BAPR~ released, then the BD drivers off, then BDAP~ low | LOKI never drives BD while memory does. |
+| BDRY~ low | read: `CAPTURE` strobe on U1–U3, then the three latch bytes are read. Then BDAP~ and BINPUT~ released, then BD released | The word is taken while BDAP~ is still low. Strobes go before BD. |
+| BDRY~ high | nothing left on the bus | The word is reported to the device. |
+
+Rules built in:
+
+- **Order inside a poll** (`apply_bus()`): release the strobes that go away, change BD, assert the
+  strobes that come on. The gpio model in the host test checks this at every pin write.
+- **Read data is taken at BDRY~ only.** After LOKI's own BAPR~ the input latches hold LOKI's own
+  address. At any other moment the master is told BD is free, so that address can never come back
+  as data. (A memory word of 0 looks exactly like a free bus: all lines high. Tested.)
+- **BDRY~ alone is not success.** BERROR~ seen during the cycle makes the word an error.
+- **Waiting for a grant is never an error.** A granted cycle that does not end within 4096 polls
+  (`DMA_STUCK_POLLS`) is given up: everything is released and the word is an error.
+- **While LOKI only waits for a grant, the CPU's IOX and IDENT cycles to LOKI are still answered.**
+  The arbiter counts the master as wanting the bus from the moment the grant is LOKI's, not from
+  the request.
+- BINPUT~ (direction) is held until BDRY~, as on the 3207.
+- BDRY~ is memory's line in this cycle; the master never drives it.
+
+Limits:
+
+- **Not run on hardware.** Host tests only (`host_bus_gpio`, against a pin-level model of the bus
+  control unit and memory).
+- **Too slow for a real machine.** Every step is one poll, and a poll takes several microseconds
+  (reading the three input latches alone waits 3 µs). From the grant to BDAP~ there are at least
+  four polls, so more than 12 µs. The ND-100 manual gives the bus timer 8 µs from bus allocation to
+  BDRY~; the ND-120 fires after 19.5–32.6 µs. On a real machine this backend's DMA cycles will
+  time out. It is for the slow-clocked Tang rig; a real machine needs the PIO bus engine.
+- **BERROR~ will usually be missed.** It is a pulse of 50–76 ns and the poll only looks every few
+  microseconds. A cycle ended by the CPU's timeout then looks like a good one with wrong read data.
+  The PIO version has to latch BERROR~ at the BDRY~ edge.
+- **Not confirmed:** that memory keeps the read data on BD until BDAP~ goes high. ND's text only
+  says the controller strobes the data in with BDRY~. LOKI takes it one poll after BDRY~ falls,
+  with BDAP~ still low.
+- **IOX write data is still not captured on the real pins.** The slave reads the input latches at
+  BIOXE~ without a `CAPTURE` strobe, so it gets the address the latches took at BAPR~, not the
+  data word. Found while wiring the master; not fixed here.
 
 ## Not built: the full hardware version
 

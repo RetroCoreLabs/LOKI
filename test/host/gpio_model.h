@@ -37,8 +37,20 @@ void     gm_reset(void);
 void     gm_set_pin(unsigned pin, int level);
 
 /* Load the 3 input latches with the RAW 24-bit value on BD (active low, as
- * the CPU drove it). nd_bus_gpio's bd_read24() must reassemble exactly this. */
+ * the CPU drove it). nd_bus_gpio's bd_read24() must reassemble exactly this.
+ * A shortcut: it sets the latch contents directly, with no clock edge. */
 void     gm_set_input_latch(uint32_t bd_raw24);
+
+/* What is on BD0-23 at this moment (RAW, active low; 0xFFFFFF = released).
+ * The input latches take THIS value when they are really clocked: on a
+ * rising edge of LATCH_CLK = BAPR_IN XOR CAPTURE, i.e. when BAPR~ is asserted
+ * (gm_set_pin on NDB_PIN_BAPR_IN) or when the Pico pulses the CAPTURE bit of
+ * the 4th latch. Call gm_set_bus_bd BEFORE the edge. */
+void     gm_set_bus_bd(uint32_t bd_raw24);
+
+/* How many times the CAPTURE bit has clocked the input latches since
+ * gm_reset(). One per data word the Pico takes off the bus. */
+int      gm_capture_strobes(void);
 
 /* ---- Pico -> ND-bus (the test observes these) ------------------------- */
 
@@ -63,6 +75,14 @@ uint8_t  gm_int_bus(void);
  * or -1 if never. Must be 0: the latch powers up with garbage (the model
  * starts it at 0x0B), so firmware has to flush a clean mask before enabling. */
 int      gm_int_latch_at_first_enable(void);
+
+/* How many times since gm_reset() BD and one of our own strobes moved in the
+ * wrong order, seen at the pin writes inside a poll, not only between polls:
+ *   - BAPR~ went low before the address was driven on BD;
+ *   - the value on BD changed while BAPR~, BDAP~ or BDRY~ was low;
+ *   - the BD drivers went off while one of those was still low.
+ * Must stay 0. */
+int      gm_order_violations(void);
 
 /* Non-zero when /BD_OE_BUS is asserted, i.e. the 74LVT245 is driving BD. */
 int      gm_bus_driven(void);

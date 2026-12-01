@@ -38,6 +38,9 @@
 #include "nd_smd.h"
 #include "nd_ndmem.h"
 #include "ndm_media.h"
+#if NDM_DMA_VIA_PINS
+#include "nd_bus_gpio.h"         /* route device DMA to the real bus pins */
+#endif
 #if NDM_DMA_VIA_MASTER
 #include "nd_bus_master_hal.h"   /* route device DMA through the real bus master */
 #endif
@@ -351,7 +354,12 @@ void nd_devices_init(void)
 #if NDM_ENABLE_FAT
     /* Floppy DMA controller: virtual ND memory + cross-core storage bridge. */
     nd_ndmem_init();
-#if NDM_DMA_VIA_MASTER
+#if NDM_DMA_VIA_PINS
+    /* The real thing: each DMA word is a bus-master cycle on the ND-100 bus
+     * (BREQ, grant, address, data) into the machine's own memory, run by the
+     * gpio backend from nd_bus_gpio_poll(). nd_ndmem is not involved. */
+    nd_dma_engine_init(&g_dma_engine, nd_bus_gpio_dma_hal(), NULL);
+#elif NDM_DMA_VIA_MASTER
     /* Route each DMA word through the real nd_bus_master request/grant/data
      * handshake (against a virtual BCU over the same nd_ndmem window). Default
      * OFF: the plain nd_ndmem_dma_hal is the proven same-tick path. */
@@ -587,12 +595,23 @@ void nd_devices_tick(void)
      * core-1 loop finish the transfer over subsequent passes. The floppy phase
      * machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK) chains via
      * completion callbacks either way. */
+#if NDM_DMA_VIA_PINS
+    /* On the real pins a DMA word is a bus cycle, and the bus only moves in
+     * nd_bus_gpio_poll() - once per pass of the bus loop, not in here. So
+     * advance the engine ONE step per pass. Draining it in a loop would spin
+     * 4096 times on a word that cannot complete until the next poll, and
+     * keep the bus (IOX answers included) waiting all that time. */
+    DEV_STAGE(1300);
+    if (!nd_dma_engine_idle(&g_dma_engine))
+        nd_dma_engine_tick(&g_dma_engine);
+#else
     {
         int guard = 0;
         DEV_STAGE(1300);
         while (!nd_dma_engine_idle(&g_dma_engine) && ++guard < 4096)
             nd_dma_engine_tick(&g_dma_engine);
     }
+#endif
     DEV_STAGE(1400);
     nd_storage_queue_tick(&g_floppy_q);   /* advance each controller's storage */
     nd_storage_queue_tick(&g_smd_q);      /* queue (both single-slot the SD)    */
