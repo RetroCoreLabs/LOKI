@@ -209,3 +209,15 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
     out->bdap_n   = s->bdap_n;
     out->bdry_n   = s->bdry_n;
 }
+
+void nd_bus_slave_cycle_not_ours(nd_bus_slave *s)
+{
+    /* BIOXE low (as of the last step): an IOX data phase is running, so the
+     * cycle is an IOX and whoever called is wrong about it. Leave it alone -
+     * BIOXE going high ends it. */
+    if (!s->prev_bioxe_n)
+        return;
+
+    s->phase       = ND_BUS_SLAVE_IDLE;
+    s->bus_claimed = false;
+}

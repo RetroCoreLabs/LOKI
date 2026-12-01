@@ -376,6 +376,13 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     if (!gate_out.ident_n && g_slave.idcode == 0u)
         nd_bus_ident_gate_declined(&g_gate, &gate_out);
 
+    /* A search that is not ours is at our slot (BINIDENT~ low, but the gate
+     * does not show it to the slave). The slave only saw that search's BAPR;
+     * if the level code is also an IOX address we claim, it took it for the
+     * start of an IOX cycle. Tell it the cycle was an IDENT. */
+    if (!gate_in.inident_n && gate_out.ident_n)
+        nd_bus_slave_cycle_not_ours(&g_slave);
+
     /* Chain pin first, interrupt lines second: a line that is new this poll
      * was only allowed because the block was seen in place a poll ago. */
     ident_chain_apply(gate_out.chain_block);

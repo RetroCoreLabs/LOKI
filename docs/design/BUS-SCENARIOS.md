@@ -205,7 +205,10 @@ claimed address. At `bapr_fall` the slave now sets:
 - `phase` = READ/WRITE only if `bus_claimed`, otherwise IDLE.
 
 `phase` returns to IDLE when BIOXE goes high, when an IDENT search ends, or at the next BAPR
-that is not for us. Before, `phase` was set on every BAPR and cleared only by BIOXE going high,
+that is not for us. An IDENT search that is not ours never reaches the slave on the real pins
+(the chain gate hides it); `nd_bus_gpio.c` reports it with `nd_bus_slave_cycle_not_ours()`, which
+matters when the level code is also an IOX address we claim. Before, `phase` was set on every
+BAPR and cleared only by BIOXE going high,
 so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase != IDLE` as
 `slave_active` and would never have handed the bus to the DMA master.
 

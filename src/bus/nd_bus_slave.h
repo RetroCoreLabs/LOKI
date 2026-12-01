@@ -97,8 +97,9 @@ typedef struct nd_bus_slave_out
 /** Internal transaction phase. IDLE unless an IOX cycle addressed to one of
  *  our devices is in progress: set at BAPR (direction from the address LSB)
  *  only for a claimed, non-memory address; back to IDLE when BIOXE goes high,
- *  when an IDENT search ends, or at the next BAPR that is not for us. The bus
- *  arbiter reads phase != IDLE as "slave cycle in progress". */
+ *  when an IDENT search ends (ours: seen by the slave; not ours: reported with
+ *  nd_bus_slave_cycle_not_ours), or at the next BAPR that is not for us. The
+ *  bus arbiter reads phase != IDLE as "slave cycle in progress". */
 typedef enum
 {
     ND_BUS_SLAVE_IDLE  = 0,
@@ -138,6 +139,21 @@ void nd_bus_slave_init(nd_bus_slave *s, const nd_bus_slave_dev *dev);
  */
 void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
                        nd_bus_slave_out *out);
+
+/**
+ * The address cycle the slave last saw is NOT an IOX cycle for us after all:
+ * back to IDLE. For the layer that sees more of the bus than the slave does.
+ *
+ * The case it exists for: an IDENT search that is not ours. The IDENT chain
+ * gate hides such a search from the slave, so the slave only saw its BAPR. If
+ * the level code on BD (004, 011, 022, 043) is also an IOX address one of our
+ * devices claims, that BAPR looked like the start of an IOX cycle - and no
+ * BIOXE will ever come to end it.
+ *
+ * Does nothing while BIOXE is asserted: then an IOX data phase is running and
+ * the cycle IS an IOX. Call it after nd_bus_slave_step; harmless to repeat.
+ */
+void nd_bus_slave_cycle_not_ours(nd_bus_slave *s);
 
 #ifdef __cplusplus
 }

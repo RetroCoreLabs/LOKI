@@ -49,7 +49,8 @@ typedef struct
 static bool dv_claims(void *ctx, uint32_t a)
 {
     (void)ctx;
-    return a == DEV_RD_ADDR || a == DEV_WR_ADDR;
+    /* 022/023 octal: the level-12 IDENT code is ALSO one of our IOX addresses. */
+    return a == DEV_RD_ADDR || a == DEV_WR_ADDR || a == 0022u || a == 0023u;
 }
 static uint16_t dv_read(void *ctx, uint32_t a)
 {
@@ -234,6 +235,19 @@ int main(void)
     CHECK(chain_blocked(), "other level: chain blocked again after the search");
     CHECK_EQ(gm_int_latch(), 0x2u, "other level: level 11 stayed asserted throughout");
     idle_poll();                                        /* block seen in place again */
+
+    /* The level-12 code 022 is also an IOX address this device claims, so that
+     * search's BAPR looked like the start of an IOX read. It was an IDENT and it
+     * was not ours: no IOX state may be left behind. A BIOXE with no address
+     * cycle before it must get no answer. */
+    poll_cycle(REL, ASR, REL, REL, 0xFFFFFFu);          /* BIOXE alone */
+    CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 1,
+          "other level: no IOX state left behind by the foreign search (BINPUT)");
+    poll_cycle(REL, ASR, ASR, REL, 0xFFFFFFu);          /* and a BINACK */
+    CHECK(!gm_bus_driven() && gm_ctrl(NDB_PIN_BDRY_OUT) == 1,
+          "other level: no IOX state left behind by the foreign search (BD, BDRY)");
+    idle_poll();
+    idle_poll();
 
     /* ===================== more interrupt lines ====================== */
     nd_bus_gpio_set_int(13u, true);                     /* add level 13 -> bit3 */

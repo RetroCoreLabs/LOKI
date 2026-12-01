@@ -209,9 +209,12 @@ Also since 2026-12-01: an address is LOKI's only if BMEM~ is high at BAPR~ (the 
 address comparator with BMEM~), and the slave's cycle state is idle unless a cycle is LOKI's. It
 used to be set on every BAPR~ and cleared only when BIOXE~ went high, so after a memory cycle or
 an IDENT the bus arbiter saw the slave as busy and would have kept the DMA master off the bus.
-One case is left: an IDENT that is not LOKI's, with a level code (004, 011, 022, 043) that is also
-a claimed IOX address. The slave never sees that search end, so the state clears at the next
-BAPR~.
+The awkward case is an IDENT that is not LOKI's, with a level code (004, 011, 022, 043) that is
+also a claimed IOX address: the chain gate hides that search from the slave, which saw only a
+BAPR~ that looked like the start of an IOX read. The pin backend now reports it
+(`nd_bus_slave_cycle_not_ours()`, called while BINIDENT~ is low and the search is not shown to
+the slave), and the slave goes idle. The call is ignored while BIOXE~ is low, so it cannot end
+a real IOX cycle.
 
 How the chain gate works, and its limits:
 

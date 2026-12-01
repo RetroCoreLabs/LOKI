@@ -369,5 +369,52 @@ int main(void)
         CHECK(d3.int_pending, "memory cycle: the same address as an IOX is ours");
     }
 
+    /* 14: an IDENT search that is NOT ours, on a level code that is also one
+     *     of our IOX addresses. On the real pins the chain gate hides that
+     *     search, so the slave sees only the BAPR - which looks like the start
+     *     of an IOX read - and no BIOXE follows. The layer above reports it
+     *     with nd_bus_slave_cycle_not_ours(). */
+    {
+        fake_dev d4 = { .base = 0020u, .int_pending = false };   /* claims 020..023 */
+        nd_bus_slave_dev v4 = { fd_claims, fd_read, fd_write, fd_ident, &d4 };
+
+        bms_init(&S, &v4);
+        bms_apr(&S, 0022u);                  /* level-12 code = our IOX address 022 */
+        CHECK(S.slave.phase == ND_BUS_SLAVE_READ,
+              "foreign IDENT: the BAPR alone looks like an IOX read for us");
+
+        /* the search passes our slot, hidden from the slave: outident_n stays high */
+        bms_step(&S);
+        nd_bus_slave_cycle_not_ours(&S.slave);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "foreign IDENT: reported -> state IDLE");
+        CHECK(!S.slave.bus_claimed, "foreign IDENT: reported -> address no longer claimed");
+        nd_bus_slave_cycle_not_ours(&S.slave);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "foreign IDENT: repeating it is harmless");
+
+        /* no stale state: a BIOXE with no address cycle before it gets no answer */
+        S.in.bioxe_n = false;
+        bms_step(&S); bms_step(&S);
+        CHECK(S.out.binput_n && S.out.bdry_n, "foreign IDENT: a later BIOXE is not answered");
+        S.in.bioxe_n = true;
+        bms_step(&S);
+
+        /* It must NOT kill a real IOX: once BIOXE is low the cycle is an IOX. */
+        bms_apr(&S, 0020u);                  /* data register, read */
+        S.in.bioxe_n = false;
+        bms_step(&S);
+        CHECK(!S.out.binput_n, "real IOX: BINPUT asserted");
+        nd_bus_slave_cycle_not_ours(&S.slave);           /* a wrong report */
+        CHECK(S.slave.phase == ND_BUS_SLAVE_READ,
+              "real IOX: a report during the data phase is ignored");
+        S.in.binack_n = false;
+        bms_step(&S);
+        CHECK(!S.out.bdry_n, "real IOX: still answered");
+        CHECK_EQ((~S.out.bd_in_n) & 0xFFFFu, 0x1234u, "real IOX: with the right data");
+        S.in.binack_n = true;
+        S.in.bioxe_n  = true;
+        bms_step(&S); bms_step(&S);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "real IOX: ends normally");
+    }
+
     TD_DONE();
 }
