@@ -353,6 +353,19 @@ static int dma_word(const nd_bus_hal *hal, uint32_t addr, bool is_write,
     return -1;
 }
 
+/* The CPU's bus timeout as LOKI sees it on a real machine: BERROR~ and BDRY~
+ * go low and are gone again some tens of ns later - all of it between two
+ * polls - and the bus control unit takes the grant back. */
+static void cpu_timeout_pulse(void)
+{
+    gm_set_pin(NDB_PIN_BERROR_IN, 1);
+    gm_set_pin(NDB_PIN_BDRY_IN, 1);
+    gm_set_pin(NDB_PIN_BDRY_IN, 0);
+    gm_set_pin(NDB_PIN_BERROR_IN, 0);
+    bus_force_idle();                   /* BMEM~ and INGRANT~ released */
+    g_bus.parked = true;                /* and no new round from the model */
+}
+
 /* Nothing of ours on the bus. */
 static int bus_all_released(void)
 {
@@ -914,6 +927,142 @@ int main(void)
         CHECK(err, "berror: reported as an error");
         dma_pass(); dma_pass();
         CHECK(bus_all_released(), "berror: nothing left on the bus");
+
+        /* ---- BERROR as it really is: a pulse no poll ever sees ---- *
+         * Memory does not answer. The CPU's timeout ends the cycle with BERROR
+         * and BDRY, both over before the next poll, and takes the grant back.
+         * The pad's edge latch has it: the word ends at once with an error -
+         * not 4096 polls later, and without another strobe on a bus that is
+         * no longer ours. */
+        {
+            nd_bus_gpio_stats before, after;
+
+            /* (a) the pulse comes in the data phase, BDAP is low */
+            nd_bus_gpio_get_stats(&before);
+            bus_reset();
+            g_bus.never_answer = true;
+            err = false;
+            CHECK(hal->dma_start(NULL, MEM_ADDR, true, 0x4242u), "pulse: dma_start accepted");
+            for (i = 0; i < 50 && gm_ctrl(NDB_PIN_BDAP_OUT) == 1; i++)
+                dma_pass();
+            CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 0, "pulse: we are in the data phase");
+            cpu_timeout_pulse();
+            passes = -1;
+            for (i = 1; i <= 4; i++)
+            {
+                dma_pass();
+                if (hal->dma_poll(NULL, &rd, &err))
+                {
+                    passes = i;
+                    break;
+                }
+            }
+            CHECK(passes > 0 && passes <= 2, "pulse: the word ends within two polls of the pulse");
+            CHECK(err, "pulse: reported as an error");
+            CHECK(bus_all_released(), "pulse: everything released");
+            nd_bus_gpio_get_stats(&after);
+            CHECK_EQ(after.dma_berror - before.dma_berror, 1u, "pulse: counted as a BERROR word");
+            CHECK_EQ(after.dma_stuck - before.dma_stuck, 0u, "pulse: not counted as a stuck word");
+            dma_pass(); dma_pass();
+            CHECK(!grant_blocked(), "pulse: grant chain passes again");
+
+            /* (b) the pulse comes already in the address phase: no BDAP after it */
+            bus_reset();
+            g_bus.never_answer = true;
+            err = false;
+            CHECK(hal->dma_start(NULL, MEM_ADDR, true, 0x4242u), "early pulse: dma_start accepted");
+            for (i = 0; i < 50 && gm_ctrl(NDB_PIN_BAPR_OUT) == 1; i++)
+                dma_pass();
+            CHECK(gm_ctrl(NDB_PIN_BAPR_OUT) == 0, "early pulse: we are in the address phase");
+            cpu_timeout_pulse();
+            passes = -1;
+            for (i = 1; i <= 4; i++)
+            {
+                dma_pass();
+                CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 1, "early pulse: BDAP is never asserted afterwards");
+                if (passes < 0 && hal->dma_poll(NULL, &rd, &err))
+                    passes = i;
+            }
+            CHECK(passes > 0 && passes <= 2, "early pulse: the word ends within two polls");
+            CHECK(err, "early pulse: reported as an error");
+            CHECK(bus_all_released(), "early pulse: everything released");
+
+            /* (c) somebody else's timeout while we only WAIT for a grant is not
+             *     our error: the latch is cleared when our grant comes in */
+            bus_reset();
+            g_bus.parked = true;
+            err = true;
+            CHECK(hal->dma_start(NULL, MEM_ADDR, false, 0u), "foreign pulse: dma_start accepted");
+            for (i = 0; i < 8 && !breq_asserted(); i++)
+                dma_pass();
+            CHECK(breq_asserted(), "foreign pulse: we are waiting for a grant");
+            gm_set_pin(NDB_PIN_BERROR_IN, 1);
+            gm_set_pin(NDB_PIN_BERROR_IN, 0);
+            dma_pass();
+            g_bus.parked = false;
+            passes = -1;
+            for (i = 1; i <= 200; i++)
+            {
+                dma_pass();
+                if (hal->dma_poll(NULL, &rd, &err))
+                {
+                    passes = i;
+                    break;
+                }
+            }
+            CHECK(passes > 0 && rd == MEM_WORD, "foreign pulse: our word completes");
+            CHECK(!err, "foreign pulse: and is not an error");
+            dma_pass(); dma_pass();
+
+            /* (d) BERROR stuck low from before our grant: no new edge for the
+             *     latch, but the level is an error all the same */
+            bus_reset();
+            gm_set_pin(NDB_PIN_BERROR_IN, 1);
+            err = false;
+            passes = dma_word(hal, MEM_ADDR, false, 0u, &rd, &err, 200);
+            CHECK(passes > 0 && err, "stuck BERROR: the word is an error");
+            CHECK(!breq_asserted(), "stuck BERROR: BREQ is off the bus with the error, not a poll later");
+            gm_set_pin(NDB_PIN_BERROR_IN, 0);
+            if (g_bus.stage != 0)
+                bus_force_idle();
+            dma_pass(); dma_pass();
+            CHECK(bus_all_released(), "stuck BERROR: everything released");
+
+            /* (e) BERROR while the CPU reads one of OUR registers: we were too
+             *     slow for it. Nothing to undo, but it is counted. */
+            bus_reset();
+            g_bus.parked = true;
+            nd_bus_gpio_get_stats(&before);
+            poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));
+            poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+            gm_set_pin(NDB_PIN_BERROR_IN, 1);               /* the CPU gives up ...   */
+            gm_set_pin(NDB_PIN_BERROR_IN, 0);
+            poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);      /* ... and ends the cycle */
+            poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+            nd_bus_gpio_get_stats(&after);
+            CHECK_EQ(after.slave_berror - before.slave_berror, 1u, "slave: a timeout of a cycle to us is counted");
+            CHECK(!gm_bus_driven() && gm_ctrl(NDB_PIN_BINPUT_OUT) == 1, "slave: nothing left on the bus");
+
+            poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));   /* a normal read */
+            poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+            poll_cycle(REL, ASR, ASR, REL, 0xFFFFFFu);
+            poll_cycle(REL, REL, ASR, REL, 0xFFFFFFu);
+            poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+            nd_bus_gpio_get_stats(&before);
+            CHECK_EQ(before.slave_berror, after.slave_berror, "slave: a cycle answered in time is not counted");
+
+            gm_set_pin(NDB_PIN_BERROR_IN, 1);               /* a timeout of somebody else's cycle */
+            gm_set_pin(NDB_PIN_BERROR_IN, 0);
+            idle_poll();
+            poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));   /* then a read of ours, in time */
+            poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+            poll_cycle(REL, ASR, ASR, REL, 0xFFFFFFu);
+            poll_cycle(REL, REL, ASR, REL, 0xFFFFFFu);
+            poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+            nd_bus_gpio_get_stats(&after);
+            CHECK_EQ(after.slave_berror, before.slave_berror, "slave: an earlier BERROR is not held against our cycle");
+            g_bus.parked = false;
+        }
 
         /* ---- memory never answers: the backstop lets go of the bus ---- */
         bus_reset();

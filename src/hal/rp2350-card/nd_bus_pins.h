@@ -194,15 +194,23 @@
  * 8 us (ND-06.016.01), 10-15 us (ND-06.015.02, ND-06.026); design for 8 us.
  *
  * Firmware rules:
- *  - DMA master: success = BDRY with NO BERROR seen during that cycle. Sample
- *    BERROR continuously while waiting for BDRY and latch it (as ND's 3207
- *    does in a flip-flop); a sample only at the BDRY edge can miss the pulse.
- *    On BERROR the read data are invalid / the write did not happen: abort,
- *    release the bus, report it in the emulated controller's status word, no
- *    blind retry. A PIO block with GPIOBASE = 16 sees BERROR (39) together
+ *  - DMA master: success = BDRY with NO BERROR seen during that cycle. Never
+ *    SAMPLE BERROR: the pulse is far shorter than a poll. Take it from a
+ *    latch (ND's 3207 has a flip-flop for it). Two latches exist:
+ *      * the pad's edge detector: the rising-edge bit of GPIO39 in the raw
+ *        interrupt register IO_BANK0 INTR stays set until written to 1. No
+ *        interrupt needs to be enabled. nd_bus_gpio.c clears it when a
+ *        grant that is ours comes in and reads it during the cycle;
+ *      * the PIO bus engine needs its own, armed by the grant itself.
+ *    On BERROR the read data are invalid / the write did not happen, and
+ *    the CPU has taken the grant back (its own BDRY pulse came with the
+ *    BERROR): abort AT ONCE, release the bus, report it in the emulated
+ *    controller's status word, no blind retry. A PIO block with GPIOBASE = 16 sees BERROR (39) together
  *    with BDRY (23): IN PINS, 20 from GPIO20 covers GPIO20..39 in one sample.
  *  - IOX slave: BERROR during a cycle addressed to us = we answered too
- *    slowly (must be well inside 8 us): log it.
+ *    slowly (must be well inside 8 us): counted, see nd_bus_gpio_get_stats().
+ *  - The pin must be made an input with gpio_init(): an RP2350 pad that was
+ *    never initialised has its input switched off and reads 0 for ever.
  * GPIO39 has no pull resistor on the module or on LOKI; U11 always drives it.
  * See docs/design/BUS-DRIVE-REVIEW.md. */
 #define NDB_PIN_BERROR_IN    39u    /* 1 = BERROR~ asserted on the bus (bus timeout)  */

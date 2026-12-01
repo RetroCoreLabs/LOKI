@@ -27,6 +27,7 @@
 
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
+#include "hardware/structs/io_bank0.h"   /* the raw edge bits: BERROR latch */
 
 #include "nd_bus_pins.h"
 #include "nd_bus_arbiter.h"        /* ownership interlock: no drive without the bus */
@@ -109,6 +110,45 @@ static void __not_in_flash_func(bd_release)(void)
  * The bus lines are active LOW, so at the GPIO: 1 = asserted, 0 = released. */
 static inline bool trig_active(unsigned pin) { return gpio_get(pin) != 0; }
 
+/* --- BERROR~: a hardware latch, not a sample ----------------------------- *
+ * BERROR~ is a pulse of 50-76 ns (the CPU's bus timeout). No poll catches
+ * that. The RP2350 does: every GPIO has an edge detector whose result is
+ * kept in the RAW interrupt register (IO_BANK0 INTR) until it is cleared by
+ * writing a 1 to it - whether or not any interrupt is enabled. No interrupt
+ * is enabled here; the bit is only read and cleared.
+ *   - the pin is behind the 74LVC14 inverter, so BERROR~ falling on the bus
+ *     is a RISING edge at the pin: GPIO_IRQ_EDGE_RISE;
+ *   - cleared when a cycle of ours begins, read while it runs and when it
+ *     ends. This is the flip-flop ND's 3207 has: set by any BERROR~ during
+ *     the card's own DMA cycle, cleared by the card.
+ * Nobody else may acknowledge this event for this pin. The SDK's shared
+ * GPIO interrupt handler only acknowledges events that are ENABLED, and
+ * none is enabled for this pin, so it leaves the bit alone. */
+#define BERROR_INTR_WORD   (NDB_PIN_BERROR_IN / 8u)
+#define BERROR_INTR_BIT    ((uint32_t)GPIO_IRQ_EDGE_RISE << (4u * (NDB_PIN_BERROR_IN % 8u)))
+
+static inline void berror_latch_clear(void)
+{
+    gpio_acknowledge_irq(NDB_PIN_BERROR_IN, GPIO_IRQ_EDGE_RISE);
+}
+
+/* A BERROR~ since the last clear - or BERROR~ low right now (it may have
+ * been low already when the latch was cleared: then there is no new edge). */
+static inline bool berror_latch_seen(void)
+{
+    return ((io_bank0_hw->intr[BERROR_INTR_WORD] & BERROR_INTR_BIT) != 0u) ||
+           (gpio_get(NDB_PIN_BERROR_IN) != 0);
+}
+
+static nd_bus_gpio_stats g_stats;
+static bool              g_slave_was_busy = false;   /* a cycle of ours last poll */
+
+void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out)
+{
+    if (out != NULL)
+        *out = g_stats;
+}
+
 /* --- interrupt lines: LATCHED via LE_INT, gated by /OE_INT -------------- *
  * The 4 BINT levels are not dedicated GPIO. We keep the mask here (bit n = level
  * 10+n asserted), write it onto DBUS and pulse LE_INT to capture it into the 4th
@@ -171,6 +211,7 @@ static struct
     bool     err;
 
     bool     go;                /* the arbiter let the master have the bus     */
+    bool     grant_ours;        /* a grant that is ours was in at the last poll */
     bool     berror;            /* BERROR~ seen during this granted cycle      */
     uint32_t stuck_polls;       /* polls since the grant (backstop above)      */
     uint64_t polls;             /* free-running, for the HAL's ticks()         */
@@ -281,8 +322,15 @@ void nd_bus_gpio_init(void)
     g_dma.acked     = false;
     g_dma.start_pulse = false;
     g_dma.go        = false;
+    g_dma.grant_ours = false;
     g_dma.berror    = false;
     g_dma.stuck_polls = 0u;
+    g_slave_was_busy = false;
+    g_stats.dma_berror   = 0u;
+    g_stats.dma_stuck    = 0u;
+    g_stats.slave_berror = 0u;
+    init_in(NDB_PIN_BERROR_IN);
+    berror_latch_clear();
 }
 
 /* --- the poll: pins -> nd_bus_slave -> pins ----------------------------- *
@@ -410,9 +458,25 @@ static void dma_master_reset(void)
 
     nd_bus_master_init(&g_dma.master, &cfg);
     g_dma.go          = false;
+    g_dma.grant_ours  = false;
     g_dma.berror      = false;
     g_dma.stuck_polls = 0u;
     g_dma.ready       = true;
+}
+
+/* End the word in flight as an error and let go of the bus: the master back
+ * to idle (its outputs all released; the poll applies them), and BREQ~ off
+ * the pin at once. The grant gate takes its own copy of the request back on
+ * the next poll - but a request left on the bus for even one poll could win
+ * a grant that nobody would then use. */
+static void dma_give_up(nd_bus_master_out *mout)
+{
+    dma_master_reset();
+    nd_bus_master_get_out(&g_dma.master, mout);
+    gpio_put(NDB_PIN_BREQ_OUT, 1);
+    g_dma.rdata = 0u;
+    g_dma.err   = true;
+    g_dma.acked = true;
 }
 
 /* --- the nd_bus_hal a device's DMA engine drives -------------------------- */
@@ -570,6 +634,22 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 
     nd_bus_slave_step(&g_slave, &in, &out);
 
+    /* --- BERROR~ during a cycle the CPU addressed to us ------------------ *
+     * The CPU's bus timeout fired while we were answering: we were too slow
+     * (or the cycle was never ours to answer). Nothing to undo - the CPU has
+     * ended the cycle itself - but it must not go unnoticed: count it. The
+     * latch is cleared in the poll that first sees the cycle and read in the
+     * poll that sees it gone, so a pulse between two polls is not lost. */
+    {
+        const bool slave_busy = (g_slave.phase != ND_BUS_SLAVE_IDLE) || (g_slave.idcode > 0u);
+
+        if (slave_busy && !g_slave_was_busy)
+            berror_latch_clear();
+        if (!slave_busy && g_slave_was_busy && berror_latch_seen())
+            g_stats.slave_berror++;
+        g_slave_was_busy = slave_busy;
+    }
+
     /* --- release BINT with the answer, per device ------------------------ *
      * The device that just answered dropped ITS request inside ident(). If no
      * other device is pending on that level, the line must go now, with the
@@ -632,6 +712,16 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     min.dma_wdata = g_dma.wdata;
     g_dma.start_pulse = false;
 
+    /* A grant that is ours has just come in: our cycle begins here. Clear the
+     * BERROR~ latch, so that a timeout of somebody else's cycle while we were
+     * waiting does not count against this word. */
+    if ((!grant_out.ingrant_n) && !g_dma.grant_ours)
+    {
+        berror_latch_clear();
+        g_dma.berror = false;
+    }
+    g_dma.grant_ours = !grant_out.ingrant_n;
+
     /* The master sees a grant only if it is OURS (the gate) and the arbiter has
      * handed it the bus (g_dma.go, from the last poll). Never the raw pin. */
     min.ingrant_n = g_dma.go ? grant_out.ingrant_n : true;
@@ -659,11 +749,10 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
                    (g_dma.master.state == ND_BUS_MASTER_END);
 
     /* BERROR~: the CPU's bus timeout ends a stuck cycle by pulling BERROR~ and
-     * then BDRY~. BDRY~ alone is therefore NOT success. Remember any BERROR~
-     * seen while the cycle is ours. (It is a pulse of some tens of ns; a poll
-     * loop will usually miss it on a real machine - a PIO version has to latch
-     * it.) */
-    if (master_cycle && trig_active(NDB_PIN_BERROR_IN))
+     * then BDRY~, both for some tens of ns. BDRY~ alone is therefore NOT
+     * success, and neither pulse can be caught by sampling: read the latch
+     * (cleared when the grant came in). */
+    if (master_cycle && berror_latch_seen())
         g_dma.berror = true;
 
     if (mout.dma_ack)
@@ -671,21 +760,32 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         g_dma.rdata  = mout.dma_rdata;
         g_dma.err    = mout.dma_err || g_dma.berror;
         g_dma.acked  = true;
+        if (g_dma.berror)
+            g_stats.dma_berror++;
         g_dma.berror = false;
         g_dma.stuck_polls = 0u;
     }
+    else if (master_cycle && g_dma.berror && g_dma.master.state != ND_BUS_MASTER_END)
+    {
+        /* The CPU has ended our cycle: its BDRY~ pulse came with the BERROR~
+         * and is over, and the grant is gone with it. The bus is no longer
+         * ours. Let go of everything NOW - do not wait for a BDRY~ that has
+         * already been and gone, and do not go on to BDAP~. (In END the
+         * master has let go already and only waits for BDRY~ to be high.) */
+        dma_give_up(&mout);
+        master_cycle = false;
+        g_stats.dma_berror++;
+    }
     else if (master_cycle)
     {
-        /* Backstop: a granted cycle that never ends. Let go of everything and
-         * report an error; the client decides what to do with the word. */
+        /* Backstop: a granted cycle that never ends and no BERROR~ either
+         * (no CPU on the bus). Let go of everything and report an error; the
+         * client decides what to do with the word. */
         if (++g_dma.stuck_polls >= DMA_STUCK_POLLS)
         {
-            dma_master_reset();
-            nd_bus_master_get_out(&g_dma.master, &mout);
+            dma_give_up(&mout);
             master_cycle = false;
-            g_dma.rdata  = 0u;
-            g_dma.err    = true;
-            g_dma.acked  = true;
+            g_stats.dma_stuck++;
         }
     }
     else

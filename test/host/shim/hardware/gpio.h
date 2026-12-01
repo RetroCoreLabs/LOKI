@@ -33,4 +33,13 @@ void     gpio_put_masked(uint32_t mask, uint32_t value);
 int      gpio_get(unsigned pin);
 uint32_t gpio_get_all(void);
 
+/* Edge events as the SDK numbers them (enum gpio_irq_level). The pad's edge
+ * detector keeps them in IO_BANK0 INTR until acknowledged - see
+ * shim/hardware/structs/io_bank0.h. No interrupt is ever enabled here. */
+#define GPIO_IRQ_EDGE_FALL  0x4u
+#define GPIO_IRQ_EDGE_RISE  0x8u
+
+/* Clear latched edge events of one pin (SDK: writes the bits to INTR). */
+void     gpio_acknowledge_irq(unsigned pin, uint32_t event_mask);
+
 #endif /* NDM_HOST_SHIM_HARDWARE_GPIO_H */

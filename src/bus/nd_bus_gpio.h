@@ -96,11 +96,25 @@ void nd_bus_gpio_int_outputs(bool enable);
  *      (CAPTURE strobe on the input latches) while BDAP~ is still low
  *   6. BDAP~ released, wait for BDRY~ to go high, done
  * dma_poll() reports an error if BERROR~ was seen during the cycle (the
- * CPU's bus timeout) or if a granted cycle never ended. Waiting for a grant
- * is never an error. While the master waits, IOX and IDENT cycles addressed
+ * CPU's bus timeout) or if a granted cycle never ended. BERROR~ is a pulse
+ * of 50-76 ns: it is taken from the pin's edge latch in the RP2350, not
+ * sampled, and it ends the cycle at once - the CPU has taken the bus back.
+ * Waiting for a grant is never an error. While the master waits, IOX and IDENT cycles addressed
  * to us are still answered; the bus arbiter keeps the two apart.
  * Rules for request and grant: nd_bus_grant_gate.h. */
 const nd_bus_hal *nd_bus_gpio_dma_hal(void);
+
+/* ---- counters ------------------------------------------------------------ *
+ * Bus errors seen by the backend since nd_bus_gpio_init(). */
+typedef struct nd_bus_gpio_stats
+{
+    uint32_t dma_berror;    /* DMA words ended by BERROR~ (the CPU's bus timeout)   */
+    uint32_t dma_stuck;     /* DMA words given up: granted, no BDRY~, no BERROR~    */
+    uint32_t slave_berror;  /* IOX/IDENT cycles to us during which BERROR~ came:    *
+                             * we answered too slowly for the CPU                   */
+} nd_bus_gpio_stats;
+
+void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out);
 
 #ifdef __cplusplus
 }

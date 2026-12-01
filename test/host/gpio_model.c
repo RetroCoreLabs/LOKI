@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "hardware/gpio.h"
+#include "hardware/structs/io_bank0.h"
 #include "pico/stdlib.h"
 #include "gpio_model.h"
 #include "nd_bus_pins.h"
@@ -28,6 +29,10 @@ static int capture_bit_;       /* 4th 74LVC574 bit 5: CAPTURE (re-clocks U1-U3) 
 static uint32_t live_bd_;      /* what is on BD0-23 right now (raw, active low)  */
 static int cap_strobes_;       /* input-latch clocks caused by the CAPTURE bit   */
 static int order_bad_;         /* BD and strobes moved in the wrong order        */
+
+/* The pads' edge detectors (IO_BANK0 INTR): set on every change of an input
+ * pin, kept until gpio_acknowledge_irq(). */
+io_bank0_hw_t gm_io_bank0;
 static int int_first_enable_;  /* int_latch_ the first time /OE_INT went active, -1 = never */
 
 /* The 4th latch's /OE_INT (GPIO40) has a 10k pull-UP on the board: the outputs
@@ -264,6 +269,14 @@ void gm_reset(void)
     live_bd_     = 0xFFFFFFu;   /* BD released */
     cap_strobes_ = 0;
     order_bad_   = 0;
+    for (i = 0u; i < 6u; i++)
+        gm_io_bank0.intr[i] = 0u;
+}
+
+void gpio_acknowledge_irq(unsigned pin, uint32_t event_mask)
+{
+    if (pin >= GM_NPINS) return;
+    gm_io_bank0.intr[pin / 8u] &= ~(event_mask << (4u * (pin % 8u)));
 }
 
 void gm_set_pin(unsigned pin, int level)
@@ -272,6 +285,13 @@ void gm_set_pin(unsigned pin, int level)
     if (pin >= GM_NPINS) return;
     old = inv_[pin];
     inv_[pin] = level ? 1 : 0;
+
+    /* The pad's edge detector: a pulse too short for any poll still leaves
+     * its mark here. */
+    if (!old && inv_[pin])
+        gm_io_bank0.intr[pin / 8u] |= (GPIO_IRQ_EDGE_RISE << (4u * (pin % 8u)));
+    if (old && !inv_[pin])
+        gm_io_bank0.intr[pin / 8u] |= (GPIO_IRQ_EDGE_FALL << (4u * (pin % 8u)));
 
     /* BAPR~ on the bus clocks the input latches (through U10 and U19). */
     if (pin == NDB_PIN_BAPR_IN)

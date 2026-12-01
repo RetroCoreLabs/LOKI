@@ -144,7 +144,7 @@ makes no edge.
 | BD drivers have no hardware interlock | A PIO program owns the BD enable: it opens only inside the BINACK~ window (never on BIOXE~ alone), closes when BIOXE~ goes high, and needs a fresh "go" from the C code for every cycle. A hung C program leaves nothing driven. | A bug in the PIO program itself |
 | BMCL~ (master clear) | GPIO interrupt clears the card state. Watchdog on: a hung firmware is reset, the pins float and the pull-ups turn every driver off. | A hung firmware keeps an interrupt line asserted until the watchdog fires |
 | Chain may pass and answer in one cycle | Block the chain **before** asserting the interrupt or BREQ~, not when the cycle arrives. PIO changes the block only while the chain input is idle. If an IDENT is for a level LOKI is not interrupting on, pass it on late (passing late is safe, blocking late is not). | About 15 ns in which a change can clip a chain pulse; a hardware latch would make it about 2 ns |
-| BERROR~ is a ~76 ns pulse | PIO samples it at the BDRY~ edge | – |
+| BERROR~ is a ~76 ns pulse | Never sampled: taken from a latch. Polled backend: the pin's edge bit in the RP2350 (raw interrupt register), cleared at our grant. PIO engine: its own latch, armed by the grant. | – |
 | BDRY~ ~100 ns after the data | A PIO delay | – |
 | Release BDRY~ when BIOXE~ goes high | Already how `nd_bus_slave.c` works; do not wait for BINACK~ | – |
 
@@ -340,7 +340,13 @@ Rules built in:
 - **Read data is taken at BDRY~ only.** After LOKI's own BAPR~ the input latches hold LOKI's own
   address. At any other moment the master is told BD is free, so that address can never come back
   as data. (A memory word of 0 looks exactly like a free bus: all lines high. Tested.)
-- **BDRY~ alone is not success.** BERROR~ seen during the cycle makes the word an error.
+- **BDRY~ alone is not success.** BERROR~ during the cycle makes the word an error. BERROR~ is
+  not sampled: the RP2350 keeps the edge of every pin in its raw interrupt register until it is
+  cleared, with no interrupt enabled. The latch is cleared when a grant that is ours comes in and
+  read in every poll of the cycle. This is the flip-flop ND's 3207 has.
+- **BERROR~ ends the cycle at once.** The CPU's timeout pulls BERROR~ and BDRY~ for some tens of
+  ns and takes the grant back. The bus is then no longer LOKI's: everything is released in the
+  poll that finds the latch set, BREQ~ included, and the word is an error.
 - **Waiting for a grant is never an error.** A granted cycle that does not end within 4096 polls
   (`DMA_STUCK_POLLS`) is given up: everything is released and the word is an error.
 - **While LOKI only waits for a grant, the CPU's IOX and IDENT cycles to LOKI are still answered.**
@@ -358,9 +364,20 @@ Limits:
   four polls, so more than 12 µs. The ND-100 manual gives the bus timer 8 µs from bus allocation to
   BDRY~; the ND-120 fires after 19.5–32.6 µs. On a real machine this backend's DMA cycles will
   time out. It is for the slow-clocked Tang rig; a real machine needs the PIO bus engine.
-- **BERROR~ will usually be missed.** It is a pulse of 50–76 ns and the poll only looks every few
-  microseconds. A cycle ended by the CPU's timeout then looks like a good one with wrong read data.
-  The PIO version has to latch BERROR~ at the BDRY~ edge.
+- **What sampling BERROR~ missed (checked 2026-12-01, fixed with the latch):**
+  - in every phase, a pulse that fell between two polls: 50–76 ns against several µs per poll,
+    so nearly all of them;
+  - the poll between "the grant is ours" and the address phase, where it was not looked at;
+  - the BDRY~ the CPU sends with it, which is a pulse too. The master went on waiting for a
+    BDRY~ that had come and gone, holding BDAP~ and BD on a bus that was no longer its own,
+    until the 4096-poll backstop;
+  - cycles the CPU addressed to LOKI: never looked at. Now counted
+    (`nd_bus_gpio_get_stats()`, `slave_berror`): the CPU gave up on LOKI's answer;
+  - the BERROR pin was never made an input (`gpio_init`), so on the RP2350 it would have read 0
+    for ever. Fixed.
+- **One poll of blindness remains** in the polled backend: the latch is cleared in the poll that
+  first sees the grant, so a BERROR~ between the grant and that poll is lost. The PIO engine
+  arms its latch from the grant itself.
 - **Not confirmed:** that memory keeps the read data on BD until BDAP~ goes high. ND's text only
   says the controller strobes the data in with BDRY~. LOKI takes it one poll after BDRY~ falls,
   with BDAP~ still low.
