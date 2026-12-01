@@ -42,7 +42,7 @@ The ND-100 bus facts everything below is measured against:
 | U4, U5 | BD0–23 bus drivers | Nexperia 74LVT16245BDGG,118 | C458772 | TSSOP-48 | +3V3 |
 | U10, U11 | Bus receivers (Schmitt inverters) | Nexperia 74LVC14AD,118 | C6065 | SOIC-14 | +3V3 |
 | U12 | Gate driver for Q1–Q5 | Nexperia 74LVC14AD,118 | C6065 | SOIC-14 | +3V3 |
-| Q1–Q10 | Open-drain drivers: BAPR, BDRY, BINPUT, BDAP, BREQ, BINT10–13, BMEM | Diodes DMG1012T-7 | C20512 | SOT-523 | – |
+| Q1–Q9 | Open-drain drivers: BAPR, BDRY, BINPUT, BDAP, BREQ, BINT10–13 | Diodes DMG1012T-7 | C20512 | SOT-523 | – |
 | U19 | Latch clock gate: BAPR_IN XOR CAP_STROBE | Nexperia 74LVC1G86GW,125 | C12513 | SOT-353 | +3V3 |
 | U14 | IDENT/GRANT daisy-chain pass-through | TI SN74AHCT125DR | C155176 | SOIC-14 | 5V_BUS |
 | U17 | ESD protection, J6 UART | ST USBLC6-2SC6 | C7519 | SOT-23-6 | – |
@@ -291,11 +291,11 @@ pull-downs alone).
 
 ---
 
-## 7. Open-drain bus drivers — Diodes DMG1012T (Q1–Q10)
+## 7. Open-drain bus drivers — Diodes DMG1012T (Q1–Q9)
 
-**Does:** pulls BAPR, BDRY, BINPUT, BDAP, BREQ (Q1–Q5, gates from U12), BINT10–13 (Q6–Q9, gates
-from U16) and BMEM (Q10, gate from U16 bit 4; a DMA master must assert BMEM) low; releases them to
-the backplane terminations otherwise.
+**Does:** pulls BAPR, BDRY, BINPUT, BDAP, BREQ (Q1–Q5, gates from U12) and BINT10–13 (Q6–Q9, gates
+from U16) low; releases them to the backplane terminations otherwise. BMEM has no driver: only the
+CPU's bus control unit drives it, LOKI reads it.
 
 **Why this part** (datasheet DS31783)
 - RDS(on) ≤ 0.5 Ω at VGS 2.5 V → **VOL ≤ 28 mV** at the worst-case 55 mA. The requirement is 0.5 V.
@@ -314,7 +314,7 @@ Datasheet numbers (Diodes DMG1012T, DS31783 Rev. 8-2) and what they mean on LOKI
 | VGSS | ±6 V | gate driven 0–3.3 V |
 | ID continuous | 0.63 A at 25 °C, 0.45 A at 85 °C; IDM 3 A pulsed | worst case 56 mA (control line pulled to 0 V) |
 | PD / RθJA | 0.28 W / 452 °C/W | 55 mA × 55 mA × 0.5 Ω ≈ 1.5 mW → under 1 °C rise |
-| VGS(th) | 0.5–1.0 V | gate pull-downs (R38–R42 100 k, R17–R20 and R45 10 k) hold it at 0 V: off |
+| VGS(th) | 0.5–1.0 V | gate pull-downs (R38–R42 100 k, R17–R20 10 k) hold it at 0 V: off |
 | RDS(on) | ≤ 0.4 Ω at VGS 4.5 V, ≤ 0.5 Ω at 2.5 V, ≤ 0.7 Ω at 1.8 V | at VGS ≥ 3.1 V: VOL ≤ 55 mA × 0.5 Ω ≈ 28 mV, against ND's 0.5 V |
 | IDSS (off) | ≤ 100 nA at 20 V | no load on the line when released, also with LOKI unpowered |
 | IGSS | ±1 µA | |
@@ -464,8 +464,9 @@ same latches with the data word. Background and firmware rules:
 **Why this part**
 - U1–U3 were clocked by BAPR only, so the data word could never be read. One gate fixes that without
   a second set of latches and without a GPIO.
-- XOR, not OR: a pulse on one XOR input always gives one rising edge at the output, whether BAPR is
-  still asserted or already released. An OR would give no edge while BAPR is low.
+- XOR, not OR, as a margin: a pulse on one XOR input always gives one rising edge at the output,
+  whether BAPR is asserted or released. BAPR is never active in the data phase, so an OR would also
+  work; the XOR costs nothing more and does not depend on that.
 - A single gate in a 5-pin package, fast enough to sit in the one time-critical path on the board.
 
 Datasheet numbers (TI SN74LVC1G86, SCES222R; the Nexperia part fitted has the same function and the
@@ -490,7 +491,7 @@ order page.
 |---|---|---|
 | TI SN74LVC1G86DCKR | Drop-in (same SC-70-5 footprint) | Second source |
 | TI SN74LVC1G86DBVR (C402161, SOT-23-5) | Redesign (footprint) | Bigger, easier by hand; no stock figure shown |
-| 74LVC1G32 (OR) | Drop-in | Works only if BAPR is always released before the data phase; not known |
+| 74LVC1G32 (OR) | Drop-in | Also works, because BAPR is always released before the data phase; no margin if it ever were not |
 | 3 × 74LVC16374 + 74LVC138 + clock mux | Redesign | Address and data in separate registers, data captured on the strobe edge in hardware; about four more packages. See the "not built" section of BUS-GLUE-LOGIC.md |
 
 ---

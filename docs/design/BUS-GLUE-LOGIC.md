@@ -1,6 +1,9 @@
 # LOKI rev1 — bus glue logic: what hardware does, what firmware does
 
-**Status 2026-11-30: in the schematic (ERC clean). The PCB is not updated yet.**
+**Status 2026-12-01: in the schematic (ERC clean). The PCB is not updated yet.**
+
+Corrected 2026-12-01: a BMEM~ driver (Q10, R45) was added on 2026-11-30 and removed again. Only the
+CPU's bus control unit drives BMEM~ (ND-06.016.01 sec. V.4); LOKI reads it.
 
 Background: the ND-Schematics review of ND's 3207 controller, the ND-120 Verilog and ND-06.016.01
 (forwarded 2026-11-30) listed six hardware findings. The 3207 is a hard-wired card, so it solves
@@ -27,25 +30,27 @@ is captured in hardware.
 | DMA write (LOKI is master) | LOKI holds address, then data, until memory asserts BDRY~ |
 | DMA read (LOKI is master) | Memory holds the data until LOKI releases BDAP~ |
 
-To be confirmed on the rig or from the ND-120 Verilog: that the CPU really keeps IOX write data on
-BD until BDRY~ falls, and memory its read data until BDAP~ rises. The DMA half matches ND-06.016.01
-Fig. V.4.1/V.4.2 ("master drives data until BDRY").
+ND-06.016.01 Fig. V.4.2 shows the DMA handshake ending BDRY~ falls → BDAP~ rises → BDRY~ rises, so
+memory waits for the controller. To be confirmed on the rig or from the ND-120 Verilog: that the CPU
+keeps IOX write data on BD until BDRY~ falls, and that memory keeps its read data until BDAP~ rises
+(Fig. V.4.1).
+
+BAPR~ is never active in the data phase: the bus is always an address cycle, then a data cycle.
 
 ## What was added to the board
 
 | Part | Does |
 |---|---|
 | **U19** 74LVC1G86 (single XOR, SOT-353), C30, R46 | Latch clock for U1–U3 becomes `LATCH_CLK` = `BAPR_IN` XOR `CAP_STROBE` |
-| **Q10** DMG1012T, R45 | Open-drain driver for BMEM~, which a DMA master must assert |
 | R3, R7–R9: 10 k → 4.7 k | More margin on the enables while the RP2350 is in reset |
 
-No GPIO was used. Both new controls are spare outputs of U16, the latch that already holds the
+No GPIO was used. The new control is a spare output of U16, the latch that already holds the
 interrupt mask:
 
 | U16 bit | Signal | Meaning |
 |---|---|---|
 | 0–3 | BINT10–13 | 1 = assert the interrupt line (unchanged) |
-| 4 | `BMEM_OUT` | 1 = assert BMEM~ |
+| 4 | – | Not connected |
 | 5 | `CAP_STROBE` | Pulse to re-clock U1–U3 |
 | 6–7 | – | Not connected |
 
@@ -55,17 +60,20 @@ With `CAP_STROBE` = 0 the clock is plain `BAPR_IN`, so the address is latched on
 edge exactly as before. The XOR adds at most 5 ns: the address must now stay valid 6.4 ns (U10) +
 5 ns (U19) + 2 ns (latch hold) = 13.4 ns after BAPR~ falls, against the 25 ns the CPU gives.
 
-To read data, firmware pulses `CAP_STROBE` 0 → 1 → 0. An XOR output changes on every input change,
-so the pulse produces exactly one rising clock edge:
+To read data, firmware pulses `CAP_STROBE` 0 → 1 → 0. Because BAPR~ is released in the data phase,
+the leading edge of the pulse is the clock edge (first row below). The gate is an XOR and not an OR
+as a margin: an XOR output changes on every input change, so the pulse would still produce exactly
+one rising clock edge if BAPR~ ever were low:
 
 | BAPR~ during the pulse | Rising clock edge on |
 |---|---|
-| Released (`BAPR_IN` = 0) | The leading edge of the pulse |
-| Still asserted (`BAPR_IN` = 1) | The trailing edge of the pulse |
+| Released (`BAPR_IN` = 0) — the normal case | The leading edge of the pulse |
+| Asserted (`BAPR_IN` = 1) — should never happen | The trailing edge of the pulse |
 
 Either way the same latches take whatever is on BD during the data phase. Rules for firmware:
 
-1. Read the address out of the latches **before** the pulse; the pulse overwrites it.
+1. Read the address out of the latches **before** the pulse; the pulse overwrites it. If the data
+   is not wanted (not LOKI's address, IOX read, IDENT), do not pulse: the address stays.
 2. Pulse only while the data is held (table above).
 3. Leave `CAP_STROBE` at 0. Left at 1, the clock is inverted and the address would be captured when
    BAPR~ is released.
@@ -102,14 +110,15 @@ are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt e
 | Step | Line | On LOKI |
 |---|---|---|
 | Ask for the bus | BREQ~ out | Q5 |
-| Get it | INGRANT~ in, OUTGRANT~ blocked | U11, U14 |
+| Is LOKI eligible? | **BMEM~ in**: BREQ~ must already be low when BMEM~ falls | U10 → GPIO33 |
+| Get it | INGRANT~ in, OUTGRANT~ blocked for the whole cycle | U11, U14 |
 | Address | BD0–23 out, BAPR~ out | U7–U9 → U4/U5, Q1 |
-| Memory cycle | **BMEM~ out** | **Q10 (new)** |
 | Direction | BINPUT~ out (low = write) | Q3 |
-| Data strobe | BDAP~ out | Q4 |
+| Data strobe | BDAP~ out. Write: after the data is on BD. Read: after the address is off BD | Q4 |
 | Write data | BD0–15 out | U7–U9 → U4/U5 |
-| Memory answers | BDRY~ in — wait for it, with no time limit other than the CPU's timeout | U10 |
-| Read data | BD0–15 in | U1–U3, clocked by `CAP_STROBE` **(new)** |
+| Memory answers | BDRY~ in — wait for it, with no time limit other than the CPU's timeout. BMEM~ and INGRANT~ go away at this edge; that is normal | U10 |
+| Read data | BD0–15 in, taken after BDRY~ falls | U1–U3, clocked by `CAP_STROBE` **(new)** |
+| End | Release BDAP~, then wait for BDRY~ to rise | Q4, U10 |
 | Failed cycle | BERROR~ in | U11 → GPIO3 |
 
 ## Not built: the full hardware version

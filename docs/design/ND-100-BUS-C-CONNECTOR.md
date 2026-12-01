@@ -290,7 +290,7 @@ The **7438** is a quad 2-input NAND gate with **open-collector outputs**. Same p
 | /BDAP | CPU Output | Open-collector (7438, NAND) | Bus Data Present. Wired-OR compatible |
 | /BMEM | CPU Output | Open-collector (7438, NAND) | Bus Memory cycle. Wired-OR compatible |
 
-> **Design implication**: Since /BDAP and /BMEM are driven open-collector from the CPU, a DMA controller card that also needs to assert these signals during its bus master phase can safely do so with its own open-collector/open-drain outputs. No bus contention risk.
+> **Design implication**: /BDAP is driven open-collector from the CPU, so a DMA controller card, which must assert /BDAP itself during its own memory cycle, can safely do so with an open-collector/open-drain output. /BMEM is different: only the BCU on the CPU card drives it (it issues /BMEM when it grants a DMA request, ND-06.016.01 sec. V.4). A DMA controller reads /BMEM and never drives it. (Corrected 2026-12-01; ND's 3207 controller has /BMEM as an input only.)
 
 ### CPU Output Signals via 74F241 (Tri-State Bus Driver)
 
@@ -821,8 +821,7 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 | BINPUT | Wired-OR | Assert when requesting input transfer |
 | BDRY | Wired-OR | Assert when data ready (memory/DMA responses) |
 | BREQ | Wired-OR | Assert when requesting DMA cycle |
-| BDAP | Tri-state | Assert when placing data on bus |
-| BMEM | Tri-state | Assert for memory cycle (DMA only) |
+| BDAP | Wired-OR | As DMA master only. Write: assert when your data is on the bus. Read: assert when your address is off the bus, so memory may drive it |
 | BAPR | Wired-OR | Assert when driving address (DMA only) |
 
 **Signals your controller must only READ (never drive):**
@@ -831,6 +830,7 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 |--------|-------|
 | BIOXE | I/O execute strobe from CPU |
 | BINACK | Input acknowledge from CPU |
+| BMEM | Memory cycle, from the BCU. Its falling edge freezes the DMA request status (see "DMA cycle: who drives what") |
 | BREF | Refresh request from CPU |
 | INGRANT | DMA grant daisy-chain input |
 | INIDENT | Interrupt ident daisy-chain input |
@@ -1701,7 +1701,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
 
 1. Bus master places **memory address** on BD 0-23
 2. Bus master asserts **/BAPR** (address strobe)
-3. Bus master asserts **/BMEM** (memory cycle)
+3. **/BMEM** (memory cycle) is asserted by the BCU on the CPU card. In a DMA cycle it is already low from the grant, before step 1; a DMA controller never drives it
 4. **/BINPUT** remains inactive (HIGH) = **read** direction
 5. Bus master removes address, asserts **/BDAP** ("BD lines free for data from memory")
 6. Memory places read data on BD 0-15, asserts **/BDRY** (data valid)
@@ -1712,13 +1712,39 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
 
 1. Bus master places **memory address** on BD 0-23
 2. Bus master asserts **/BAPR** (address strobe)
-3. Bus master asserts **/BMEM** (memory cycle)
+3. **/BMEM** (memory cycle) is asserted by the BCU on the CPU card. In a DMA cycle it is already low from the grant, before step 1; a DMA controller never drives it
 4. Bus master asserts **/BINPUT** (LOW) = **write** direction
 5. Bus master places write data on BD 0-15
 6. Bus master asserts **/BDAP** (data present -- data valid on BD lines)
 7. Memory strobes data on BDAP
 8. Memory asserts **/BDRY** ("data accepted")
 9. Trailing edge of /BDRY releases the bus
+
+#### DMA cycle: who drives what
+
+Source: ND-06.016.01 NORD-100 Input/Output System, sec. V.4, Fig. V.4.1 (DMA output = memory read)
+and Fig. V.4.2 (DMA input = memory write). Corrected 2026-12-01: an earlier version of this section
+had the DMA controller driving /BMEM.
+
+| Line | Driven by | Meaning in a DMA cycle |
+|---|---|---|
+| /BREQ | DMA controller | Request. May be released once the grant is taken |
+| /BMEM | **BCU on the CPU card** | Issued as the request is granted. Enables memory and **freezes** the request status of all DMA controllers. A DMA controller never drives it |
+| /INGRANT, /OUTGRANT | BCU, then each card in the chain | Search chain. The winner keeps its /OUTGRANT inactive for the whole cycle |
+| BD address, /BAPR | DMA controller | Address phase. /BAPR is never active in the data phase |
+| /BINPUT | DMA controller | Low = write to memory, high = read. Asserted with the address |
+| /BDAP | **DMA controller**, in both directions | Write: "my data is valid, take it". Read: "the address is off the bus, memory may drive it" |
+| /BDRY | **Memory** | Write: "data accepted". Read: "my data is valid, take it" |
+
+Rules for a DMA controller:
+
+1. A controller may take the grant only if its /BREQ was already asserted **when /BMEM fell**. If
+   /INGRANT arrives and that was not the case, it must pass the grant on to /OUTGRANT.
+2. Write: put the data on BD first, then assert /BDAP. Read: remove the address (no feedback from
+   memory), then assert /BDAP, and take the data when /BDRY falls.
+3. The handshake ends in this order: /BDRY falls -> /BDAP rises -> /BDRY rises. The leading edge of
+   /BDRY ends the grant: the BCU releases /BMEM and /INGRANT there, while /BDAP is still low. That is
+   normal, not an abort. The trailing edge of /BDRY ends the bus cycle.
 
 ##### Memory Cycles - Signal Timing
 
@@ -1731,7 +1757,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
   /BAPR         |_____________________________________________________  --> bus master (out)
 
           ____________          ___________________________
-  /BMEM               |_______|                           |___________  --> bus master (out)
+  /BMEM               |_______|                           |___________  --> BCU on the CPU card (out)
 
   /BINPUT ____________________________________________________________  (stays HIGH = read)
 
@@ -1752,7 +1778,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
   /BAPR         |_____________________________________________________  --> bus master (out)
 
           ____________          ___________________________
-  /BMEM               |_______|                           |___________  --> bus master (out)
+  /BMEM               |_______|                           |___________  --> BCU on the CPU card (out)
 
           ____________          ___________________________
   /BINPUT              |_______|                           |__________  --> bus master (out)

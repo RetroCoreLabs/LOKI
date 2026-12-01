@@ -2663,7 +2663,7 @@
 		)
 		(uuid "62b78f4f-d638-461f-8768-e67a1019eea3")
 	)
-	(text "Input latches U1-U3: clocked by LATCH_CLK = BAPR_IN XOR CAP_STROBE (U19). BAPR_IN rising = address captured in hardware (the only time-critical capture). Data phase: firmware reads the address, then pulses CAP_STROBE (U16 Q5) to re-clock the same latches with the data word. U16 Q4 = BMEM_OUT (DMA master)."
+	(text "Input latches U1-U3: clocked by LATCH_CLK = BAPR_IN XOR CAP_STROBE (U19). BAPR_IN rising = address captured in hardware (the only time-critical capture). Data phase: firmware reads the address FIRST, then pulses CAP_STROBE (U16 Q5) to re-clock the same latches with the data word."
 		(exclude_from_sim no)
 		(at 25.4 22.86 0)
 		(effects
@@ -15071,38 +15071,6 @@
 	)
 	(wire
 		(pts
-			(xy 353.06 60.96) (xy 355.6 60.96)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "aad34489-0611-47eb-a212-7ef0185b046f")
-	)
-	(global_label "BMEM_OUT"
-		(shape bidirectional)
-		(at 355.6 60.96 0)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid "7c3b1542-d412-4014-baa1-569a47c40843")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 355.6 60.96 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-				(hide yes)
-			)
-		)
-	)
-	(wire
-		(pts
 			(xy 353.06 63.5) (xy 355.6 63.5)
 		)
 		(stroke
@@ -15120,5 +15088,9 @@
 			(justify left bottom)
 		)
 		(uuid "2d86ea47-3860-4b4b-9955-a4c7ced357b6")
+	)
+	(no_connect
+		(at 353.06 60.96)
+		(uuid "1e353af3-35b4-46cd-bd2e-dd96f4e545a2")
 	)
 )
