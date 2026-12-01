@@ -232,6 +232,42 @@ int main(void)
     end_search(0u);
     CHECK(!pin_blocked, "release: chain passes again after the search");
 
+    /* ---------------- 8b. release WITH the answer ---------------------------- *
+     * The device that answered dropped its request in the same step. The line
+     * goes at once (not a step later); another line stays; the chain stays
+     * blocked because the answer is still on the bus. */
+    reset_all();
+    idle(2, (uint8_t)(M11 | M13));
+    CHECK(search(PL11, (uint8_t)(M11 | M13)), "with answer: search shown");
+    nd_bus_ident_gate_release(&g, M13, &out);          /* level 11: nobody left */
+    apply_pin(ASR);
+    check_safety("safety: after releasing a line with the answer");
+    CHECK_EQ(out.bus_mask, M13, "with answer: level 11 released in the same step");
+    CHECK(pin_blocked, "with answer: chain still blocked");
+    CHECK(!out.ident_n, "with answer: the answer goes on");
+    end_search(M13);
+    CHECK_EQ(out.bus_mask, M13, "with answer: level 13 untouched");
+    CHECK(pin_blocked, "with answer: still blocked, level 13 is asserted");
+
+    /* Another device still pending on the same level: nothing is released. */
+    reset_all();
+    idle(2, M11);
+    CHECK(search(PL11, M11), "shared level: first search shown");
+    nd_bus_ident_gate_release(&g, M11, &out);          /* still wanted */
+    CHECK_EQ(out.bus_mask, M11, "shared level: line stays for the other device");
+    end_search(M11);
+    CHECK(search(PL11, M11), "shared level: the next search is ours again");
+    nd_bus_ident_gate_release(&g, 0u, &out);           /* now nobody is left */
+    CHECK_EQ(out.bus_mask, 0u, "shared level: released with the last answer");
+    end_search(0u);
+    CHECK(!pin_blocked, "shared level: chain passes when nothing is asserted");
+
+    /* It only releases: it can never put a line on the bus. */
+    reset_all();
+    idle(2, M11);
+    nd_bus_ident_gate_release(&g, 0xFu, &out);
+    CHECK_EQ(out.bus_mask, M11, "release: never asserts a line");
+
     /* ---------------- 9. never block into a passing search ------------------ */
     reset_all();
     idle(1, 0u);

@@ -540,8 +540,17 @@ static uint16_t nds_ident(void *ctx, uint16_t level)
     return 0;
 }
 
+/* What the devices want asserted right now (bit N = level N). After an IDENT
+ * the device that answered has already cleared its own bit, so a level stays
+ * set here exactly as long as ANOTHER device is still pending on it. */
+static uint16_t nds_int_bits(void *ctx)
+{
+    (void)ctx;
+    return nd_devices_int_bits();
+}
+
 static const nd_bus_slave_dev g_slave_dev = {
-    nds_claims, nds_read, nds_write, nds_ident, NULL
+    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits
 };
 
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)

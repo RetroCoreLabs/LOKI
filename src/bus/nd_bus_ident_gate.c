@@ -152,3 +152,10 @@ void nd_bus_ident_gate_declined(nd_bus_ident_gate *g, nd_ident_gate_out *out)
     }
     publish(g, out);
 }
+
+void nd_bus_ident_gate_release(nd_bus_ident_gate *g, uint8_t still_wanted,
+                               nd_ident_gate_out *out)
+{
+    g->bus_mask &= still_wanted;
+    publish(g, out);
+}

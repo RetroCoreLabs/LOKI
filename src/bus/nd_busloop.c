@@ -221,6 +221,22 @@ static void busloop_task(void *pv)
 
         C1_STAGE(40);
         bits = nd_devices_int_bits();
+#if NDM_ENABLE_BUSGPIO
+        /* Real pins: hand the interrupt state to the backend (bit N of
+         * interrupt_bits = ND level N). It blocks the IDENT chain before a line
+         * is asserted and opens it again when none is left - without this the
+         * gate never sees an interrupt and no IDENT is answered.
+         * EVERY pass, not only when `bits` changed: the backend releases a line
+         * by itself in the step where an IDENT is answered, and a device may
+         * raise the same level again in the tick that follows. `bits` then
+         * looks unchanged from here, and an edge-triggered hand-over would
+         * leave that interrupt off the bus. */
+        {
+            uint16_t level;
+            for (level = 10u; level <= 13u; level++)
+                nd_bus_gpio_set_int(level, ((bits >> level) & 1u) != 0u);
+        }
+#endif
         if (bits != prev_bits)
         {
 #if NDM_ENABLE_DEBUG
@@ -231,17 +247,6 @@ static void busloop_task(void *pv)
                          ((uint32_t)nd_intmap_lowest_level(bits) << 8));
             ndm_dbg_emit(NDM_MSG_PIN_CHANGE, NDM_DEV_BUS, 0, 0,
                          (uint32_t)bits | ((uint32_t)(bits ^ prev_bits) << 16));
-#endif
-#if NDM_ENABLE_BUSGPIO
-            /* Real pins: hand the new interrupt state to the backend (bit N of
-             * interrupt_bits = ND level N). It blocks the IDENT chain before a
-             * line is asserted and opens it again when none is left - without
-             * this the gate never sees an interrupt and no IDENT is answered. */
-            {
-                uint16_t level;
-                for (level = 10u; level <= 13u; level++)
-                    nd_bus_gpio_set_int(level, ((bits >> level) & 1u) != 0u);
-            }
 #endif
             prev_bits = bits;
         }

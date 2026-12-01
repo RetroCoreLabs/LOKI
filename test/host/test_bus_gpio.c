@@ -71,8 +71,75 @@ static uint16_t dv_ident(void *ctx, uint16_t level)
 
 static test_dev          g_dev_state;
 static nd_bus_slave_dev  g_dev = {
-    dv_claims, dv_read, dv_write, dv_ident, &g_dev_state
+    dv_claims, dv_read, dv_write, dv_ident, &g_dev_state, NULL
 };
+
+/* --- LOKI as several devices in one slot -------------------------------- *
+ * Three little devices, like the real cores: each has one interrupt level and
+ * an ident code, answers an IDENT only while ITS request is pending, and drops
+ * it when it answers. Two of them share level 11. The first pending one wins,
+ * like the card nearest the CPU. */
+typedef struct
+{
+    uint16_t level;
+    uint16_t code;
+    bool     pending;
+} mini_dev;
+
+#define MD_A_CODE 0101u     /* level 11, first  */
+#define MD_B_CODE 0102u     /* level 11, second */
+#define MD_C_CODE 0103u     /* level 13         */
+
+static mini_dev g_minis[3] = {
+    { 11u, MD_A_CODE, false },
+    { 11u, MD_B_CODE, false },
+    { 13u, MD_C_CODE, false },
+};
+
+static bool     mm_claims(void *ctx, uint32_t a) { (void)ctx; (void)a; return false; }
+static uint16_t mm_read(void *ctx, uint32_t a) { (void)ctx; (void)a; return 0u; }
+static void     mm_write(void *ctx, uint32_t a, uint16_t d) { (void)ctx; (void)a; (void)d; }
+
+static uint16_t mm_ident(void *ctx, uint16_t level)
+{
+    unsigned i;
+    (void)ctx;
+    for (i = 0u; i < 3u; i++)
+        if (g_minis[i].pending && g_minis[i].level == level)
+        {
+            g_minis[i].pending = false;      /* the answering device lets go */
+            return g_minis[i].code;
+        }
+    return 0u;
+}
+
+/* bit N = level N, as nd_devices_int_bits() reports it */
+static uint16_t mm_int_bits(void *ctx)
+{
+    uint16_t bits = 0u;
+    unsigned i;
+    (void)ctx;
+    for (i = 0u; i < 3u; i++)
+        if (g_minis[i].pending)
+            bits |= (uint16_t)(1u << g_minis[i].level);
+    return bits;
+}
+
+static nd_bus_slave_dev g_multi = {
+    mm_claims, mm_read, mm_write, mm_ident, NULL, mm_int_bits
+};
+
+/* What the bus loop does every pass: hand the devices' interrupt state on. */
+static void push_int_state(void)
+{
+    uint16_t bits = mm_int_bits(NULL);
+    uint16_t level;
+    for (level = 10u; level <= 13u; level++)
+        nd_bus_gpio_set_int(level, ((bits >> level) & 1u) != 0u);
+}
+
+/* The device layer the polls below run against. */
+static const nd_bus_slave_dev *g_active = &g_dev;
 
 /* Present one set of bus WIRE levels (1 = released, 0 = asserted) + input-latch
  * contents, then poll. The control inputs reach the GPIOs through the 74LVC14
@@ -84,7 +151,7 @@ static void poll_cycle(int bapr, int bioxe, int binack, int ident, uint32_t raw)
     gm_set_pin(NDB_PIN_BINACK_IN,  !binack);
     gm_set_pin(NDB_PIN_INIDENT_IN, !ident);
     gm_set_input_latch(raw);
-    nd_bus_gpio_poll(&g_dev);
+    nd_bus_gpio_poll(g_active);
 }
 
 /* A poll with every bus line released. nd_bus_gpio_set_int() only records a
@@ -370,6 +437,77 @@ int main(void)
 
     /* The two chains are independent halves of U14. */
     CHECK(!chain_blocked(), "dma: the IDENT chain was never touched by the grant gate");
+
+    /* ============ several devices in one slot: BINT release per device ====== *
+     * Devices A and B both interrupt on level 11, C on level 13. LOKI answers
+     * the level-11 search for A and keeps the line low, because B is still
+     * waiting; answers the next one for B and lets the line go WITH that answer;
+     * level 13 is untouched throughout. */
+    g_active = &g_multi;
+    g_minis[0].pending = g_minis[1].pending = g_minis[2].pending = true;
+    push_int_state();
+    idle_poll();                                        /* chain blocked          */
+    idle_poll();                                        /* lines asserted         */
+    CHECK_EQ(gm_int_latch(), 0xAu, "multi: levels 11 and 13 asserted");
+
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));         /* IDENT level 11         */
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));
+    CHECK_EQ(gm_output_latch(), INV(MD_A_CODE), "multi: first search answered for device A");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "multi: BDRY for A");
+    CHECK_EQ(gm_int_latch(), 0xAu, "multi: level 11 stays low, device B is still pending");
+    poll_cycle(REL, REL, REL, REL, INV(0011u));
+    push_int_state();                                   /* the bus loop's pass     */
+    idle_poll();
+    CHECK_EQ(gm_int_latch(), 0xAu, "multi: still 11 and 13 after the bus loop's pass");
+    CHECK(chain_blocked(), "multi: chain still blocked");
+
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));         /* IDENT level 11 again   */
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));
+    CHECK_EQ(gm_output_latch(), INV(MD_B_CODE), "multi: second search answered for device B");
+    CHECK_EQ(gm_int_latch(), 0x8u,
+             "multi: level 11 released in the SAME poll as B's answer; 13 untouched");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "multi: B's answer is still on the bus");
+    CHECK(chain_blocked(), "multi: chain blocked while answering");
+    poll_cycle(REL, REL, REL, REL, INV(0011u));
+    push_int_state();
+    idle_poll();
+    CHECK_EQ(gm_int_latch(), 0x8u, "multi: only level 13 left");
+
+    /* A third level-11 search is nobody's on LOKI: pass it on. */
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));
+    CHECK(!gm_bus_driven(), "multi: a third level-11 search is not answered");
+    CHECK(!chain_blocked(), "multi: and goes on to the next slot");
+    poll_cycle(REL, REL, REL, REL, INV(0011u));
+    idle_poll();
+
+    /* A device raises the SAME level again right after it was identified: the
+     * bus loop's next pass must put the line back, although the level looked
+     * "asserted" both before and after from where the bus loop stands. */
+    g_minis[0].pending = true;                          /* A wants level 11 again */
+    push_int_state();
+    idle_poll();
+    idle_poll();
+    CHECK_EQ(gm_int_latch(), 0xAu, "multi: a level raised again comes back on the bus");
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));
+    CHECK_EQ(gm_output_latch(), INV(MD_A_CODE), "multi: and is identified again");
+    CHECK_EQ(gm_int_latch(), 0x8u, "multi: released with that answer");
+    poll_cycle(REL, REL, REL, REL, INV(0011u));
+
+    /* Level 13 last: with its answer the chain may open again. */
+    push_int_state();
+    idle_poll();
+    poll_cycle(ASR, REL, REL, REL, INV(0043u));
+    poll_cycle(REL, REL, REL, ASR, INV(0043u));
+    CHECK_EQ(gm_output_latch(), INV(MD_C_CODE), "multi: level 13 answered for device C");
+    CHECK_EQ(gm_int_latch(), 0x0u, "multi: last line released with the last answer");
+    CHECK(chain_blocked(), "multi: chain blocked until the search ends");
+    poll_cycle(REL, REL, REL, REL, INV(0043u));
+    push_int_state();
+    idle_poll();
+    CHECK(!chain_blocked(), "multi: chain passes again, nothing pending");
+    g_active = &g_dev;
 
     TD_DONE();
 }

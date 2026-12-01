@@ -110,6 +110,16 @@ void nd_bus_ident_gate_step(nd_bus_ident_gate *g, const nd_ident_gate_in *in,
  *  repeat. */
 void nd_bus_ident_gate_declined(nd_bus_ident_gate *g, nd_ident_gate_out *out);
 
+/** Release, at once, every interrupt line that is not in `still_wanted`
+ *  (bit n = BINT(10+n)), and update `out`. For the step in which an IDENT is
+ *  answered: the device that answered has dropped its request, and its line
+ *  must go with the answer, not a step later - unless another device still
+ *  wants it. It only ever RELEASES lines; the chain block is not touched, so
+ *  an answer in progress stays behind a blocked chain. Feed the same mask as
+ *  want_mask from the next step on, or the line is asserted again. */
+void nd_bus_ident_gate_release(nd_bus_ident_gate *g, uint8_t still_wanted,
+                               nd_ident_gate_out *out);
+
 /** Decode the level code the CPU puts on BD in an IDENT address cycle
  *  (logical value, already de-inverted): 004, 011, 022, 043 octal -> 10, 11,
  *  12, 13. Anything else -> 0. Same table as nd_bus_slave.c. */

@@ -31,6 +31,7 @@
 #include "nd_bus_arbiter.h"        /* ownership interlock: no drive without the bus */
 #include "nd_bus_ident_gate.h"     /* IDENT chain: block or pass, never both        */
 #include "nd_bus_grant_gate.h"     /* DMA grant chain: take or pass, never both     */
+#include "nd_intmap.h"             /* interrupt_bits (bit N = level N) -> 4-bit mask */
 
 /* --- low-level pin helpers --------------------------------------------- *
  * DBUS (GPIO12..19) is bidirectional: INPUT while reading an input latch,
@@ -131,6 +132,7 @@ static uint8_t g_int_mask = 0u;         /* interrupt mask in the latch = on the 
 static nd_bus_ident_gate g_gate;
 static bool              g_gate_ready    = false;
 static bool              g_chain_blocked = false;
+static bool              g_ident_shown   = false;  /* a search was shown to the slave last poll */
 
 /* DMA grant chain gate state. g_grant_blocked mirrors NDB_PIN_OE_DAISY_GRANT.
  * g_dma_want is the request (nd_bus_gpio_dma_request); g_dma_granted says a
@@ -238,6 +240,7 @@ void nd_bus_gpio_init(void)
     init_out(NDB_PIN_OE_DAISY_GRANT, 0); init_out(NDB_PIN_OE_DAISY_IDENT, 0);
     g_chain_blocked = false;
     g_gate_ready    = false;
+    g_ident_shown   = false;
     g_grant_blocked = false;
     g_dma_want      = false;
     g_dma_granted   = false;
@@ -319,6 +322,7 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     nd_ident_gate_out gate_out;
     nd_grant_gate_in  grant_in;
     nd_grant_gate_out grant_out;
+    bool              ident_asked;
 
     /* One-time bind of the device layer to the handshake machine. */
     if (!g_slave_ready || g_slave.dev != dev)
@@ -370,7 +374,28 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 
     in.outident_n = gate_out.ident_n;
 
+    /* The slave puts the IDENT to the devices on the step where a search is
+     * first shown to it (its falling edge). */
+    ident_asked   = (!gate_out.ident_n) && !g_ident_shown;
+    g_ident_shown = !gate_out.ident_n;
+
     nd_bus_slave_step(&g_slave, &in, &out);
+
+    /* --- release BINT with the answer, per device ------------------------ *
+     * The device that just answered dropped ITS request inside ident(). If no
+     * other device is pending on that level, the line must go now, with the
+     * answer (ND-06.016.01 Fig. IV.2.3 draws BINT rising where the interface
+     * is found) - not when the bus loop next compares interrupt bits. If
+     * another device IS still pending there, the line stays low and LOKI
+     * answers the next search for that one. Only ever releases: asserting a
+     * line stays with nd_bus_gpio_set_int(), behind the chain block. */
+    if (ident_asked && dev->int_bits != NULL)
+    {
+        const uint8_t still = nd_intmap_sum(dev->int_bits(dev->ctx));
+
+        g_int_want &= still;
+        nd_bus_ident_gate_release(&g_gate, g_int_want, &gate_out);
+    }
 
     /* Shown a search, but no device has an ident code for it: pass it on. */
     if (!gate_out.ident_n && g_slave.idcode == 0u)

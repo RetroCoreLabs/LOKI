@@ -65,10 +65,21 @@ typedef struct nd_bus_slave_dev
     /** IOX write to a claimed register (called at BIOXE for a write cycle). */
     void (*write)(void *ctx, uint32_t address, uint16_t data);
 
-    /** IDENT on a binary level (10..13). @return ident code, or 0 = nobody. */
+    /** IDENT on a binary level (10..13). @return ident code, or 0 = nobody.
+     *  The device that answers drops ITS interrupt request on that level as
+     *  part of this call (as a real card does when it is identified). Other
+     *  devices pending on the same level keep theirs. */
     uint16_t (*ident)(void *ctx, uint16_t level);
 
     void *ctx;
+
+    /** OPTIONAL (may be NULL): the interrupt levels the devices want asserted
+     *  right now, bit N = level N (10..13). The slave itself does not use it.
+     *  The real-pins backend asks it right after an IDENT was put to the
+     *  devices, to release a BINT line in the same step as the answer when no
+     *  device is left pending on that level. Last in the struct so that
+     *  existing five-member initialisers leave it NULL. */
+    uint16_t (*int_bits)(void *ctx);
 } nd_bus_slave_dev;
 
 /** Raw bus inputs sampled this step (all active low; see convention above). */

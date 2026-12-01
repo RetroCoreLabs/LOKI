@@ -45,7 +45,7 @@ static bool     dv_claims(void *c, uint32_t a){ (void)c; return a==0x40u||a==0x4
 static uint16_t dv_read  (void *c, uint32_t a){ (void)c; (void)a; return 0x1234u; }
 static void     dv_write (void *c, uint32_t a, uint16_t d){ (void)c;(void)a;(void)d; }
 static uint16_t dv_ident (void *c, uint16_t l){ (void)c; (void)l; return 0; }
-static const nd_bus_slave_dev g_dev = { dv_claims, dv_read, dv_write, dv_ident, NULL };
+static const nd_bus_slave_dev g_dev = { dv_claims, dv_read, dv_write, dv_ident, NULL, NULL };
 
 int main(void)
 {

@@ -136,10 +136,9 @@ power cycle, not damage; the bus engine is tested on the Tang rig before a real 
 item can still get a chip in a later revision.
 
 Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no BDAP~ from the slave
-are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01. Open: (f) clear
-the interrupt enable on IDENT,
-(g) BD16–23, the IDENT chain block and freeze (section "IDENT cycle" below), and the PIO bus
-engine itself.
+are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01. (f) clear the
+interrupt enable on IDENT was already there: every device core does it in its own `ident()`.
+Open: (g) BD16–23, and the PIO bus engine itself.
 
 ## DMA as bus master: what the board provides
 
@@ -198,9 +197,27 @@ State of the code on 2026-12-01 (`src/bus/nd_bus_slave.c`, `src/bus/nd_bus_gpio.
 | BINACK~ branch | **Done.** A BINACK~ while an IDENT answer is on the bus is ignored. Before, the IOX read case was tested first, and a level code that is also a claimed IOX address put IOX read data on BD. |
 
 Not known: whether the ND CPU answers BINACK~ if a card does assert BINPUT~ during an IDENT. The
-slave no longer depends on it. Still open from the rules: 5 (release BINT~ when answering, per
-device) and the about 100 ns between the code on BD and BDRY~ — the slave sets both in one step;
-the bit-bang backend drives BD first, a PIO version needs an explicit delay.
+slave no longer depends on it. Still open from the rules: the about 100 ns between the code on BD
+and BDRY~ — the slave sets both in one step; the bit-bang backend drives BD first, a PIO version
+needs an explicit delay.
+
+Rule 5, BINT~ release per device:
+
+- The per-device part was already in the device cores (`lib/NDDeviceCore`): a core answers an
+  IDENT only while its own request is pending on that level, and in the same call clears its
+  interrupt enable and its own level bit. `nd_devices_int_bits()` is the OR of all cores, so a
+  level stays set exactly as long as another core is still pending on it, and the registry asks
+  the cores in order, first pending one wins.
+- What was missing was the line on the real pins. It was released only when the bus loop next
+  compared interrupt bits, one poll after the answer. Now the backend asks the registry what is
+  still pending in the poll where the IDENT is put to the devices (`int_bits` in
+  `nd_bus_slave_dev`) and releases the line in that same poll, before the ident code and BDRY~ go
+  out. If another device is still pending on the level, the line stays low and the next search is
+  answered for that one. The backend only ever releases here; asserting stays behind the chain
+  block.
+- The bus loop now hands the interrupt state to the backend on every pass, not only when it
+  changed. Otherwise a device that raises the same level again right after it was identified
+  would not get its line back: the bits look unchanged from the bus loop.
 
 `nd_bus_slave.c` now differs on purpose from its twins in the nd-120 repository
 (`NDBus.cpp`, `ND_BUS_SLAVE.v`), which still use BINPUT~/BINACK~ for IDENT. They were not changed.

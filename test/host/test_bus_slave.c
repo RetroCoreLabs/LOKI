@@ -114,7 +114,7 @@ int main(void)
 {
     fake_dev dev = { .base = FD_BASE, .int_pending = false };
     nd_bus_slave_dev vt = {
-        fd_claims, fd_read, fd_write, fd_ident, &dev
+        fd_claims, fd_read, fd_write, fd_ident, &dev, NULL
     };
     bms_sim S;
     uint16_t v, code;
@@ -169,7 +169,7 @@ int main(void)
      *    that poll code != level != identity code. */
     {
         multi_dev md = { 0 };
-        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md };
+        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md, NULL };
         static const struct { uint16_t poll, level, ident; } okv[] = {
             { 0004u, 10u, MD_ID10 },   /* NB poll 004 != level 10 */
             { 0011u, 11u, MD_ID11 },   /* the ONLY level whose poll code resembles it */
@@ -240,7 +240,7 @@ int main(void)
      *     Step by step, on the edge where the search arrives. */
     {
         multi_dev md = { 0 };
-        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md };
+        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md, NULL };
 
         bms_init(&S, &mvt);
         bms_apr(&S, 0022u);                              /* level 12 */
@@ -270,7 +270,7 @@ int main(void)
      *     the IOX-read case first on BINACK and put read data (0x1234) on BD. */
     {
         fake_dev lowdev = { .base = 0004u, .int_pending = true };
-        nd_bus_slave_dev lvt = { fd_claims, fd_read, fd_write, fd_ident, &lowdev };
+        nd_bus_slave_dev lvt = { fd_claims, fd_read, fd_write, fd_ident, &lowdev, NULL };
 
         bms_init(&S, &lvt);
         bms_apr(&S, 0004u);                              /* level 10 = IOX addr 004 */
@@ -301,7 +301,7 @@ int main(void)
      *     sticks would keep the DMA master off the bus for good. */
     {
         fake_dev d2 = { .base = FD_BASE, .int_pending = false };
-        nd_bus_slave_dev v2 = { fd_claims, fd_read, fd_write, fd_ident, &d2 };
+        nd_bus_slave_dev v2 = { fd_claims, fd_read, fd_write, fd_ident, &d2, NULL };
 
         bms_init(&S, &v2);
         CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "cycle state: IDLE after init");
@@ -345,7 +345,7 @@ int main(void)
      *     (ND's 3207 blocks its address comparator with BMEM). */
     {
         fake_dev d3 = { .base = FD_BASE, .int_pending = false };
-        nd_bus_slave_dev v3 = { fd_claims, fd_read, fd_write, fd_ident, &d3 };
+        nd_bus_slave_dev v3 = { fd_claims, fd_read, fd_write, fd_ident, &d3, NULL };
 
         bms_init(&S, &v3);
         S.in.bmem_n = false;                             /* memory cycle */
@@ -376,7 +376,7 @@ int main(void)
      *     with nd_bus_slave_cycle_not_ours(). */
     {
         fake_dev d4 = { .base = 0020u, .int_pending = false };   /* claims 020..023 */
-        nd_bus_slave_dev v4 = { fd_claims, fd_read, fd_write, fd_ident, &d4 };
+        nd_bus_slave_dev v4 = { fd_claims, fd_read, fd_write, fd_ident, &d4, NULL };
 
         bms_init(&S, &v4);
         bms_apr(&S, 0022u);                  /* level-12 code = our IOX address 022 */

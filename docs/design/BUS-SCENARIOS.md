@@ -315,6 +315,7 @@ sequenceDiagram
     SL->>DEV: ident(level)
     alt device owns this level (idcode > 0)
         DEV-->>SL: idcode
+        Note over DEV: the answering core clears its own<br/>interrupt enable and level bit
         Note over SL: bd_in_n = ~idcode, bdry_n = false<br/>(no BINPUT, no wait for BINACK)
         SL->>CPU: ident code on BD, then BDRY
         Note over CPU: takes the code at BDRY

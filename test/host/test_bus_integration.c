@@ -70,6 +70,22 @@ int main(void)
     CHECK(hit, "IDENT level 10 hits the line printer");
     CHECK_EQ(code, LP_IDENT, "IDENT returns the printer's ident code 03");
 
+    /* 5b: the printer dropped its request when it answered (as the real card
+     *     clears its interrupt enable on IDENT). The registry reports that at
+     *     once, through the same seam the real-pins backend uses to release
+     *     the BINT line with the answer. */
+    CHECK(nd_devices_bus_slave_dev()->int_bits != NULL,
+          "the registry tells the backend what is still pending");
+    CHECK((nd_devices_bus_slave_dev()->int_bits(NULL) & (1u << LP_LEVEL)) == 0,
+          "level 10 no longer wanted right after the IDENT answer");
+    CHECK((nd_devices_int_bits() & (1u << LP_LEVEL)) == 0,
+          "level 10 released by the answering device");
+
+    /* 5c: a second IDENT on level 10 finds nobody. */
+    code = 0xFFFFu;
+    hit  = bms_ident(&S, 0004u, &code);
+    CHECK(!hit, "IDENT level 10 again: nobody answers");
+
     /* 6: IDENT level 13 (code 043) -> nobody there. */
     code = 0xFFFFu;
     hit  = bms_ident(&S, 0043u, &code);
