@@ -6,7 +6,8 @@
 ** nd-120/Verilog/ND-BUS-DEVICES/BUS-IF/sim/nd_bus_slave_tb.v:            **
 **   IOX write: BAPR(addr|1) -> BIOXE low w/ data -> BDRY -> release       **
 **   IOX read : BAPR(addr&~1) -> BIOXE low -> BINPUT -> BINACK -> BDAP+BDRY**
-**   IDENT    : BAPR(levelcode) -> OUTIDENT low -> BINPUT -> BINACK -> code **
+**   IDENT    : BAPR(levelcode) -> OUTIDENT low -> code + BDRY (no BINPUT,  **
+**              no BINACK: here the slave follows ND's 3207, not the tb)   **
 **                                                                       **
 ** A tiny fake device (like the tb's tape cores) backs claims/read/write/  **
 ** ident so this test targets the ADAPTER, not a specific core. It proves  **
@@ -225,17 +226,68 @@ int main(void)
             S.in.bd_out_n = 0xFFFFFFu;
             bms_step(&S);
             S.in.outident_n = false;                             /* poll */
-            for (g = 0; S.out.binput_n && g < 10; g++) bms_step(&S);
-            CHECK(!S.out.binput_n, "IDENT: high-byte junk does not defeat the poll (16-bit mask)");
+            for (g = 0; S.out.bdry_n && g < 10; g++) bms_step(&S);
+            CHECK(!S.out.bdry_n, "IDENT: high-byte junk does not defeat the poll (16-bit mask)");
             CHECK_EQ(md.last_level, 11u, "IDENT: low-16 poll code 011 -> level 11 despite bits 16-23");
-            S.in.binack_n = false;
-            for (g = 0; S.out.bdry_n && g < 20; g++) bms_step(&S);
             code = (uint16_t)((~S.out.bd_in_n) & 0xFFFFu);
             CHECK_EQ(code, MD_ID11, "IDENT: identity code 017 returned for the masked poll");
-            S.in.binack_n   = true;
             S.in.outident_n = true;
             bms_step(&S); bms_step(&S);
         }
+    }
+
+    /* 10: the IDENT answer is BD + BDRY at once - no BINPUT, no BINACK.
+     *     Step by step, on the edge where the search arrives. */
+    {
+        multi_dev md = { 0 };
+        nd_bus_slave_dev mvt = { md_claims, md_read, md_write, md_ident, &md };
+
+        bms_init(&S, &mvt);
+        bms_apr(&S, 0022u);                              /* level 12 */
+        CHECK(S.out.bdry_n, "IDENT: nothing answered before the search arrives");
+
+        S.in.outident_n = false;
+        bms_step(&S);                                    /* the search arrives */
+        CHECK(!S.out.bdry_n, "IDENT: BDRY in the very step the search arrives");
+        CHECK_EQ((~S.out.bd_in_n) & 0xFFFFu, MD_ID12, "IDENT: code on BD in that same step");
+        CHECK(S.out.binput_n, "IDENT: BINPUT not asserted");
+
+        /* The CPU never sends BINACK in an IDENT. Hold the search a few steps:
+         * the answer must simply stay. */
+        bms_step(&S); bms_step(&S); bms_step(&S);
+        CHECK(!S.out.bdry_n, "IDENT: answer held without any BINACK");
+        CHECK_EQ((~S.out.bd_in_n) & 0xFFFFu, MD_ID12, "IDENT: code held");
+
+        S.in.outident_n = true;
+        bms_step(&S);
+        CHECK(S.out.bdry_n, "IDENT: BDRY released when the search ends");
+        CHECK_EQ(S.out.bd_in_n, 0xFFFFFFu, "IDENT: BD released when the search ends");
+    }
+
+    /* 11: a stray BINACK during an IDENT answer must not start an IOX read.
+     *     This device sits at IOX address 004, which is also the level-10
+     *     code, and it has a level-10 interrupt pending. The old code tested
+     *     the IOX-read case first on BINACK and put read data (0x1234) on BD. */
+    {
+        fake_dev lowdev = { .base = 0004u, .int_pending = true };
+        nd_bus_slave_dev lvt = { fd_claims, fd_read, fd_write, fd_ident, &lowdev };
+
+        bms_init(&S, &lvt);
+        bms_apr(&S, 0004u);                              /* level 10 = IOX addr 004 */
+        S.in.outident_n = false;
+        bms_step(&S);
+        CHECK_EQ((~S.out.bd_in_n) & 0xFFFFu, FD_IDENT, "stray BINACK: ident code on BD");
+
+        S.in.binack_n = false;                           /* a BINACK that means nothing */
+        bms_step(&S); bms_step(&S);
+        CHECK_EQ((~S.out.bd_in_n) & 0xFFFFu, FD_IDENT,
+                 "stray BINACK: BD still the ident code, not IOX read data (0x1234)");
+        CHECK(!S.out.bdry_n, "stray BINACK: BDRY still asserted");
+
+        S.in.binack_n   = true;
+        S.in.outident_n = true;
+        bms_step(&S); bms_step(&S);
+        CHECK(S.out.bdry_n, "stray BINACK: released normally afterwards");
     }
 
     TD_DONE();

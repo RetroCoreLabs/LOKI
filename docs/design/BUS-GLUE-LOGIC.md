@@ -136,7 +136,8 @@ power cycle, not damage; the bus engine is tested on the Tang rig before a real 
 item can still get a chip in a later revision.
 
 Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no BDAP~ from the slave
-are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt enable on IDENT,
+are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01. Open: (f) clear
+the interrupt enable on IDENT,
 (g) BD16–23, the IDENT chain block and freeze (section "IDENT cycle" below), and the PIO bus
 engine itself.
 
@@ -190,13 +191,19 @@ State of the code on 2026-12-01 (`src/bus/nd_bus_slave.c`, `src/bus/nd_bus_gpio.
 
 | Rule | Code today |
 |---|---|
-| 4, BDRY~ release | **Correct.** BDRY~, BINPUT~ and BD are released when BINIDENT~ goes high (`outident_rise`). |
-| 3, no BINPUT~/BINACK~ | **Wrong.** BINPUT~ is asserted when BINIDENT~ falls, and BDRY~ only comes when BINACK~ falls. If the CPU sends no BINACK~ in an IDENT cycle, LOKI never answers and the CPU times out. |
+| 4, BDRY~ release | **Correct.** BDRY~ and BD are released when BINIDENT~ goes high (`outident_rise`). |
+| 3, no BINPUT~/BINACK~ | **Done.** The ident code and BDRY~ go out when BINIDENT~ falls; BINPUT~ is never asserted in an IDENT cycle. Before, BINPUT~ was asserted and BDRY~ only came when BINACK~ fell, so on a CPU that sends no BINACK~ in an IDENT LOKI would never have answered. |
 | 2 and 6, the chain | **Done in the bit-bang backend** (`nd_bus_ident_gate.c`). The chain is blocked before an interrupt line is asserted, stays blocked while LOKI answers, is opened for a search on another level and closed again afterwards. Before this, the pin was never changed and LOKI answered while the search also went on to the next slot. Timing is only as good as the poll loop: see the limits below. |
 | 1, freeze | **Done** in the same module. The slave is shown a search only if that interrupt line was on the bus and the chain block in place before the search's BAPR~. |
-| BINACK~ branch | The IOX read case is tested before the IDENT case. A poll code that is also a claimed IOX address would return IOX read data. Goes away with rule 3. |
+| BINACK~ branch | **Done.** A BINACK~ while an IDENT answer is on the bus is ignored. Before, the IOX read case was tested first, and a level code that is also a claimed IOX address put IOX read data on BD. |
 
-Not known: whether the ND CPU answers BINACK~ if a card does assert BINPUT~ during an IDENT.
+Not known: whether the ND CPU answers BINACK~ if a card does assert BINPUT~ during an IDENT. The
+slave no longer depends on it. Still open from the rules: 5 (release BINT~ when answering, per
+device) and the about 100 ns between the code on BD and BDRY~ — the slave sets both in one step;
+the bit-bang backend drives BD first, a PIO version needs an explicit delay.
+
+`nd_bus_slave.c` now differs on purpose from its twins in the nd-120 repository
+(`NDBus.cpp`, `ND_BUS_SLAVE.v`), which still use BINPUT~/BINACK~ for IDENT. They were not changed.
 
 How the chain gate works, and its limits:
 

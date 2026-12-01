@@ -250,9 +250,16 @@ flowchart TD
 
 After we raise an interrupt, the CPU polls IDENT down the daisy chain. The **level is encoded
 in the address** captured at BAPR (004/011/022/043 → 10/11/12/13), decoded by a **table, never
-a mask** (`nd_bus_slave.c:71-78`; the banner calls the `& 0x3F` approach a former bug). If a
-device answers with a nonzero ident code we drive it and wait for BINACK. Source:
-`outident_fall` (:68), `binack_fall` ident branch (:141), `outident_rise` (:98).
+a mask** (`nd_bus_slave.c`; the banner calls the `& 0x3F` approach a former bug). If a
+device answers with a nonzero ident code we put it on BD and assert BDRY at once, and release
+both when the search ends. Source: the `outident_fall` and `outident_rise` handlers.
+
+> **No BINPUT and no BINACK in an IDENT cycle (changed 2026-12-01).** Neither is in ND's IDENT
+> figures (ND-06.016.01 Fig. IV.2.3, IV.2.5) and ND's own 3207 controller uses neither. The
+> slave used to assert BINPUT and wait for BINACK before BDRY, as `NDBus.cpp` and
+> `ND_BUS_SLAVE.v` do; on a CPU that sends no BINACK in an IDENT it would never have answered.
+> On the real pins the search only reaches the slave if it is ours: see the IDENT chain gate,
+> `BUS-GLUE-LOGIC.md` "IDENT cycle".
 
 > **TWO distinct octal codes ride one IDENT cycle — do not conflate them.**
 >
@@ -292,16 +299,14 @@ sequenceDiagram
     SL->>DEV: ident(level)
     alt device owns this level (idcode > 0)
         DEV-->>SL: idcode
-        Note over SL: binput_n = false, bd_in_n = ~idcode
-        SL->>CPU: assert BINPUT, drive ~idcode
-        CPU->>SL: assert BINACK
-        Note over SL: binack_fall (not READ) + idcode>0:<br/>bd_in_n = ~idcode, bdap_n=false, bdry_n=false
-        SL->>CPU: BDRY + ident code
+        Note over SL: bd_in_n = ~idcode, bdry_n = false<br/>(no BINPUT, no wait for BINACK)
+        SL->>CPU: ident code on BD, then BDRY
+        Note over CPU: takes the code at BDRY
         CPU->>SL: OUTIDENT rises
-        Note over SL: outident_rise: idcode=0, release BINPUT/BDRY,<br/>bd_in_n = 0xFFFFFF (release)
+        Note over SL: outident_rise: idcode=0, release BDRY,<br/>bd_in_n = 0xFFFFFF (release)
     else nobody on this level (idcode == 0)
         DEV-->>SL: 0
-        Note over SL: bd_in_n = 0xFFFFFF (release), binput_n = true<br/>CPU reads 0, poll passes on down the chain
+        Note over SL: bd_in_n = 0xFFFFFF (stay off the bus)<br/>the search passes on down the chain
     end
 ```
 
@@ -312,26 +317,24 @@ flowchart TD
     OIF -->|"yes"| DEC["decode bus_address (table):<br/>004->10 011->11 022->12 043->13<br/>else level = 0"]
     DEC --> ID["idcode = dev->ident(level)"]
     ID --> HIT{"idcode > 0?"}
-    HIT -->|"yes"| ASSERT["binput_n = false<br/>bd_in_n = ~idcode"]
-    HIT -->|"no"| RELE["bd_in_n = 0xFFFFFF<br/>binput_n = true (pass poll on)"]
+    HIT -->|"yes"| ASSERT["bd_in_n = ~idcode<br/>bdry_n = false"]
+    HIT -->|"no"| RELE["bd_in_n = 0xFFFFFF<br/>(search passes on)"]
     ASSERT --> OIR
     RELE --> OIR{"outident_rise?"}
-    OIR -->|"yes & idcode>0"| CLR["idcode = 0<br/>release BINPUT/BDRY<br/>bd_in_n = 0xFFFFFF"]
-    OIR -->|"no"| ANK
-    CLR --> ANK{"binack_fall & idcode>0?"}
-    ANK -->|"yes"| DRV["bd_in_n = ~idcode<br/>bdap_n=false, bdry_n=false"]
-    ANK -->|"no"| PUB
-    DRV --> PUB["publish"]
+    OIR -->|"yes & idcode>0"| CLR["idcode = 0<br/>release BDRY<br/>bd_in_n = 0xFFFFFF"]
+    OIR -->|"no"| PUB
+    CLR --> PUB["publish"]
 ```
 
-Note the ordering in the code: `binack_fall` (drive the code) and `outident_rise` (clear it)
-are independent edge handlers within one `step`; a real poll spans several `step` calls. The
-scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge order.
+A BINACK while an IDENT answer is on the bus is ignored (`binack_fall && idcode == 0` guards the
+IOX read path), so a level code that is also a claimed IOX address cannot start a device read.
+The scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge order.
 
-> **[ASSUMPTION / open hardware item]** On real pins, IDENT requires breaking the IDENT daisy
-> chain (`OE_DAISY_IDENT`) to capture the poll at our slot; `nd_bus_gpio.c` leaves the
-> daisy-capture + ident-drive timing as an explicit bring-up TODO (banner "4. IDENT"), because
-> it depends on daisy timing that must be validated, not assumed.
+> **[open hardware item]** On real pins, answering an IDENT means blocking the IDENT daisy
+> chain (`OE_DAISY_IDENT`) so the search does not also go on to the next slot. Since 2026-12-01
+> `nd_bus_gpio.c` does this through `nd_bus_ident_gate` (block before the interrupt line is
+> asserted, freeze at BAPR, pass on what is not ours). The timing is still that of the polled
+> bit-bang backend and has not been run on hardware: `BUS-GLUE-LOGIC.md` "IDENT cycle".
 
 ---
 
@@ -678,7 +681,7 @@ cannot enable the 74LVT16245 BD drivers without the grant.
 |---|---|---|---|
 | IOX read | `nd_bus_slave` | `bapr_fall`, `bioxe_fall` READ, `binack_fall` READ, `bioxe_rise` | `nd_devices_dispatch` (BUSSIM) / `nd_bus_gpio_poll` (BUSGPIO, unvalidated) |
 | IOX write | `nd_bus_slave` | `bapr_fall` WRITE, `bioxe_fall` WRITE, `bioxe_rise` | same |
-| IDENT | `nd_bus_slave` | `outident_fall` (table decode), `binack_fall` ident, `outident_rise` | same |
+| IDENT | `nd_bus_slave` | `outident_fall` (table decode, code + BDRY), `outident_rise` | same |
 | Interrupt assert | `nd_busloop` + `nd_bus_gpio` | `nd_devices_int_bits`, `nd_bus_gpio_set_int` (mask → LE_INT latch) | BINT via LE_INT latch (open-drain), ungated by arbiter |
 | DMA read | `nd_bus_master` | REQ→ADDR→DATA(read)→END | `nd_bus_master_hal` co-sim (NDM_DMA_VIA_MASTER); no real-pins master yet |
 | DMA write | `nd_bus_master` | REQ→ADDR(drive wdata)→DATA(write)→END | same |

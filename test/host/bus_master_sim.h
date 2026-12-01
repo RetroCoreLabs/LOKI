@@ -111,30 +111,35 @@ static uint16_t bms_iox_read(bms_sim *S, uint16_t addr, bool expect_claimed)
     return data;
 }
 
-/* IDENT PL<level>: levelcode 004/011/022/043. @return true on a hit. */
+/* IDENT PL<level>: levelcode 004/011/022/043. @return true on a hit.
+ * The CPU side of an IDENT, as on a real ND-100 (ND-06.016.01 Fig. IV.2.3):
+ * address cycle with the level code, then the search (OUTIDENT low), then
+ * WAIT FOR BDRY and take the code, then end the search. The CPU sends NO
+ * BINACK here - a slave that waits for one never answers. */
 static bool bms_ident(bms_sim *S, uint16_t levelcode, uint16_t *out_code)
 {
     int guard;
 
     bms_apr(S, levelcode);
     S->in.outident_n = false;
-    for (guard = 0; S->out.binput_n && guard < 10; guard++)
+    for (guard = 0; S->out.bdry_n && guard < 10; guard++)
         bms_step(S);
 
-    if (!S->out.binput_n)
+    CHECK(S->out.binput_n, "ident: BINPUT is never asserted in an IDENT cycle");
+    CHECK(S->out.bdap_n,   "ident: BDAP is never asserted in an IDENT cycle");
+
+    if (!S->out.bdry_n)
     {
-        S->in.binack_n = false;
-        for (guard = 0; S->out.bdry_n && guard < 50; guard++)
-            bms_step(S);
-        CHECK(!S->out.bdry_n, "ident: BDRY asserted on a hit");
         *out_code = (uint16_t)((~S->out.bd_in_n) & 0xFFFFu);
-        S->in.binack_n   = true;
-        S->in.outident_n = true;
+        S->in.outident_n = true;                 /* CPU ends the search */
         bms_step(S);
+        CHECK(S->out.bdry_n, "ident: BDRY released when OUTIDENT goes high");
+        CHECK_EQ(S->out.bd_in_n, 0xFFFFFFu, "ident: BD released when OUTIDENT goes high");
         bms_step(S);
         return true;
     }
 
+    CHECK_EQ(S->out.bd_in_n, 0xFFFFFFu, "ident miss: BD stays released");
     *out_code = 0;
     S->in.outident_n = true;
     bms_step(S);

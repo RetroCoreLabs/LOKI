@@ -72,7 +72,18 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
      * match ND_BUS_SLAVE.v:82-85 ([15:0]) - the level is in address bits 0-5 and
      * bits 16-23 carry no meaning in an IDENT poll. (NDBus.cpp:99 switched on the
      * full 24-bit value; identical for every real poll code, which is zero in the
-     * high byte - see BUS-SCENARIOS.md sec 5.) */
+     * high byte - see BUS-SCENARIOS.md sec 5.)
+     *
+     * THE ANSWER IS BD + BDRY, NOTHING ELSE. An IDENT cycle has no BINPUT~ and
+     * no BINACK~: neither is in ND's IDENT figures (ND-06.016.01 Fig. IV.2.3,
+     * IV.2.5) and ND's own 3207 controller uses neither - it puts the ident
+     * code on BD and pulls BDRY~ when BINIDENT~ reaches it, and lets BDRY~ go
+     * when BINIDENT~ goes high. (NDBus.cpp and ND_BUS_SLAVE.v assert BINPUT and
+     * wait for BINACK here, as for an IOX read. That only works against a CPU
+     * model that answers BINACK in an IDENT cycle; a card that waits for it on
+     * a CPU that does not never answers, and the CPU runs into its timeout.)
+     * The backend puts BD on the bus before the control lines in the same
+     * step (nd_bus_gpio.c), so the code is there before BDRY~. */
     if (outident_fall)
     {
         uint16_t level = 0;
@@ -88,28 +99,26 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
         s->idcode = s->dev->ident(s->dev->ctx, level);        /* :122          */
         if (s->idcode > 0)
         {
-            /* We own this interrupt: tell the CPU we have data, drive the code
-             * (inverted), and wait for BINACK (NDBus.cpp:135-142). */
-            s->binput_n = false;
-            s->bd_in_n  = (~(uint32_t)s->idcode) & 0xFFFFFFu;
+            /* We own this interrupt: drive the code (inverted) and say it is
+             * valid with BDRY. */
+            s->bd_in_n = (~(uint32_t)s->idcode) & 0xFFFFFFu;
+            s->bdry_n  = false;
         }
         else
         {
-            /* Nobody on this level: RELEASE BD so the CPU reads 0 (not a stale
-             * code from a previous level) and do NOT assert BINPUT (:143-156). */
-            s->bd_in_n  = ND_BUS_RELEASED;
-            s->binput_n = true;
+            /* Nobody on this level: stay off the bus (NDBus.cpp:143-156). */
+            s->bd_in_n = ND_BUS_RELEASED;
         }
     }
 
-    /* --- IDENT release: OUTIDENT rising (NDBus.cpp:159-173) --------------- */
+    /* --- IDENT release: OUTIDENT rising (NDBus.cpp:159-173) --------------- *
+     * The CPU has taken the code at BDRY and ends the search: let BDRY go. */
     if (outident_rise)
     {
         if (s->idcode > 0)
         {
-            s->idcode   = 0;
-            s->binput_n = true;
-            s->bdry_n   = true;
+            s->idcode = 0;
+            s->bdry_n = true;
         }
         /* Always release the ident data lines so no stale code lingers. */
         s->bd_in_n = ND_BUS_RELEASED;
@@ -135,23 +144,22 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
     }
 
     /* --- Read answer: BINACK falling (NDBus.cpp:220-236) ------------------ *
-     * CPU is ready to receive. A claimed READ drives the read data; otherwise
-     * a pending IDENT answer drives its code. Both assert BDRY only.
+     * CPU is ready to receive: a claimed IOX READ drives the read data and
+     * asserts BDRY. This is the IOX read path ONLY. BINACK means nothing in an
+     * IDENT cycle (the answer went out when BINIDENT fell, above), and while an
+     * IDENT answer is on the bus it must not start a device read: the level
+     * code left in bus_address by the IDENT's BAPR may happen to be a claimed
+     * IOX address.
      * BDAP is NOT asserted here: on the ND-100 bus only a DMA master drives
      * BDAP~ (ND 3207 drawings: BDAP~ comes from the DMA logic alone), so an
      * IOX/IDENT slave must leave it released. (NDBus.cpp asserted it; that was
      * the emulator's shortcut, wrong on a real backplane.) */
-    if (binack_fall)
+    if (binack_fall && s->idcode == 0)
     {
         if (s->phase == ND_BUS_SLAVE_READ && s->bus_claimed)
         {
             uint16_t rd = s->dev->read(s->dev->ctx, s->bus_address);
             s->bd_in_n = (~(uint32_t)rd) & 0xFFFFFFu;          /* :225 invert   */
-            s->bdry_n  = false;
-        }
-        else if (s->idcode > 0)
-        {
-            s->bd_in_n = (~(uint32_t)s->idcode) & 0xFFFFFFu;   /* :232          */
             s->bdry_n  = false;
         }
     }

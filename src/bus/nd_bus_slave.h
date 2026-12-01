@@ -23,6 +23,13 @@
 **   3. IDENT level is an ENCODED address decoded by table 004/011/022/043 **
 **      -> 10/11/12/13, keyed on OUTIDENT (NDBus.cpp:99-116), NOT & 0x3F.  **
 **                                                                        **
+** TWO PLACES WHERE THIS DELIBERATELY DIFFERS FROM NDBus.cpp /            **
+** ND_BUS_SLAVE.v, to match a real ND-100 backplane (ND's 3207 drawings,  **
+** ND-06.016.01 Fig. IV.2.3/IV.2.5):                                      **
+**   a. BDAP is never asserted: only a DMA master drives it.              **
+**   b. IDENT is answered with the ident code on BD and BDRY, at once.    **
+**      No BINPUT, no wait for BINACK - those belong to an IOX read.      **
+**                                                                        **
 ** SIGNAL CONVENTION: every *_n field carries the raw wire LEVEL, active   **
 ** low - true (1) = released/inactive/high, false (0) = ASSERTED/low. So   **
 ** "BAPR asserted" is bapr_n == false. This matches the Verilog ports      **
@@ -67,7 +74,7 @@ typedef struct nd_bus_slave_in
 {
     bool     bapr_n;      /* Bus Address PResent  - falling edge = capture addr */
     bool     bioxe_n;     /* Bus I/O eXecute      - opens the IOX data phase    */
-    bool     binack_n;    /* Bus INput ACKnowledge- CPU ready to receive data   */
+    bool     binack_n;    /* Bus INput ACKnowledge- CPU ready for IOX read data */
     bool     outident_n;  /* IDENT poll token     - falling edge = IDENT poll   */
     uint32_t bd_out_n;    /* BD 0-23 as driven BY the CPU (raw, active low)     */
 } nd_bus_slave_in;
@@ -76,7 +83,8 @@ typedef struct nd_bus_slave_in
 typedef struct nd_bus_slave_out
 {
     uint32_t bd_in_n;     /* BD 0-23 we drive back TO the CPU (raw, active low) */
-    bool     binput_n;    /* we assert to say "I have data, wait for BINACK"    */
+    bool     binput_n;    /* IOX read only: "I have data, wait for BINACK".     *
+                           * Never asserted in an IDENT cycle.                  */
     bool     bdap_n;      /* data present                                       */
     bool     bdry_n;      /* data ready / accepted (terminates the data phase)  */
 } nd_bus_slave_out;

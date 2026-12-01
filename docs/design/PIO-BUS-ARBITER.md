@@ -244,7 +244,7 @@ Proposed allocation (extends the SM plan in `PHASE-E-PIO-BACKEND.md`):
 | **`SM_ARB`** | **the ownership FSM** — owns `/BD_OE_BUS` (GPIO32) and the two grant flags | sets `IRQ_OWN_SLAVE` / `IRQ_OWN_MASTER`; clears both in IDLE |
 | `SM_DRIVE` | load the 3 output latches + pulse `/BD_OE_BUS` | `wait 1 irq OWN_*` **before** enabling the 245 |
 | `SM_DMA` | run the master address/data micro-sequence | `wait 1 irq OWN_MASTER`; asserts BREQ only when armed |
-| `SM_IDENT` | drive the ident code + BINPUT on OUTIDENT | `wait 1 irq OWN_SLAVE` |
+| `SM_IDENT` | drive the ident code, then BDRY, on OUTIDENT (no BINPUT, no BINACK) | `wait 1 irq OWN_SLAVE` |
 
 **Two grant flags, mutually exclusive by construction.** `SM_ARB` is the only SM
 that touches GPIO32 and the only SM that sets `OWN_SLAVE`/`OWN_MASTER`, and it

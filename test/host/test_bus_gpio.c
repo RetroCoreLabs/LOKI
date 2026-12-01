@@ -210,11 +210,14 @@ int main(void)
     CHECK(gm_bus_driven(), "ident: 245 drives the ident code");
     CHECK_EQ(gm_output_latch(), INV(DEV_IDENT_CODE),
              "ident: inverted ident code in the output latches");
-    CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 0, "ident: BINPUT asserted");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "ident: BDRY asserted with the code, no BINACK needed");
+    CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 1, "ident: BINPUT stays released");
+    CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 1, "ident: BDAP stays released");
     CHECK(chain_blocked(), "ident: chain stays blocked while we answer");
 
     poll_cycle(REL, REL, REL, REL, INV(0011u));         /* BINIDENT rising: release */
     CHECK(!gm_bus_driven(), "ident: bus released after the poll");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "ident: BDRY released when BINIDENT goes high");
     CHECK(chain_blocked(), "ident: chain still blocked, level 11 is still asserted");
 
     /* ============ IDENT, another level (12): pass it on ================= *

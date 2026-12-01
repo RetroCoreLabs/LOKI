@@ -102,9 +102,12 @@ controller).
 BINPUT is **not** a CPU output you sample to learn direction. It is always driven by the
 non-CPU agent, and its meaning depends on the cycle:
 
-- **IOX / IDENT (slave role):** the slave asserts BINPUT to tell the CPU *"I have data to put
+- **IOX read (slave role):** the slave asserts BINPUT to tell the CPU *"I have data to put
   on the bus — wait for me"*, then waits for BINACK [SLAVE:33 "we have input data for the CPU";
   NDBus:138,215 "Tell cpu this address is READ ... then wait for the BINACK"; MANUAL:445].
+  **Not in an IDENT cycle** — see §5.2. (The emulator sources cited here use BINPUT/BINACK for
+  IDENT as well; ND's figures and the 3207 do not, and since 2026-12-01 neither does
+  `nd_bus_slave.c`.)
 - **DMA (master role):** the DMA master drives BINPUT in the **address phase** to tell memory
   the transfer direction — **low = memory write, high = memory read** [MASTER:87,206]. It
   carries no meaning once BAPR goes inactive [MASTER:42-44, confirmed against Figure V.4.2].
@@ -201,12 +204,16 @@ BIOXE [NDBus:94, SLAVE:155]:
 1. Decode the level from the address captured at BAPR [NDBus:99-116, SLAVE:156].
 2. `idcode = IDENT(level)` — ask the device(s) whether they own a pending interrupt on that
    level [NDBus:122, SLAVE:160-163 via `ident_hit`/`ident_code`].
-3. **If a device answers (idcode > 0):** drive `~idcode` on BD and assert **BINPUT** ("I have
-   data, wait for BINACK") [NDBus:135-142, SLAVE:160-166].
-4. **If nobody answers (idcode == 0):** release BD to `0xFFFFFF` and do **not** assert BINPUT —
-   so the CPU reads 0, never a stale code from a previous level [NDBus:143-156].
-5. On **BINACK falling** with a valid idcode → drive `~idcode` + BDAP + BDRY [NDBus:229-235].
-6. On **OUTIDENT rising** → clear idcode, release BINPUT/BDRY/BD [NDBus:159-173, SLAVE:168-176].
+3. **If a device answers (idcode > 0):** drive `~idcode` on BD and assert **BDRY**. No BINPUT,
+   no wait for BINACK, no BDAP [ND-06.016.01 Fig. IV.2.3 and IV.2.5; ND 3207 drawings].
+4. **If nobody answers (idcode == 0):** stay off the bus (BD released) [NDBus:143-156].
+5. On **OUTIDENT rising** → clear idcode, release BDRY and BD [NDBus:159-173, SLAVE:168-176].
+
+> **Where this differs from the emulator sources.** `NDBus.cpp:135-142,229-235` and
+> `ND_BUS_SLAVE.v:160-166` assert BINPUT in step 3 and only drive BDRY (with BDAP) on BINACK
+> falling, as for an IOX read. `nd_bus_slave.c` did the same until 2026-12-01. A real ND-100 CPU
+> takes the code at BDRY ("AT THE RECEPTION OF BDRY": BD → DBR → A); whether it would answer
+> BINACK to a BINPUT in an IDENT cycle is not known, so the slave no longer depends on it.
 
 ### 5.3 Daisy chain and side effects
 
