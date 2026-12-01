@@ -201,7 +201,8 @@
  *        interrupt register IO_BANK0 INTR stays set until written to 1. No
  *        interrupt needs to be enabled. nd_bus_gpio.c clears it when a
  *        grant that is ours comes in and reads it during the cycle;
- *      * the PIO bus engine needs its own, armed by the grant itself.
+ *      * the PIO DMA engine has its own, armed by the grant itself:
+ *        ndb_berr in src/bus/nd_bus_dma.pio.
  *    On BERROR the read data are invalid / the write did not happen, and
  *    the CPU has taken the grant back (its own BDRY pulse came with the
  *    BERROR): abort AT ONCE, release the bus, report it in the emulated

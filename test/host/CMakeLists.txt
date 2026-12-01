@@ -198,3 +198,39 @@ set_tests_properties(host_bus_integration PROPERTIES
     PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
     FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
 )
+
+# 5. The PIO DMA engine (src/bus/nd_bus_dma.pio): the programs as pioasm
+#    assembles them, run in a cycle-accurate model of the RP2350 PIO
+#    (pio_sim.c) against a model of the board and the bus that keeps time in
+#    picoseconds. Checks the cycle time against the ND-100's 8 us bus timer,
+#    every set-up and hold time, and the grant chain.
+#    Needs pioasm (it comes with the pico-sdk tools). Looked for in
+#    ~/.pico-sdk/tools/<version>/pioasm, newest first, or set -DNDM_PIOASM=...
+#    Without it this ONE test is left out, with a warning.
+file(GLOB NDM_PIOASM_HINTS
+    "$ENV{USERPROFILE}/.pico-sdk/tools/*/pioasm"
+    "$ENV{HOME}/.pico-sdk/tools/*/pioasm")
+if(NDM_PIOASM_HINTS)
+    list(SORT NDM_PIOASM_HINTS)
+    list(REVERSE NDM_PIOASM_HINTS)
+endif()
+find_program(NDM_PIOASM pioasm HINTS ${NDM_PIOASM_HINTS})
+if(NDM_PIOASM)
+    set(NDM_PIO_GEN ${CMAKE_CURRENT_BINARY_DIR}/pio-gen)
+    file(MAKE_DIRECTORY ${NDM_PIO_GEN})
+    add_custom_command(
+        OUTPUT  ${NDM_PIO_GEN}/nd_bus_dma.pio.h
+        COMMAND ${NDM_PIOASM} -o c-sdk ${SRC_BUS}/nd_bus_dma.pio ${NDM_PIO_GEN}/nd_bus_dma.pio.h
+        DEPENDS ${SRC_BUS}/nd_bus_dma.pio
+        COMMENT "pioasm: nd_bus_dma.pio"
+        VERBATIM
+    )
+    ndm_host_test(host_pio_dma test_pio_dma.c pio_sim.c ${NDM_PIO_GEN}/nd_bus_dma.pio.h)
+    target_include_directories(host_pio_dma PRIVATE
+        ${REPO_ROOT}/src/hal/rp2350-card
+        ${NDM_PIO_GEN}
+    )
+else()
+    message(WARNING "pioasm not found: host_pio_dma (timing test of the PIO DMA engine) is NOT built. "
+                    "Install the pico-sdk tools or pass -DNDM_PIOASM=<path to pioasm>.")
+endif()
