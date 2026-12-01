@@ -137,7 +137,8 @@ item can still get a chip in a later revision.
 
 Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no BDAP~ from the slave
 are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt enable on IDENT,
-(g) BD16–23, and the PIO bus engine itself.
+(g) BD16–23, the IDENT chain block and freeze (section "IDENT cycle" below), and the PIO bus
+engine itself.
 
 ## DMA as bus master: what the board provides
 
@@ -154,6 +155,47 @@ are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt e
 | Read data | BD0–15 in, taken after BDRY~ falls | U1–U3, clocked by `CAP_STROBE` **(new)** |
 | End | Release BDAP~, then wait for BDRY~ to rise | Q4, U10 |
 | Failed cycle | BERROR~ in | U11 → GPIO39 |
+
+## IDENT cycle: what LOKI must do
+
+Source: ND-06.016.01 Fig. IV.2.2–IV.2.5 (PDF pages 123–128) and the text on p129, as read in the
+ND-Schematics review of 2026-12-01; the 3207 readings. The board needs no change for this cycle.
+
+| ND step | On LOKI |
+|---|---|
+| CPU puts the level code PLxx on BD and asserts BAPR~ | U1–U3 latch it in hardware on the BAPR~ edge, like any address. Firmware reads the low byte from U1 (PLxx is 6 bits: 004, 011, 022, 043 octal for levels 10–13). No `CAP_STROBE` pulse in this cycle. |
+| Every interface "freezes" its interrupt status at the BAPR~ edge | Firmware: a copy of the U16 interrupt mask as it was at that edge. The PIO state machine that writes U16 also sees BAPR~ (pin swap above), so "before or after the edge" is decided in one place. |
+| About 100 ns after the BAPR~ leading edge the CPU starts the search; BINIDENT~ arrives through the chain | U11 → GPIO38. The chain is already blocked (GPIO47 high) because LOKI blocks it before it asserts an interrupt. |
+| Flagged interface: stop the search, ident code on BD, then BDRY~ | Chain stays blocked. Ident code into U7/U8, BD drivers on, about 100 ns, BDRY~ low (Q2). **No BINPUT~, no wait for BINACK~.** |
+| Interface not flagged: BINIDENT~ straight to BOUTIDENT~ | Open U14, so BOUTIDENT~ follows BINIDENT~, late by LOKI's reaction time. |
+| CPU takes the code at BDRY~, BINIDENT~ goes high, the interface releases BDRY~ | Release BDRY~ and turn the BD drivers off when `INIDENT_IN` goes inactive. |
+
+Rules for firmware:
+
+1. **Freeze.** Answer only for an interrupt that was already asserted at the BAPR~ edge. One raised
+   later waits for the next IDENT.
+2. **Do not change the chain block** from the BAPR~ edge until the cycle has ended. A change in
+   between can clip the search pulse, and then two cards answer.
+3. **No BINPUT~ and no BINACK~** in an IDENT cycle. Neither is in ND's figures, and the 3207 uses
+   neither.
+4. **Release BDRY~ when BINIDENT~ goes high.** Also give up on BERROR~ (the CPU's timeout).
+5. **Release BINT~ when answering** (Fig. IV.2.3 draws it rising; the 3207 clears its interrupt
+   enable). LOKI is several devices in one slot: it lets go of the line only when no other LOKI
+   device is pending on that level, and answers the next IDENT for the next device.
+6. **Pass on quickly.** If LOKI is blocked for one level and the search is for another, LOKI's
+   reaction time is added to the search for every card behind it. That decision belongs in PIO.
+
+State of the code on 2026-12-01 (`src/bus/nd_bus_slave.c`, `src/bus/nd_bus_gpio.c`), nothing changed:
+
+| Rule | Code today |
+|---|---|
+| 4, BDRY~ release | **Correct.** BDRY~, BINPUT~ and BD are released when BINIDENT~ goes high (`outident_rise`). |
+| 3, no BINPUT~/BINACK~ | **Wrong.** BINPUT~ is asserted when BINIDENT~ falls, and BDRY~ only comes when BINACK~ falls. If the CPU sends no BINACK~ in an IDENT cycle, LOKI never answers and the CPU times out. |
+| 2 and 6, the chain | **Missing.** `NDB_PIN_OE_DAISY_IDENT` is set to pass-through at start-up and never changed. LOKI answers while BINIDENT~ also goes on to the next slot, so a card behind LOKI with an interrupt on the same level answers too. |
+| 1, freeze | **Missing.** The devices are asked when BINIDENT~ falls, not at the BAPR~ edge. |
+| BINACK~ branch | The IOX read case is tested before the IDENT case. A poll code that is also a claimed IOX address would return IOX read data. Goes away with rule 3. |
+
+Not known: whether the ND CPU answers BINACK~ if a card does assert BINPUT~ during an IDENT.
 
 ## Not built: the full hardware version
 
