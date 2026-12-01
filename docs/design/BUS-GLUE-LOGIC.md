@@ -80,6 +80,23 @@ Either way the same latches take whatever is on BD during the data phase. Rules 
 
 R46 pulls `CAP_STROBE` low while U16's outputs are off, so the address capture works from power-up.
 
+Where the firmware pulses (`src/bus/nd_bus_gpio.c`, polled backend):
+
+| Data word | Pulse when | Not pulsed for |
+|---|---|---|
+| IOX write (CPU → LOKI) | In the poll that first sees BIOXE~ low, if the address already read from the latches is a write to a register one of LOKI's devices claims. Once per cycle, before BDRY~ goes out. | An IOX read, an address nobody on LOKI claims, IDENT, a memory cycle: the address stays in the latches. |
+| DMA read (memory → LOKI) | In the poll that sees memory's BDRY~ low, with LOKI's BDAP~ still low. | A DMA write. |
+
+If one poll finds that BAPR~ and BIOXE~ have both fallen since the last poll, the address is taken
+out of the latches first and the pulse comes after that, in the same poll. Until 2026-12-01 there
+was no pulse for an IOX write at all: the device was handed the address as its data word. The host
+test did not see it because it loaded the data straight into the modelled latches; the model can no
+longer do that.
+
+Limit of the polled backend, unchanged: a BAPR~ pulse that has come and gone between two polls is
+not seen at all, so that cycle (read or write) is not answered, although the hardware did latch
+its address. Slow-clocked rig only; the PIO bus engine has to take BAPR~ as an edge.
+
 ### Pull-ups in reset
 
 RP2350 pins leave reset with an internal pull-down of at least 36 kΩ. Against it, a 10 k pull-up
@@ -139,7 +156,8 @@ Firmware state: (a) inputs read through the inverters, 1 = asserted, and (b) no 
 are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01. (f) clear the
 interrupt enable on IDENT was already there: every device core does it in its own `ident()`.
 The DMA master drives the real pins since 2026-12-01 (polled, slow rig only; see "DMA cycle on the
-real pins" below). Open: (g) BD16–23, IOX write data on the real pins, and the PIO bus engine itself.
+real pins" below), and the data word of an IOX write is fetched with the `CAP_STROBE` (see
+"Capturing the data word"). Open: (g) BD16–23, and the PIO bus engine itself.
 
 ## DMA as bus master: what the board provides
 
@@ -346,9 +364,6 @@ Limits:
 - **Not confirmed:** that memory keeps the read data on BD until BDAP~ goes high. ND's text only
   says the controller strobes the data in with BDRY~. LOKI takes it one poll after BDRY~ falls,
   with BDAP~ still low.
-- **IOX write data is still not captured on the real pins.** The slave reads the input latches at
-  BIOXE~ without a `CAPTURE` strobe, so it gets the address the latches took at BAPR~, not the
-  data word. Found while wiring the master; not fixed here.
 
 ## Not built: the full hardware version
 

@@ -294,13 +294,6 @@ int gm_order_violations(void)
     return order_bad_;
 }
 
-void gm_set_input_latch(uint32_t bd_raw24)
-{
-    latch_in_[0] = (int)( bd_raw24        & 0xFFu);
-    latch_in_[1] = (int)((bd_raw24 >> 8)  & 0xFFu);
-    latch_in_[2] = (int)((bd_raw24 >> 16) & 0xFFu);
-}
-
 uint32_t gm_output_latch(void)
 {
     return ((uint32_t)(latch_out_[2] & 0xFF) << 16) |

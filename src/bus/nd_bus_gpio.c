@@ -512,13 +512,10 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     in.binack_n   = !trig_active(NDB_PIN_BINACK_IN);
     gate_in.inident_n = !trig_active(NDB_PIN_INIDENT_IN);
 
-    /* BD 0-23 as driven by the CPU, RAW (active low). TODO(hw): the input
-     * latches (74LVC574) capture BD on a clock edge; whether that edge is /BAPR
-     * only (address) or is re-struck in the /BIOXE data phase (needed for the
-     * WRITE data word) is a HARDWARE-DESIGN question that must be validated on
-     * the Tang-20K rig - see docs/design/ND-100-BUS-PROTOCOL.md sec 2. The
-     * handshake LOGIC below is correct regardless; only the moment this read
-     * reflects address vs data is the open item. */
+    /* What the input latches hold, RAW (active low). After a BAPR~ that is
+     * the ADDRESS: the latches are clocked in hardware on the BAPR~ falling
+     * edge, however late this poll comes. The DATA word of an IOX write is
+     * fetched further down, and only when it is wanted. */
     in.bd_out_n = bd_read24() & 0xFFFFFFu;
 
     /* --- IDENT chain gate (nd_bus_ident_gate) --------------------------- *
@@ -539,6 +536,37 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
      * first shown to it (its falling edge). */
     ident_asked   = (!gate_out.ident_n) && !g_ident_shown;
     g_ident_shown = !gate_out.ident_n;
+
+    /* --- IOX write: fetch the data word --------------------------------- *
+     * The CPU puts the data on BD and then pulls BIOXE~; it holds the data
+     * until we answer with BDRY~. The input latches still hold the ADDRESS
+     * (their clock is BAPR~), so the data has to be clocked in by us: one
+     * CAPTURE strobe, then read the latches again. Rules (nd_bus_pins.h):
+     *   - address first. The slave must have taken the address out of the
+     *     latches before the strobe overwrites it. If BAPR~ and BIOXE~ both
+     *     fell since the last poll, the slave is stepped once for the
+     *     address alone (BIOXE~ shown as still high) before the strobe.
+     *   - only when the data is wanted: BIOXE~ just fell AND the address is
+     *     a WRITE to a register one of our devices claims. Not for a read,
+     *     not for somebody else's address, not for IDENT: then the address
+     *     stays in the latches.
+     *   - before BDRY~: BDRY~ goes out at the end of this poll (apply_bus),
+     *     so the CPU is still holding the data when the strobe comes. */
+    if ((!in.bioxe_n) && g_slave.prev_bioxe_n)          /* BIOXE~ just fell */
+    {
+        if ((!in.bapr_n) && g_slave.prev_bapr_n)        /* and BAPR~ too    */
+        {
+            nd_bus_slave_in address_only = in;
+
+            address_only.bioxe_n = true;
+            nd_bus_slave_step(&g_slave, &address_only, &out);
+        }
+        if (g_slave.phase == ND_BUS_SLAVE_WRITE && g_slave.bus_claimed)
+        {
+            capture_strobe();
+            in.bd_out_n = bd_read24() & 0xFFFFFFu;
+        }
+    }
 
     nd_bus_slave_step(&g_slave, &in, &out);
 

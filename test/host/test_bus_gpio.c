@@ -141,16 +141,20 @@ static void push_int_state(void)
 /* The device layer the polls below run against. */
 static const nd_bus_slave_dev *g_active = &g_dev;
 
-/* Present one set of bus WIRE levels (1 = released, 0 = asserted) + input-latch
- * contents, then poll. The control inputs reach the GPIOs through the 74LVC14
- * inverters (U10/U11), so the pin level is the inverse of the wire level. */
+/* Present one set of bus WIRE levels (1 = released, 0 = asserted) and what
+ * the CPU has on BD0-23 (raw), then poll. The control inputs reach the GPIOs
+ * through the 74LVC14 inverters (U10/U11), so the pin level is the inverse of
+ * the wire level.
+ * BD is set first, as on the bus: the BAPR~ edge then clocks it into the input
+ * latches. NOTHING else loads those latches except the Pico's own CAPTURE
+ * strobe - so a data word only reaches the firmware if it strobes for it. */
 static void poll_cycle(int bapr, int bioxe, int binack, int ident, uint32_t raw)
 {
+    gm_set_bus_bd(raw);
     gm_set_pin(NDB_PIN_BAPR_IN,    !bapr);
     gm_set_pin(NDB_PIN_BIOXE_IN,   !bioxe);
     gm_set_pin(NDB_PIN_BINACK_IN,  !binack);
     gm_set_pin(NDB_PIN_INIDENT_IN, !ident);
-    gm_set_input_latch(raw);
     nd_bus_gpio_poll(g_active);
 }
 
@@ -368,7 +372,7 @@ int main(void)
     /* Sanity: nothing driven at rest. */
     CHECK(!gm_bus_driven(), "idle: bus not driven after init");
 
-    /* =================== IOX READ (0x2040 -> 0x1234) =================== *
+/* =================== IOX READ (0x2040 -> 0x1234) =================== *
      * BAPR(addr) -> BIOXE(data phase) -> BINACK(drive data) -> BIOXE rise. */
     poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));   /* BAPR falling: capture */
     poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));   /* BIOXE falling */
@@ -387,18 +391,76 @@ int main(void)
     poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));   /* BIOXE rising: release */
     CHECK(!gm_bus_driven(), "read: bus released after the cycle");
     CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "read: BDRY released");
+    CHECK_EQ(gm_capture_strobes(), 0, "read: no CAPTURE strobe (there is no data to fetch)");
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
 
-    /* =================== IOX WRITE (0x2041 <- 0x55AA) ================== */
+    /* =================== IOX WRITE (0x2041 <- 0x55AA) ================== *
+     * The address is clocked into the input latches by BAPR, in hardware. The
+     * data word is on BD later, around BIOXE; the firmware has to clock it in
+     * itself with one CAPTURE strobe - after it has read the address out. */
     poll_cycle(ASR, REL, REL, REL, INV(DEV_WR_ADDR));   /* BAPR falling: capture */
+    CHECK_EQ(gm_capture_strobes(), 0, "write: no strobe in the address phase");
     poll_cycle(REL, ASR, REL, REL, INV(0x55AAu));       /* BIOXE falling: data on BD */
     CHECK_EQ(g_dev_state.last_write_addr, DEV_WR_ADDR, "write: device saw the addr");
     CHECK_EQ(g_dev_state.last_write_data, 0x55AAu,
-             "write: device saw the data (chunk read + de-invert)");
+             "write: device saw the DATA word, not the address left in the latches");
+    CHECK_EQ(gm_capture_strobes(), 1, "write: exactly one CAPTURE strobe");
     CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "write: BDRY asserted (accepted)");
     CHECK(!gm_bus_driven(), "write: we never drive BD on a write");
 
+    poll_cycle(REL, ASR, REL, REL, INV(0x55AAu));       /* BIOXE still low */
+    CHECK_EQ(gm_capture_strobes(), 1, "write: no second strobe while BIOXE stays low");
     poll_cycle(REL, REL, REL, REL, INV(0x55AAu));       /* BIOXE rising: release */
     CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "write: BDRY released");
+
+    /* A second write straight after: the strobe left the latch clock as it
+     * was, so the next BAPR captures the next address. */
+    poll_cycle(ASR, REL, REL, REL, INV(DEV_WR_ADDR));
+    poll_cycle(REL, ASR, REL, REL, INV(0xBEEFu));
+    CHECK_EQ(g_dev_state.last_write_addr, DEV_WR_ADDR, "write 2: address captured again after a strobe");
+    CHECK_EQ(g_dev_state.last_write_data, 0xBEEFu, "write 2: the new data word");
+    CHECK_EQ(gm_capture_strobes(), 2, "write 2: one more strobe");
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+
+    /* A write to a register nobody on LOKI claims: not answered, and no
+     * strobe - the address stays in the latches. */
+    g_dev_state.last_write_addr = 0u;
+    poll_cycle(ASR, REL, REL, REL, INV(0x3001u));
+    poll_cycle(REL, ASR, REL, REL, INV(0x7777u));
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "foreign write: no BDRY");
+    CHECK_EQ(g_dev_state.last_write_addr, 0u, "foreign write: the device is not called");
+    CHECK_EQ(gm_capture_strobes(), 2, "foreign write: no CAPTURE strobe");
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+
+    /* A slow poll: BAPR and BIOXE have BOTH fallen since the last one. The
+     * address is safe in the latches (hardware took it at the BAPR edge); the
+     * data is on BD now. The address must be read out before the strobe
+     * overwrites it - and BAPR is still low here, the one case where the XOR
+     * gate clocks on the trailing edge of the strobe. */
+    gm_set_bus_bd(INV(DEV_WR_ADDR));
+    gm_set_pin(NDB_PIN_BAPR_IN, 1);                     /* BAPR falls: address latched */
+    gm_set_bus_bd(INV(0x1357u));                        /* the CPU moves on to the data */
+    gm_set_pin(NDB_PIN_BIOXE_IN, 1);                    /* BIOXE falls                  */
+    nd_bus_gpio_poll(g_active);                         /* ... and only now we poll     */
+    CHECK_EQ(g_dev_state.last_write_addr, DEV_WR_ADDR, "slow poll: the address, read before the strobe");
+    CHECK_EQ(g_dev_state.last_write_data, 0x1357u, "slow poll: the data, fetched by the strobe");
+    CHECK_EQ(gm_capture_strobes(), 3, "slow poll: exactly one latch clock from the strobe");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 0, "slow poll: BDRY asserted");
+    poll_cycle(REL, ASR, REL, REL, INV(0x1357u));       /* BAPR released, BIOXE still low */
+    CHECK_EQ(g_dev_state.last_write_data, 0x1357u, "slow poll: the write is not done twice");
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "slow poll: BDRY released");
+
+    /* A read still works after all that, with no strobe. */
+    g_dev_state.last_read_addr = 0u;
+    poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));
+    poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+    poll_cycle(REL, ASR, ASR, REL, 0xFFFFFFu);
+    CHECK_EQ(g_dev_state.last_read_addr, DEV_RD_ADDR, "read after writes: the right address");
+    CHECK_EQ(gm_output_latch(), INV(DEV_RD_DATA), "read after writes: answered");
+    CHECK_EQ(gm_capture_strobes(), 3, "read after writes: no strobe");
+    poll_cycle(REL, REL, ASR, REL, 0xFFFFFFu);
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
 
     /* ============ IDENT with NO interrupt asserted: pass, never answer ======= *
      * The device would hand out a code for level 11, but LOKI has no interrupt

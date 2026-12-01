@@ -16,8 +16,8 @@
 **     the Pico drives (dir OUT); /BD_OE_BUS enables the 74LVT245 onto BD.  **
 **   - open-drain control/INT lines: HIGH = released (float), LOW = assert. **
 **                                                                       **
-** The TEST plays the ND-bus/CPU role: set the input latches + the sampled  **
-** bus control pins, poll nd_bus_gpio, then read back what the Pico drove.  **
+** The TEST plays the ND-bus/CPU role: set BD + the sampled bus control     **
+** pins, poll nd_bus_gpio, then read back what the Pico drove.              **
 ***************************************************************************/
 #ifndef NDM_HOST_GPIO_MODEL_H
 #define NDM_HOST_GPIO_MODEL_H
@@ -36,16 +36,14 @@ void     gm_reset(void);
  * ASSERTED, 0 = released. gm_reset() leaves them all released (0). */
 void     gm_set_pin(unsigned pin, int level);
 
-/* Load the 3 input latches with the RAW 24-bit value on BD (active low, as
- * the CPU drove it). nd_bus_gpio's bd_read24() must reassemble exactly this.
- * A shortcut: it sets the latch contents directly, with no clock edge. */
-void     gm_set_input_latch(uint32_t bd_raw24);
-
 /* What is on BD0-23 at this moment (RAW, active low; 0xFFFFFF = released).
  * The input latches take THIS value when they are really clocked: on a
  * rising edge of LATCH_CLK = BAPR_IN XOR CAPTURE, i.e. when BAPR~ is asserted
  * (gm_set_pin on NDB_PIN_BAPR_IN) or when the Pico pulses the CAPTURE bit of
- * the 4th latch. Call gm_set_bus_bd BEFORE the edge. */
+ * the 4th latch. Call gm_set_bus_bd BEFORE the edge. There is no other way
+ * to load the input latches: a data word reaches the firmware only if the
+ * firmware strobes for it. nd_bus_gpio's bd_read24() must then reassemble
+ * exactly the value that was on BD at the edge. */
 void     gm_set_bus_bd(uint32_t bd_raw24);
 
 /* How many times the CAPTURE bit has clocked the input latches since
