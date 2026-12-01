@@ -8322,8 +8322,8 @@
 		)
 		(uuid "f81e667b-cc48-4ed7-8f73-7e9ae6cf28e9")
 	)
-	(global_label "LE_INT"
-		(shape bidirectional)
+	(global_label "BERROR_IN"
+		(shape input)
 		(at 157.48 93.98 0)
 		(fields_autoplaced yes)
 		(effects
@@ -8652,8 +8652,8 @@
 		)
 		(uuid "362f5ad3-2cc8-4f34-a415-e7c3e0dcf938")
 	)
-	(global_label "BERROR_IN"
-		(shape input)
+	(global_label "LE_INT"
+		(shape bidirectional)
 		(at 106.68 63.5 180)
 		(fields_autoplaced yes)
 		(effects

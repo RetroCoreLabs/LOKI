@@ -22,7 +22,7 @@ then fix whichever one is wrong.
   are sim-clock-specific — never copy a tick count between implementations.
 - **DMA read capture: latch the LAST DRIVEN bus value, do not strobe exactly at BDRY.** A
   capture one beat late reads 0 on every word.
-- **/BINT 10..13 are driven via one latched line (LE_INT = GPIO39** into a 4th 74LVC574),
+- **/BINT 10..13 are driven via one latched line (LE_INT = GPIO3; GPIO39 until 2026-12-01** into a 4th 74LVC574),
   not four direct GPIOs. Old direct-drive text in the design docs is stale. Authority:
   `src/hal/rp2350-card/nd_bus_pins.h`.
 - The IDENT decision is bounded by the **8 µs cycle**; the "100 ns window" is a soft target.

@@ -27,7 +27,7 @@ consecutive GPIOs.
   GPIO23 = BDRY_IN. This matches `src/hal/rp2350-card/nd_bus_pins.h` (one 12-bit `IN PINS, 12`
   window, GPIO12–23).
 - The board matches `nd_bus_pins.h` for every GPIO (OE_IN_0..2 = GPIO26–28, LE_OUT_0..2 = GPIO29–31,
-  BD_OE_BUS = 32, BMEM..INIDENT = 33–38, LE_INT = 39, BAPR..BREQ_OUT = 41–45, daisy OE = 46/47).
+  BD_OE_BUS = 32, BMEM..INIDENT = 33–38, BERROR_IN = 39, LE_INT = 3 (swapped 2026-12-01), BAPR..BREQ_OUT = 41–45, daisy OE = 46/47).
   The one gap: the board also uses **GPIO40 = OE_INT_n** (output enable of the interrupt latch U16),
   which is not yet defined in `nd_bus_pins.h`. Add `#define NDB_PIN_OE_INT 40u`.
 - **INT latch:** DBUS bit n = BINT(10+n), matching the firmware comment "bit n = interrupt level 10+n".
@@ -52,7 +52,8 @@ consecutive GPIOs.
 A PIO block only sees a 32-GPIO window: GPIO0–31 (default) or GPIO16–47 (GPIOBASE = 16).
 - The data path is all inside the 0–31 window: DBUS, triggers, OE_IN_0..2 and LE_OUT_0..2 =
   GPIO12–31. One PIO block can therefore read and strobe the latches.
-- BD_OE_BUS (GPIO32), LE_INT (39), OE_INT (40) and the bus control outputs (41–45) are outside that
+- LE_INT is on GPIO3 since 2026-12-01, so the same block can also write U16 (interrupt mask, CAPTURE).
+- BD_OE_BUS (GPIO32), BERROR_IN (39), OE_INT (40) and the bus control outputs (41–45) are outside that
   window. Drive them from the CPU, or from a second PIO block set to GPIOBASE = 16. The RP2350 has
   three PIO blocks, so this works. A GPIOBASE = 16 block cannot see DBUS0–3 (GPIO12–15).
 - `gpio_get_all()` returns only GPIO0–31; use `gpio_get_all64()` for 32–47.

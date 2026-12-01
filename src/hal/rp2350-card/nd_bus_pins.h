@@ -31,6 +31,24 @@
 #define NDB_PIN_READ_BASE     12u   /* base of the atomic IN PINS,12 window      */
 #define NDB_PIN_READ_COUNT    12u
 
+/* ---- PIO pin windows (RP2350B) ------------------------------------------ *
+ * One PIO block reaches only 32 pins, chosen by its GPIOBASE register, and
+ * GPIOBASE can only be 0 or 16 (RP2350 datasheet, PIO GPIOBASE). So a PIO
+ * block sees GPIO0-31 or GPIO16-47, never both ends. The pins are placed so
+ * that each job fits one window:
+ *   GPIOBASE = 0  (GPIO0-31): everything needed to capture and read a word -
+ *     DBUS 12-19, triggers 20-23, OE_IN 26-28, LE_OUT 29-31 and LE_INT 3
+ *     (U16 write = interrupt mask and the CAPTURE strobe). Address read,
+ *     strobe and data read can run in ONE state machine with no hand-over.
+ *   GPIOBASE = 16 (GPIO16-47): the handshake lines - triggers 20-23 again,
+ *     BD_OE_BUS 32, BMEM 33, BINACK 34, BMCL 35, BINPUT_IN 36, INGRANT 37,
+ *     INIDENT 38, BERROR 39, OE_INT 40, control outputs 41-45, daisy /OE 46-47.
+ * GPIO16-31 (DBUS bits 4-7, the triggers, OE_IN, LE_OUT) are in both windows.
+ * Only in the low window: DBUS bits 0-3 (GPIO12-15) and LE_INT. So a state
+ * machine that reads or writes a whole DBUS byte must use GPIOBASE = 0, and
+ * it then cannot touch GPIO32-47. This is why LE_INT and BERROR swapped pins
+ * on 2026-12-01 (LE_INT 39 -> 3, BERROR 3 -> 39). */
+
 /* Trigger sniffs (buffered by 74LVC14; active-low on the bus). Bit positions
  * are RELATIVE to the 12-bit read window (bits 8..11). */
 #define NDB_PIN_BAPR_IN       20u   /* window bit 8  - address strobe            */
@@ -92,11 +110,25 @@
  * BINT10..13 through the open-drain buffers (active low). This replaces 4 wires
  * with 1 strobe - saving 3 header pins on a pin-tight board (the Tang rig).
  * Formerly BINT10/11/12/13 = GPIO39/40/2/3 (direct drive). On LOKI rev1 GPIO2
- * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO3 reads BERROR
- * (NDB_PIN_BERROR_IN below) and GPIO40 is reused as the latch
- * output enable (NDB_PIN_OE_INT below). DBUS byte layout + rationale:
- * docs/design/PIO-BUS-ARBITER.md sec 2a. */
-#define NDB_PIN_LE_INT        39u   /* 4th latch-enable: strobe the interrupt/config mask */
+ * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO40 is reused as
+ * the latch output enable (NDB_PIN_OE_INT below) and GPIO39 reads BERROR
+ * (NDB_PIN_BERROR_IN below). DBUS byte layout + rationale:
+ * docs/design/PIO-BUS-ARBITER.md sec 2a.
+ *
+ * LE_INT is on GPIO3 (Olimex socket J2 pin 7) since 2026-12-01; it was GPIO39.
+ * Reason: the PIO window, see "PIO pin windows" above.
+ * Board facts for this pin:
+ *  - U16 (74LVC574A) captures DBUS on the RISING edge of LE_INT.
+ *  - The Olimex module has a fixed 2.2 k pull-up to 3.3 V on GPIO3 (its R17,
+ *    the I2C1_SCL position; read from Olimex's PICO2-BB48 rev A board file).
+ *    LOKI's own R10 (4.7 k to GND) is on the same net. While the RP2350 does
+ *    NOT drive the pin (reset, boot) the net therefore sits at
+ *    3.3 V x 4.7 / (4.7 + 2.2) = 2.25 V: a HIGH for U16 (VIH 2.0 V), with
+ *    little margin. R10 no longer holds the line low. OPEN: remove R10 and
+ *    idle LE_INT high - docs/design/BUS-GLUE-LOGIC.md "Pin swap".
+ *  - Driven by the RP2350 the level is always valid (low: sinks 1.5 mA
+ *    through the 2.2 k). */
+#define NDB_PIN_LE_INT         3u   /* 4th latch-enable: strobe the interrupt/config mask */
 
 /* Output enable of that 4th latch (U16 /OE, active-low) - LOKI rev1 PCB wiring.
  * Board: GPIO40 -> OE_INT_n, 10k pull-UP (R11) so the latch outputs are Hi-Z from
@@ -144,8 +176,11 @@
 
 /* ---- BERROR (bus error / bus timeout), input only (LOKI rev1) ------------ *
  * Bus BERROR~ (C connector Cb21, active low, wired-OR, terminated like the
- * other control lines) -> 74LVC14 U11 (pin 11 -> 10) -> GPIO3. So the pin is
- * ACTIVE HIGH like the other *_IN signals: 1 = bus error. LOKI never drives it.
+ * other control lines) -> 74LVC14 U11 (pin 11 -> 10) -> GPIO39 (Olimex socket
+ * J3 pin 46). So the pin is ACTIVE HIGH like the other *_IN signals:
+ * 1 = bus error. LOKI never drives it. It was on GPIO3 until 2026-12-01 and
+ * swapped places with LE_INT, so that BERROR sits in the same PIO window
+ * (GPIO16-47) as BDRY and the other handshake lines.
  * (The debug LED4/R37 and the J9 holes that used GPIO3 were removed
  * 2026-11-30; the heartbeat is the Olimex user LED on GPIO25.)
  *
@@ -164,13 +199,13 @@
  *    does in a flip-flop); a sample only at the BDRY edge can miss the pulse.
  *    On BERROR the read data are invalid / the write did not happen: abort,
  *    release the bus, report it in the emulated controller's status word, no
- *    blind retry. One PIO instruction can take it with the data and BDRY:
- *    IN PINS, 24 from GPIO12 covers GPIO12..31 and wraps to GPIO0..3.
+ *    blind retry. A PIO block with GPIOBASE = 16 sees BERROR (39) together
+ *    with BDRY (23): IN PINS, 20 from GPIO20 covers GPIO20..39 in one sample.
  *  - IOX slave: BERROR during a cycle addressed to us = we answered too
  *    slowly (must be well inside 8 us): log it.
- * The Olimex module's 2.2k pull-up on GPIO3 (its I2C1_SCL position) is
- * harmless; U11 drives the pin. See docs/design/BUS-DRIVE-REVIEW.md. */
-#define NDB_PIN_BERROR_IN     3u    /* 1 = BERROR~ asserted on the bus (bus timeout)  */
+ * GPIO39 has no pull resistor on the module or on LOKI; U11 always drives it.
+ * See docs/design/BUS-DRIVE-REVIEW.md. */
+#define NDB_PIN_BERROR_IN    39u    /* 1 = BERROR~ asserted on the bus (bus timeout)  */
 
 /* ---- Bus control outputs ------------------------------------------------- *
  * GPIO -> 74LVC14 (U12, inverting) -> gate of an N-MOSFET (Q1-Q5, DMG1012T,

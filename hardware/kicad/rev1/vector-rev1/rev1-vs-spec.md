@@ -22,7 +22,7 @@ sheet settles where: on the backplane, at both ends - BD 220/330 Ω, control 180
 |---|---|---|---|
 | Input latches BD0-23 | 74LVC574 @3V3, CLK = buffered BAPR, /OE = GPIO26/27/28 | 3 | Q -> DBUS0-7 |
 | Output latches BD0-23 | 74LVC574, CLK = LE_OUT_0/1/2 (GPIO29/30/31), /OE = GND | 3 | D <- DBUS |
-| Interrupt latch | 74LVC574, CLK = LE_INT (GPIO39) | 1 | Q0-3 -> /BINT10-13 via open-drain |
+| Interrupt latch | 74LVC574, CLK = LE_INT (GPIO3; GPIO39 until 2026-12-01) | 1 | Q0-3 -> /BINT10-13 via open-drain |
 | BD output drivers | 74LVT245, DIR = 3V3, /OE = BD_OE_BUS (GPIO32) | 3 | B -> BD0-23 |
 | Input sniff | 74LVC14 Schmitt inverter | 2 | BAPR/BIOXE/BDAP/BDRY -> GPIO20-23; BMEM/BINACK/BMCL/BINPUT/INGRANT/INIDENT -> GPIO33-38 |
 | Open-drain drive | **74LVC07** (non-inverting; SCHEMATIC-CAPTURE's 74LVC06 is stale) | 1-2 | GPIO41-45 BAPR/BDRY/BINPUT/BDAP/BREQ + 4 BINT from int latch |

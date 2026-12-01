@@ -229,7 +229,7 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 | GPIO0 | INT_BB48R (from Pi Pico W) | Input | -- | Pi Pico W signals "I have data" (when populated) |
 | GPIO1 | INT_PICO (to Pi Pico W) | Output | -- | BB48R signals "wake/command" (when populated) |
 | GPIO2 | ESP_RESET_n (LOKI rev1) | Output | -- (Olimex 2.2K pull-up) | Was /BINT 12 direct drive, freed by the LE_INT latch; rev1 uses it to reset the ESP32-S3 companion (EN via R30) |
-| GPIO3 | BERROR_IN (LOKI rev1) | Input | -- (Olimex 2.2K pull-up, driven by U11) | Was /BINT 13 direct drive; rev1 (2026-11-30): bus BERROR~ (Cb21) through 74LVC14 U11, **active high**, ~50 ns pulse on bus timeout. Firmware: `NDB_PIN_BERROR_IN`. (Debug LED4/J9 removed.) |
+| GPIO3 | LE_INT (4th latch strobe, LOKI rev1 since 2026-12-01) | Output | -- (Olimex 2.2K pull-up; LOKI R10 4.7K pull-down) | Strobes the /BINT 10..13 mask and the CAPTURE bit (on DBUS) into the 4th 74LVC574 (U16) on its rising edge. Moved here from GPIO39 so that one PIO block (GPIO0-31) reaches DBUS and this strobe. Not driven, the pin sits at 2.25 V = HIGH (open item, `BUS-GLUE-LOGIC.md` "Pin swap"). Firmware: `NDB_PIN_LE_INT`. History: /BINT 13 direct drive, then debug LED4/J9, then BERROR_IN (2026-11-30). |
 | GPIO4 | SPI0_RX (MISO from Pi Pico W) | Input | -- | Hardware SPI0 |
 | GPIO5 | SPI0_CSn (CS to Pi Pico W) | Output | -- | Hardware SPI0 |
 | GPIO6 | SPI0_SCK (clock to Pi Pico W) | Output | -- | Hardware SPI0 |
@@ -272,7 +272,7 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 | GPIO36 | /BINPUT_IN (sniff) | Input | 74LVC14 | Read directly |
 | GPIO37 | /INGRANT_IN | Input | 74LVC14 | Read directly |
 | GPIO38 | /INIDENT_IN | Input | 74LVC14 | Read directly |
-| GPIO39 | LE_INT (4th latch strobe) | Output | -- | Strobes the /BINT 10..13 mask (on DBUS) into the 4th 74LVC574 — see the DESIGN UPDATE banner above |
+| GPIO39 | BERROR_IN (LOKI rev1 since 2026-12-01) | Input | 74LVC14 (U11) | Bus BERROR~ (Cb21) through U11, **active high**, ~50 ns pulse on bus timeout. Firmware: `NDB_PIN_BERROR_IN`. Was LE_INT until 2026-12-01 (swapped with GPIO3); BERROR is now in the same PIO window (GPIO16-47) as BDRY. |
 | GPIO40 | /OE_INT (4th latch output enable, active-low) | Output | -- (10K pull-UP, R11) | Enables the interrupt latch outputs. HIGH (power-up default) = outputs Hi-Z = all /BINT released. Firmware: flush mask 0 via LE_INT, then drive LOW — see the DESIGN UPDATE banner |
 | GPIO41 | /BAPR_OUT | Output | 74LVC14 + MOSFET Q1 | Drive BAPR during DMA cycles |
 | GPIO42 | /BDRY_OUT | Output | 74LVC14 + MOSFET Q2 | Drive BDRY when responding |
@@ -290,19 +290,27 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > control lines BAPR/BDRY/BINPUT/BDAP/BREQ = GPIO → **74LVC14 (U12)** → **DMG1012T N-MOSFET (Q1-Q5)**,
 > open drain, polarity unchanged (GPIO LOW = asserted); BINT10-13 = U16 Q0-Q3 → **DMG1012T (Q6-Q9)**,
 > bit 1 = asserted (U13 removed); BD0-23 = **2× 74LVT16245B (U4 BD0-15, U5 BD16-23)**; U14 daisy chain =
-> **74AHCT125 on 5V_BUS**; INIDENT 1k + 100 pF, INGRANT 1k; **BERROR (Cb21) read on GPIO3** via U11
-> (`NDB_PIN_BERROR_IN`, active high); debug LED4/R37/J9 removed. Wherever this document names 74LVC07,
+> **74AHCT125 on 5V_BUS**; INIDENT 1k + 100 pF, INGRANT 1k; **BERROR (Cb21) read on GPIO39** via U11
+> (`NDB_PIN_BERROR_IN`, active high; on GPIO3 until 2026-12-01); debug LED4/R37/J9 removed. Wherever this document names 74LVC07,
 > 74LVC06 or 74LVC245/74LVT245 as a bus driver, read it through this banner. Numbers, datasheets and
 > sources: `docs/design/BUS-DRIVE-REVIEW.md`. The PCB is not yet updated to this schematic.
+>
+> **⚠ DESIGN UPDATE 2026-12-01 — LE_INT and BERROR swapped pins (LOKI rev1 schematic).**
+> **LE_INT = GPIO3** (was GPIO39), **BERROR_IN = GPIO39** (was GPIO3). Reason: a PIO block reaches
+> GPIO0-31 or GPIO16-47 only; with LE_INT on GPIO3 one block does address read, U16 write/strobe and
+> data read, and BERROR sits with BDRY and the other handshake lines. Open item: the Olimex module's
+> 2.2 kΩ pull-up on GPIO3 against R10. Details: `docs/design/BUS-GLUE-LOGIC.md` "Pin swap". Wherever
+> this document says LE_INT = GPIO39 or BERROR on GPIO3, read it through this banner.
 >
 > **⚠ DESIGN UPDATE — /BINT drive is LATCHED via LE_INT (2026-07-28, commit 1894caa).**
 > **Superseded:** the direct-drive scheme (/BINT 10/11/12/13 each on their own GPIO — 39/40/2/3 —
 > through 74LVC07 open-drain). **Current design:** the four levels are LATCHED. The firmware
 > (`nd_bus_gpio_set_int()`) keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared
-> **DBUS**, and pulses **LE_INT = GPIO39** to capture it into a **4th 74LVC574**, whose outputs
+> **DBUS**, and pulses **LE_INT** (GPIO39 then; **GPIO3 since 2026-12-01**) to capture it into a **4th 74LVC574**, whose outputs
 > drive /BINT 10..13 through the open-drain buffers. This matches `PIO-BUS-ARBITER.md` §2a and
 > the Tang rig (`nd120_tang20k_rig.cst`, `i_le_int` on Pico GPIO39), and **frees GPIO2/3** for
-> other use. Firmware authority: `src/hal/rp2350-card/nd_bus_pins.h` (`NDB_PIN_LE_INT=39`);
+> other use. Firmware authority: `src/hal/rp2350-card/nd_bus_pins.h` (`NDB_PIN_LE_INT`, now 3; the
+> rig's LE_INT wire has to follow it from Pico GPIO39 to GPIO3);
 > bus behaviour: `BUS-SCENARIOS.md` §6. **We are still in the design phase — no PCB has been
 > fabricated — so the direct-drive pin entries below are stale and should be read through this
 > banner** (they are being migrated to the LE_INT design; the pin-count freeing of GPIO2/3 is
@@ -323,7 +331,7 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > `hardware/kicad/rev1/vector-rev1/CONNECTOR-CONVENTIONS.md` and `J_LA-LOGIC-ANALYZER.md`):
 > - **J6 UART** (PicoBlade 4-pin, CYD "P1" convention) and **J7 Qwiic** (I²C) on the ESP32-S3 companion.
 > - **J8 J_LA**: shrouded 2×10 logic-analyzer header with 16 ND-bus control signals (optional fit).
-> - ~~**J9** (DNP holes, 2.54 mm): GND / GPIO3 / +3V3, with **LED4** on GPIO3~~ - removed 2026-11-30; GPIO3 now reads BERROR.
+> - ~~**J9** (DNP holes, 2.54 mm): GND / GPIO3 / +3V3, with **LED4** on GPIO3~~ - removed 2026-11-30; GPIO3 is LE_INT since 2026-12-01 (BERROR is on GPIO39).
 > - **J10 "ESP32 DEBUG"** = **debug breakout only** (DNP 2×6 2.54 mm holes between the ESP32 and the bus
 >   connector, ~6 mm above the bottom edge): 1–6 = IO1 IO2 IO4 IO5 GND 3V3, 7–12 = IO6 IO9 IO3 IO14 GND 3V3 (Pmod order),
 >   powered from the S3 mini's own 3.3 V (ESP_3V3). 3.3 V only. In the crate the C connector is at the
@@ -366,11 +374,12 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 | Latch control outputs (3 OE + 3 LE) | 6 | GPIO26-31 |
 | /BD_OE_BUS master enable | 1 | GPIO32 |
 | Other input sniffs (BMEM, BINACK, BMCL, BINPUT, INGRANT, INIDENT) | 6 | GPIO33-38 |
-| LE_INT + /OE_INT (/BINT 10..13 latch strobe + output enable) | 2 | GPIO39-40 |
+| LE_INT + /OE_INT (/BINT 10..13 latch strobe + output enable) | 2 | GPIO3, GPIO40 |
+| BERROR_IN (bus error, input) | 1 | GPIO39 |
 | Bus output drives (BAPR, BDRY, BINPUT, BDAP, BREQ) | 5 | GPIO41-45 |
 | Daisy chain control | 2 | GPIO46-47 |
 | Pi Pico W SPI + INTs (when populated) | 6 | GPIO0-1, 4-7 |
-| ~~/BINT 12 + /BINT 13~~ *(freed by LE_INT latch)* | 0 | GPIO2-3 free |
+| ESP_RESET_n (LOKI rev1; was /BINT 12) | 1 | GPIO2 |
 | **Subtotal used** | **42** | |
 | Board reserved (PSRAM, SD, LED) | 6 | GPIO8-11, 24-25 |
 | **Total** | **48** | |
@@ -713,7 +722,7 @@ These pins are exposed via the **pUEXT and Qwiic connectors on the BB48R module 
 | Pins | Locked-in use | Notes |
 |------|---------------|-------|
 | GPIO0, 1 | **Pi Zero handshake INT pair** (`INT_BB48R`, `INT_FROM_ZERO`) | Optional Pi Zero only -- if no Pi Zero is fitted these are spare |
-| GPIO2, 3 | Were /BINT 12, /BINT 13 direct drive, freed by the LE_INT latch. **LOKI rev1:** GPIO2 = ESP_RESET_n (ESP32-S3 EN), GPIO3 = BERROR_IN (`NDB_PIN_BERROR_IN`, from U11, active high) | The 2.2 kΩ I2C pull-ups on these pins remain (Qwiic/pUEXT): GPIO2 idles HIGH = ESP running; GPIO3 is driven by U11 (low = no bus error) |
+| GPIO2, 3 | Were /BINT 12, /BINT 13 direct drive, freed by the LE_INT latch. **LOKI rev1:** GPIO2 = ESP_RESET_n (ESP32-S3 EN), GPIO3 = LE_INT (`NDB_PIN_LE_INT`, since 2026-12-01; BERROR_IN moved to GPIO39) | The 2.2 kΩ I2C pull-ups on these pins remain (Qwiic/pUEXT): GPIO2 idles HIGH = ESP running; GPIO3 = LE_INT idles HIGH (2.25 V against R10) while the RP2350 does not drive it |
 | GPIO4, 5, 6, 7 | **SPI0 to Pi Zero** (MISO, CS, SCK, MOSI -- straight wiring) | Optional Pi Zero only. If no Pi Zero, these are spare |
 
 When **Pi Zero is not populated**, GPIO0-1 and GPIO4-7 (6 pins) are spare. The pUEXT/Qwiic connectors on the module remain physically accessible -- you can plug a sensor or debug board straight onto the BB48R while it sits in the controller card socket.
@@ -4454,10 +4463,10 @@ Each /BINT level gets its own dedicated GPIO. There is no shift-register or latc
 
 | Signal | GPIO | Bank | Buffer |
 |--------|------|------|--------|
-| LE_INT (strobes /BINT 10..13 mask into 4th 74LVC574) | GPIO39 | HIGH | -- |
+| LE_INT (strobes /BINT 10..13 mask into 4th 74LVC574) | GPIO3 (was GPIO39 until 2026-12-01) | LOW | -- |
 | /OE_INT (4th latch output enable, active-low, 10K pull-up) | GPIO40 | HIGH | -- |
 | /BINT 10..13 bus drive | *(from latch)* | -- | N-MOSFETs Q6-Q9, open drain (was 74LVC06 U13; gates fed by the 74LVC574 latch, not GPIO) |
-| *(GPIO2/3 freed by the LE_INT latch)* | GPIO2, 3 | -- | -- |
+| *(GPIO2 freed by the LE_INT latch; rev1 uses it for ESP_RESET_n)* | GPIO2 | -- | -- |
 
 **Cost**: 4 GPIO pins, 4 channels of one shared 74LVC07 (the same chip drives /BAPR_OUT, /BDRY_OUT, /BINPUT_OUT, /BDAP_OUT, /BREQ_OUT for the bidirectional control signals -- one 74LVC07 has 6 channels, so we use one full chip plus partial of a second).
 
@@ -5158,7 +5167,7 @@ For signals like /BREQ, /BDRY drive, /BINPUT drive, /BDAP drive, the 74LVC07 inp
 | MCU GPIO | Pull | Default State |
 |----------|------|---------------|
 | /BREQ drive | **Pull-UP to 3.3V** (10K) | HIGH = 74LVC07 OFF = bus line released |
-| LE_INT (GPIO39) | **Pull-DOWN to GND** (4.7K, RP2350-E9) | LOW = no latch capture |
+| LE_INT (GPIO3 since 2026-12-01) | R10 4.7K to GND **against the Olimex module's 2.2K pull-up** | 2.25 V = HIGH while not driven. The pull-down no longer holds it low: open item, `BUS-GLUE-LOGIC.md` "Pin swap" |
 | /OE_INT (GPIO40) | **Pull-UP to 3.3V** (10K, R11) | HIGH = latch outputs Hi-Z -> Q pull-downs -> 74LVC06 OFF -> all /BINT released |
 | /BDRY drive | **Pull-UP to 3.3V** (10K) | Same -- not asserting BDRY |
 | /BINPUT drive | **Pull-UP to 3.3V** (10K) | Same |
@@ -5376,7 +5385,7 @@ In practice with Pi Zero as master:
 | GPIO0 | INT_BB48R (output to Pi Zero) | Pi Zero polls or interrupts on this |
 | GPIO1 | INT_PICO_ZERO (input from Pi Zero) | Optional |
 | GPIO2 | *(free — was /BINT 12 direct drive; now via LE_INT latch)* | Available |
-| GPIO3 | *(free — was /BINT 13 direct drive; now via LE_INT latch)* | Available |
+| GPIO3 | LE_INT (LOKI rev1 since 2026-12-01; was /BINT 13 direct drive) | Not available |
 | GPIO4 | SPI0 MISO | Slave data out |
 | GPIO5 | SPI0 CSn | Slave CS in |
 | GPIO6 | SPI0 SCK | Slave clock in |
@@ -6270,7 +6279,7 @@ Most of the V1 critical questions have been resolved (see "Resolved decisions" b
 | MCU module | Olimex RP2350-PICO2-BB48R | "Selected Hardware Module" section |
 | BD bus interface architecture | Design 2: 8-bit shared MCU↔latch bus, PIO-driven | "BD 0-23 Bus Interface Architecture" |
 | Trigger detection | PIO sample-on-change with mask compare (no external NOR) | "PIO Architecture" |
-| /BINT 10-13 drive | 4-bit mask on DBUS latched by LE_INT (GPIO39) into a 4th 74LVC574 (output enable /OE_INT = GPIO40, 10K pull-up) → 74LVC06 inverting open-drain; frees GPIO2, 3 | Pin Allocation Summary + DESIGN UPDATE banner |
+| /BINT 10-13 drive | 4-bit mask on DBUS latched by LE_INT (GPIO3; GPIO39 until 2026-12-01) into a 4th 74LVC574 (output enable /OE_INT = GPIO40, 10K pull-up) → 74LVC06 inverting open-drain; frees GPIO2, 3 | Pin Allocation Summary + DESIGN UPDATE banner |
 | IDENT/GRANT pass-through | 74LVC125 quad 3-state buffer, hardware default pass + PIO override | "IDENT/GRANT Daisy-Chain Pass-Through Chip" |
 | Level shifters | 74LVC574 (input latches), 74LVT245 (output drivers), 74LVC14 (input sniff buffers), 74LVC07 (open-drain outputs) | "Design 2 Detailed Implementation" |
 | SD card | Use the on-board BB48R microSD slot via SPI1 (already wired GPIO9-11/24) | "SD Card Support" |
@@ -6321,7 +6330,7 @@ LOW BANK (GPIO0-31) -- Time-critical bus interface:
 
   Bus interrupts (LATCHED via LE_INT - see DESIGN UPDATE banner):
   GPIO2      -> (free)            (was /BINT 12 direct drive)
-  GPIO3      -> (free)            (was /BINT 13 direct drive)
+  GPIO3      -> LE_INT            (strobe /BINT 10..13 mask + CAPTURE on DBUS into 4th 74LVC574; was GPIO39)
 
   SPI0 to Pi Zero (optional, also pUEXT-compatible):
   GPIO4      -> SPI0_RX  / MISO   (Pi Zero SPI master mode)
@@ -6357,8 +6366,8 @@ HIGH BANK (GPIO32-47) -- Slower signals, no PIO timing constraint:
   GPIO37     -> /INGRANT_IN       (daisy chain in)
   GPIO38     -> /INIDENT_IN       (daisy chain in)
 
-  Bus interrupt latch strobe:
-  GPIO39     -> LE_INT             (strobe /BINT 10..13 mask on DBUS into 4th 74LVC574)
+  Bus error + interrupt latch enable:
+  GPIO39     -> BERROR_IN          (74LVC14 buffered, active high; LE_INT moved to GPIO3 2026-12-01)
   GPIO40     -> /OE_INT            (output enable of the interrupt latch, active-low; HIGH = all /BINT released)
 
   Bus output drives (74LVC07 open-drain, except where noted):

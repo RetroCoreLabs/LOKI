@@ -63,7 +63,7 @@
 > `BUS-DRIVE-REVIEW.md`): BD drivers are **2× 74LVT16245B** (U4 = BD0-15, U5 = BD16-23; no U6); the control
 > lines are driven by **N-MOSFETs Q1-Q5** (DMG1012T) with **U12 = 74LVC14** as gate driver (GPIO LOW = asserted),
 > BINT10-13 by **Q6-Q9** from the U16 latch (**no U13**); **U14 = 74AHCT125 on 5V_BUS**; INIDENT/INGRANT 1k
-> pull-ups (R43, R44) + 100 pF (C28); BERROR (Cb21) → U11 → GPIO3. The schematic is the authority.
+> pull-ups (R43, R44) + 100 pF (C28); BERROR (Cb21) → U11 → GPIO39 (GPIO3 until 2026-12-01). The schematic is the authority.
 
 ## Reference Designator Allocation
 
@@ -313,7 +313,7 @@ The BB48R is a daughterboard. It plugs into **two female sockets** on the contro
 > fabricated yet (design phase). The /BINT 10/11/12/13 rows in this capture (GPIO39/40 below,
 > GPIO2/3 above) show the **superseded direct-drive** scheme (each level open-drain through
 > U8/U9). **Current design:** the 4 levels are LATCHED — a 4-bit mask is written onto DBUS and
-> strobed by **LE_INT = GPIO39** into a 4th 74LVC574 that drives /BINT 10..13 through the
+> strobed by **LE_INT** (GPIO39 then; GPIO3 since 2026-12-01) into a 4th 74LVC574 that drives /BINT 10..13 through the
 > open-drain buffers, freeing GPIO40/2/3. Firmware authority `src/hal/rp2350-card/nd_bus_pins.h`;
 > behaviour in `BUS-SCENARIOS.md` §6; rationale + pin-map in `CONTROLLER-DESIGN.md` (matching
 > DESIGN UPDATE banner). The schematic capture must add the 4th latch + LE_INT strobe.

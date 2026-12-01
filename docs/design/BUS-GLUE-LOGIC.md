@@ -86,6 +86,40 @@ RP2350 pins leave reset with an internal pull-down of at least 36 kΩ. Against i
 gives 3.3 V × 36/46 = 2.58 V, only 0.58 V above the 2.0 V threshold of the enables. With 4.7 k it is
 3.3 V × 36/40.7 = 2.92 V. Changed: R3 (BD driver enable) and R7–R9 (input latch enables).
 
+### Pin swap: LE_INT and BERROR (2026-12-01)
+
+A PIO block reaches 32 pins: GPIO0–31 or GPIO16–47 (its GPIOBASE register can only be 0 or 16).
+Reading a data word needs DBUS, the latch enables and a write to U16 (`CAP_STROBE`) from one state
+machine, and U16's clock `LE_INT` was on GPIO39, outside the window that holds DBUS. So the two
+signals swapped pins:
+
+| Signal | Was | Now | Olimex socket |
+|---|---|---|---|
+| `LE_INT` (clock of U16) | GPIO39 | **GPIO3** | J2 pin 7 |
+| `BERROR_IN` (from U11) | GPIO3 | **GPIO39** | J3 pin 46 |
+
+| PIO window | Reaches |
+|---|---|
+| GPIO0–31 | DBUS (12–19), triggers (20–23), OE_IN (26–28), LE_OUT (29–31), LE_INT (3): address read, U16 write and strobe, data read — one state machine |
+| GPIO16–47 | Triggers (20–23), BD_OE_BUS (32), BMEM, BINACK, BMCL, BINPUT, INGRANT, INIDENT (33–38), BERROR (39), OE_INT (40), control outputs (41–45), chain enables (46–47) |
+
+GPIO16–31 are in both windows. DBUS bits 0–3 (GPIO12–15) and LE_INT are only in the low one.
+
+**Open: R10.** The Olimex module has a fixed 2.2 kΩ pull-up to 3.3 V on GPIO3 (its R17, the I2C1_SCL
+position; read from Olimex's PICO2-BB48 rev A board file). LOKI's R10 (4.7 kΩ to GND) was meant to
+hold `LE_INT` low while the RP2350 is in reset. Against the pull-up it cannot: the level with the pin
+not driven is 3.3 V × 4.7/6.9 = 2.25 V, a HIGH for U16 (threshold 2.0 V) with 0.25 V of margin.
+While the RP2350 drives the pin, the level is always valid.
+
+What this changes: when the RP2350 resets, `LE_INT` goes from low to high and U16 clocks once,
+taking whatever is on DBUS. R11 switches U16's outputs off at the same moment, but more slowly
+(10 kΩ against about 1.5 kΩ), so BINT10–13 and `CAP_STROBE` can show that byte for some tens of
+nanoseconds (estimated, not measured). On GPIO39 there was no such edge.
+
+Proposed, not done: remove R10 and have firmware idle `LE_INT` HIGH and clock U16 with a low pulse
+(the rising edge at the end of the pulse captures). The pin then rests at 3.3 V in reset and a reset
+makes no edge.
+
 ## What firmware does, and what it costs
 
 | Finding | Firmware solution | Risk that remains |
@@ -119,7 +153,7 @@ are done (commit 040b748). Open: (c) BINPUT~ on IDENT, (f) clear the interrupt e
 | Memory answers | BDRY~ in — wait for it, with no time limit other than the CPU's timeout. BMEM~ and INGRANT~ go away at this edge; that is normal | U10 |
 | Read data | BD0–15 in, taken after BDRY~ falls | U1–U3, clocked by `CAP_STROBE` **(new)** |
 | End | Release BDAP~, then wait for BDRY~ to rise | Q4, U10 |
-| Failed cycle | BERROR~ in | U11 → GPIO3 |
+| Failed cycle | BERROR~ in | U11 → GPIO39 |
 
 ## Not built: the full hardware version
 

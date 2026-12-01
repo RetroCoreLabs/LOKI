@@ -344,7 +344,7 @@ and reports changes; the level→bus drive is `nd_bus_gpio_set_int()`.
 
 **The four levels are NOT dedicated GPIO** (changed 2026-07-28, commit 1894caa): the backend
 keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared **DBUS**, and pulses
-**LE_INT** (GPIO39) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
+**LE_INT** (GPIO3 on LOKI rev1; GPIO39 until 2026-12-01) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
 through the open-drain buffers. Each flush drives DBUS then returns it to input so it cannot
 fight a later read / BD-drive. This matches the latched-interrupt design in
 `docs/design/PIO-BUS-ARBITER.md` §2a and the Tang rig (and frees GPIO40/2/3, formerly the
@@ -352,7 +352,7 @@ dedicated BINT pins).
 
 Source: `nd_busloop.c:222-235` (`nd_devices_int_bits()`, change detection; the level→sum/level
 map is now `nd_intmap_sum`/`nd_intmap_lowest_level`), `nd_bus_gpio.c:107-140`
-(`nd_bus_gpio_set_int` + `int_latch_flush`), `nd_bus_pins.h` (`NDB_PIN_LE_INT=39`; the mask
+(`nd_bus_gpio_set_int` + `int_latch_flush`), `nd_bus_pins.h` (`NDB_PIN_LE_INT=3`; the mask
 rides DBUS, assert = set mask bit then flush).
 
 ```mermaid

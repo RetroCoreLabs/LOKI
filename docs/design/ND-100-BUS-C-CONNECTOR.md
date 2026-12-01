@@ -1240,7 +1240,7 @@ missing answer is also reported inside the CPU as an internal interrupt on **lev
 >   BDRY~ (ND's 3207 presets a 74LS74 status flip-flop from BERROR~ during its own DMA cycle,
 >   cleared by software). On BERROR~ the read data are invalid / the write did not happen:
 >   abort, release the bus, report the error in the controller status, no blind retry.
-> - LOKI reads BERROR~ on GPIO3 through a 74LVC14 (`NDB_PIN_BERROR_IN`, active high) and never
+> - LOKI reads BERROR~ on GPIO39 through a 74LVC14 (`NDB_PIN_BERROR_IN`, active high) and never
 >   drives it. See `docs/design/BUS-DRIVE-REVIEW.md`.
 
 #### CPU Allocation Request (BUSRQ)

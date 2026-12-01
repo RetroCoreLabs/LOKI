@@ -113,7 +113,7 @@ has to follow whichever is chosen. Open question, not decided here.
 
 BERROR~ is not on the rig. Possible wire: Tang ball 85 (the only spare apart from 80; it is
 the SD slot's DAT1, which the CPU top does not use - its SD reader is 1-bit - and which has
-a 10 k pull-up on the Tang board) to Pico GPIO3 (the card's `NDB_PIN_BERROR_IN`). What an
+a 10 k pull-up on the Tang board) to Pico GPIO39 (the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3). What an
 inserted SD card does on DAT1 in 1-bit mode is not checked. Needs a `wiredef.json` entry in
 nd-120 and the same polarity decision as the other `_IN` pins.
 - **2–3 GND jumpers** between the boards (mandatory common return).

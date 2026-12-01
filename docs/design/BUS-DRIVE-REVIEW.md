@@ -29,12 +29,13 @@ The rev1 schematic as reviewed could not meet this: 74LVC07A/06A/245A are rated 
 | 1 | Q1-Q5 (new), U12 | U12 74LVC07A driving BAPR, BDRY, BINPUT, BDAP, BREQ | U12 = **74LVC14A** (C6065, same pinout and footprint) driving the gates of 5 × **DMG1012T-7** N-MOSFETs (C20512, drain to the bus line, source to GND), 100 kΩ gate pull-down each (R38-R42, C25803) | 49-56 mA per line; LVC07A cannot |
 | 2 | Q6-Q9 (new), U13 | U13 74LVC06A driving BINT10-13 from U16 Q0-Q3 | U16 Q0-Q3 drive 4 × **DMG1012T-7** gates directly; R17-R20 (10 k) are the gate pull-downs; **U13 removed** | as 1 |
 | 3 | U4, U5 (U6 removed) | 3 × 74LVC245A (SOIC-20W) driving BD0-23 | 2 × **Nexperia 74LVT16245BDGG,118** (C458772, TSSOP-48): U4 = BD0-15, U5 = BD16-23 (second half disabled, its pins tied to GND) | 38 mA per line; octal parts have one GND pin |
-| 4 | U11 gate 5 | spare (input to GND) | **BERROR~** (J1 Cb21) → U11 pin 11 → pin 10 → **GPIO3** (`BERROR_IN`, active high) | firmware must see bus timeouts during DMA |
-| 5 | LED4, R37, J9 | debug LED and 3 debug holes on GPIO3 | **removed**; heartbeat is the Olimex user LED on GPIO25 | GPIO3 is needed for BERROR |
+| 4 | U11 gate 5 | spare (input to GND) | **BERROR~** (J1 Cb21) → U11 pin 11 → pin 10 → **GPIO39** (`BERROR_IN`, active high; on GPIO3 until 2026-12-01) | firmware must see bus timeouts during DMA |
+| 5 | LED4, R37, J9 | debug LED and 3 debug holes on GPIO3 | **removed**; heartbeat is the Olimex user LED on GPIO25 | GPIO3 was needed for BERROR (now LE_INT) |
 | 6 | U14 | 74LVC125A on +3V3 | **SN74AHCT125DR** (C155176) on **5V_BUS**, same pinout; its decoupling capacitor moves to 5V_BUS | R23/R24 and a downstream card's pull-up fed current into +3V3 |
 | 7 | R43, R44, C28 (new) | INIDENT/INGRANT with nothing on them | INIDENT: 1 kΩ to 5V_BUS + 100 pF to GND (as the 3207: R5, C27). INGRANT: 1 kΩ to 5V_BUS only | defined level, as ND's 3207 |
 
-Firmware pin map: GPIO3 changes from `NDB_PIN_DBG_LED` to `NDB_PIN_BERROR_IN`. Nothing else in
+Firmware pin map: GPIO3 changes from `NDB_PIN_DBG_LED` to `NDB_PIN_BERROR_IN` (2026-12-01:
+`NDB_PIN_BERROR_IN` moved to GPIO39 and `NDB_PIN_LE_INT` to GPIO3, see `BUS-GLUE-LOGIC.md` "Pin swap"). Nothing else in
 the firmware's pin use or polarity changes: GPIO low still asserts BAPR/BDRY/BINPUT/BDAP/BREQ (the
 74LVC14A inverts, the MOSFET inverts again), and a 1 in the BINT mask still asserts the line.
 
@@ -90,7 +91,7 @@ at duty ≤ 50 % and f ≥ 1 kHz.** 8 GND pins for 16 outputs.
 ## 4-5. BERROR~
 
 BERROR~ (Cb21) is active low, wired-OR, terminated like the other control lines (rests at 3.4 V).
-LOKI only reads it: J1 Cb21 → 74LVC14A U11 (gate 5, pin 11 → 10) → GPIO3, so `BERROR_IN` is
+LOKI only reads it: J1 Cb21 → 74LVC14A U11 (gate 5, pin 11 → 10) → GPIO39, so `BERROR_IN` is
 **active high** like the other `_IN` signals.
 
 What drives it (ND-120 CPU 3202D, chip 3A, sheet 7, and the nd-120 Verilog - see the facts below):
@@ -168,7 +169,7 @@ be TI SN74LV14A (Ioff ≤ 5 µA at 0-5.5 V) at the cost of VT+ up to 2.31 V at 3
 - U4-U6 (3 × SOIC-20W) → U4, U5 (2 × TSSOP-48, 0.5 mm pitch): new placement and re-route of the
   BD driver area.
 - 9 × SOT-523 MOSFETs near J1, 5 × 100 k, 2 × 1 k, 1 × 100 pF; U13, LED4, R37, J9 removed;
-  BERROR route J1 Cb21 → U11 → GPIO3; U14 and one capacitor move to 5V_BUS.
+  BERROR route J1 Cb21 → U11 → GPIO39 (GPIO3 until 2026-12-01); U14 and one capacitor move to 5V_BUS.
 - The gerbers, placement file and BOM in `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`
   describe the board **before** this change until the board is redone.
 

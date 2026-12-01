@@ -6,7 +6,7 @@ the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 > **⚠ Do not order from these files yet (2026-11-30).** The schematic has changed after the board below was
 > made: the bus drivers were too weak for the backplane's termination and were replaced (control lines and
 > BINT10-13 by N-MOSFETs Q1-Q9, BD0-23 by two 74LVT16245B, U14 by a 74AHCT125 on 5V_BUS), BERROR is now read
-> on GPIO3, and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, placement file and BOM in this folder are
+> on GPIO39 (LE_INT moved to GPIO3), and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, placement file and BOM in this folder are
 > from **before** that change and must be redone. Details: `docs/design/BUS-DRIVE-REVIEW.md`.
 
 | Document | What it is |
