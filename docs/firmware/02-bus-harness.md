@@ -97,6 +97,15 @@ DMA master in `nd_bus_master.c`. **UNVALIDATED against real hardware** — defau
 off; only the physical input-latch capture timing remains `TODO(hw)`. Host-tested
 over a latch model (see chapter 7).
 
+### The PIO backend (`src/bus/nd_bus_engine.pio`, `src/bus/nd_bus_pio.c`, `NDM_BUS_PIO`)
+
+The same job with everything that has to be on time done by PIO programs: the whole
+DMA cycle, the answers to IOX and IDENT, the two daisy chains. C (`nd_bus_pio.c`)
+only decides and queues, using the same `nd_bus_slave.c` and `nd_bus_ident_gate.c`.
+The backend meant for a real ND-100; the polled one above is too slow for its 8 µs
+bus timer. Simulated on the host (`host_pio_bus`), **not run on hardware**. Design,
+numbers and open points: `docs/design/PIO-BUS-ENGINE.md`.
+
 ## 2.3 Device dispatch (the real NDDeviceCore API)
 
 `dispatch(bus_cycle) -> bus_response`, a thin LINQ-free switch over a registered

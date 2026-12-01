@@ -141,7 +141,8 @@ which selects whole **source sets** — `#ifdef` is reserved for small tweaks on
 | `NDM_ENABLE_DOS` | ON | `dos` shell (requires FAT) |
 | `NDM_ENABLE_DEBUG` | ON | bus debug logger + core1→core0 event queue |
 | `NDM_ENABLE_BUSSIM` | ON | virtual bus harness: inject cycles → real cores, **no pins** |
-| `NDM_ENABLE_BUSGPIO` | OFF | Phase E real-pins backend — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM) |
+| `NDM_ENABLE_BUSGPIO` | OFF | Phase E real-pins backend, polled — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM). For the slow Tang rig |
+| `NDM_BUS_PIO` | OFF | real-pins backend through the PIO bus engine — **simulated only, UNVALIDATED on hardware** (requires BUSSIM; an alternative to BUSGPIO). See `docs/design/PIO-BUS-ENGINE.md` |
 | `NDM_ENABLE_NDFS` | ON | embed `norskdata-ndfs`: `ndfs <file>` (requires FAT) |
 | `NDM_DBG_RING_LEN` | 512 | debug event ring depth (power of two) |
 

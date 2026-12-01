@@ -16,8 +16,12 @@
 **  - version 1 additions used here: IRQ flags of the previous / next      **
 **    block in the ring, MOV PINDIRS, IN_COUNT masking;                    **
 **  - 4-word TX and RX FIFOs, wrap, the input synchroniser.                **
+**  - OUT EXEC (an instruction taken from the data stream runs in the next **
+**    cycle), autopull (an OUT on an empty shift register refills it and   **
+**    waits one cycle), the TX FIFO joined to 8 words, MOV from STATUS     **
+**    with an IRQ flag as its source.                                      **
 ** NOT modelled: clock dividers (everything runs at the system clock),     **
-** autopush/autopull, FIFO joining, EXEC, OUT/MOV to PC, MOV STATUS, the   **
+** autopush, OUT/MOV to PC, MOV EXEC, STATUS from a FIFO level, the        **
 ** relative IRQ index, WAIT JMPPIN. A program that uses one of these       **
 ** stops the simulation with an error - it never silently does nothing.    **
 **                                                                       **
@@ -38,7 +42,8 @@
 
 #define PIO_SIM_BLOCKS   3
 #define PIO_SIM_SMS      4
-#define PIO_SIM_FIFO     4
+#define PIO_SIM_FIFO     4            /* 8 for a joined TX FIFO */
+#define PIO_SIM_FIFO_MAX 8
 #define PIO_SIM_NGPIO    48
 
 typedef struct
@@ -59,6 +64,10 @@ typedef struct
     unsigned in_base,  in_count;   /* in_count 0 = no masking (32) */
     unsigned jmp_pin;
     bool     in_shift_right;       /* out shift is always right here */
+    bool     autopull;             /* OSR refilled from the TX FIFO after 32 bits   */
+    bool     fjoin_tx;             /* TX FIFO 8 words deep, no RX FIFO              */
+    bool     status_irq;           /* MOV x, STATUS = all ones if an IRQ flag is set */
+    unsigned status_n;             /* which: 0-7 this block, +8 previous, +16 next   */
 
     /* state */
     bool     enabled;
@@ -67,10 +76,13 @@ typedef struct
     unsigned delay_left;
     bool     stalled;              /* the current instruction is waiting */
     bool     irq_wait_pending;
+    unsigned osr_count;            /* bits shifted out of the OSR; 32 = empty        */
+    bool     exec_pending;         /* an OUT EXEC instruction runs next              */
+    unsigned exec_instr;
 
-    uint32_t tx[PIO_SIM_FIFO];
+    uint32_t tx[PIO_SIM_FIFO_MAX];
     unsigned tx_n;
-    uint32_t rx[PIO_SIM_FIFO];
+    uint32_t rx[PIO_SIM_FIFO_MAX];
     unsigned rx_n;
 
     uint64_t executed;             /* instructions completed, for tests */
@@ -114,6 +126,10 @@ void pio_sim_claim_gpio(pio_sim *sim, unsigned gpio, unsigned block);
 /* Set pin levels / directions as C would before starting the state machines
  * (pio_sm_set_pins_with_mask / pio_sm_set_pindirs_with_mask). */
 void pio_sim_preset_pin(pio_sim *sim, unsigned block, unsigned gpio, bool level, bool is_output);
+
+/* Load a state machine's X register, as C does with pio_sm_exec (put a word,
+ * execute "pull", execute "mov x, osr") while it waits. */
+void pio_sim_sm_set_x(pio_sim *sim, unsigned block, unsigned sm, uint32_t value);
 
 bool pio_sim_tx_put(pio_sim *sim, unsigned block, unsigned sm, uint32_t word);
 bool pio_sim_rx_get(pio_sim *sim, unsigned block, unsigned sm, uint32_t *word);

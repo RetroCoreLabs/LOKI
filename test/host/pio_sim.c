@@ -40,6 +40,8 @@ void pio_sim_sm_start(pio_sim *sim, unsigned block, unsigned sm)
     m->delay_left = 0u;
     m->stalled = false;
     m->irq_wait_pending = false;
+    m->osr_count = 32u;
+    m->exec_pending = false;
     m->tx_n = m->rx_n = 0u;
     m->executed = 0u;
     m->enabled = true;
@@ -59,11 +61,16 @@ void pio_sim_preset_pin(pio_sim *sim, unsigned block, unsigned gpio, bool level,
     b->pin_dir   = is_output ? (b->pin_dir   | bit) : (b->pin_dir   & ~bit);
 }
 
+void pio_sim_sm_set_x(pio_sim *sim, unsigned block, unsigned sm, uint32_t value)
+{
+    sim->blk[block].sm[sm].x = value;
+}
+
 bool pio_sim_tx_put(pio_sim *sim, unsigned block, unsigned sm, uint32_t word)
 {
     pio_sim_sm *m = &sim->blk[block].sm[sm];
 
-    if (m->tx_n >= PIO_SIM_FIFO)
+    if (m->tx_n >= (m->fjoin_tx ? PIO_SIM_FIFO_MAX : PIO_SIM_FIFO))
         return false;
     m->tx[m->tx_n++] = word;
     return true;
@@ -179,6 +186,20 @@ static pio_sim_block *irq_target(pio_sim *sim, unsigned block, unsigned mode, bo
     }
 }
 
+/* Autopull: the next word from the TX FIFO into the OSR, if there is one. */
+static void autopull_refill(pio_sim_sm *m)
+{
+    unsigned i;
+
+    if (m->tx_n == 0u)
+        return;
+    m->osr = m->tx[0];
+    for (i = 1u; i < m->tx_n; i++)
+        m->tx[i - 1u] = m->tx[i];
+    m->tx_n--;
+    m->osr_count = 0u;
+}
+
 /* ---- one instruction ------------------------------------------------------ */
 
 static void step_sm(pio_sim *sim, unsigned block, unsigned index)
@@ -187,6 +208,8 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
     pio_sim_sm    *m = &b->sm[index];
     unsigned instr, opcode, field, delay_bits, delay, arg;
     bool     advance = true, jumped = false;
+    const bool from_exec = m->exec_pending;
+    bool     new_exec = false;
     unsigned target = 0u;
 
     if (!m->enabled || sim->error != NULL)
@@ -197,7 +220,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         return;
     }
 
-    instr  = m->prog[m->pc];
+    instr  = from_exec ? m->exec_instr : m->prog[m->pc];
     opcode = instr >> 13;
     field  = (instr >> 8) & 0x1Fu;
     arg    = instr & 0xFFu;
@@ -296,8 +319,19 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         uint32_t data;
 
         if (n == 0u) n = 32u;
+        if (m->autopull && m->osr_count >= 32u)
+        {
+            /* An OUT on an empty OSR: refill if the FIFO has a word, and
+             * stall this cycle either way (RP2350 datasheet, "Autopull"). */
+            autopull_refill(m);
+            advance = false;
+            break;
+        }
         data = (n == 32u) ? m->osr : (m->osr & ((1u << n) - 1u));
         m->osr = (n == 32u) ? 0u : (m->osr >> n);
+        m->osr_count = (m->osr_count + n > 32u) ? 32u : (m->osr_count + n);
+        if (m->autopull && m->osr_count >= 32u)
+            autopull_refill(m);                 /* the OUT that empties it refills at once */
         switch (dest)
         {
         case 0u: write_group(b, &b->next_level, m->out_base, m->out_count, data); break;
@@ -306,6 +340,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 3u: break;
         case 4u: write_group(b, &b->next_dir, m->out_base, m->out_count, data); break;
         case 6u: m->isr = data; break;
+        case 7u: m->exec_instr = data & 0xFFFFu; new_exec = true; break;   /* runs next cycle */
         default: sim_fail(sim, m, "OUT destination is not modelled", instr); return;
         }
         break;
@@ -337,10 +372,12 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
                     m->tx[i - 1u] = m->tx[i];
                 m->tx_n--;
             }
+            if (advance)
+                m->osr_count = 0u;
         }
         else
         {
-            if (m->rx_n >= PIO_SIM_FIFO)
+            if (m->rx_n >= (m->fjoin_tx ? 0u : PIO_SIM_FIFO))
             {
                 if (block_f) advance = false;
                 else         m->isr = 0u;           /* dropped */
@@ -367,6 +404,16 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 1u: v = m->x; break;
         case 2u: v = m->y; break;
         case 3u: v = 0u; break;
+        case 5u:
+        {
+            bool ok;
+            const pio_sim_block *t = irq_target(sim, block,
+                                               (m->status_n >> 3) == 1u ? 1u : (m->status_n >> 3) == 2u ? 3u : 0u, &ok);
+
+            if (!m->status_irq) { sim_fail(sim, m, "STATUS from a FIFO level is not modelled", instr); return; }
+            v = ((t->irq >> (m->status_n & 7u)) & 1u) ? 0xFFFFFFFFu : 0u;
+            break;
+        }
         case 6u: v = m->isr; break;
         case 7u: v = m->osr; break;
         default: sim_fail(sim, m, "MOV source is not modelled", instr); return;
@@ -382,7 +429,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 2u: m->y = v; break;
         case 3u: write_group(b, &b->next_dir, m->out_base, m->out_count, v); break;
         case 6u: m->isr = v; break;
-        case 7u: m->osr = v; break;
+        case 7u: m->osr = v; m->osr_count = 0u; break;
         default: sim_fail(sim, m, "MOV destination is not modelled", instr); return;
         }
         break;
@@ -458,9 +505,17 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         return;
 
     m->executed++;
-    if (jumped)                  m->pc = target;
+    if (from_exec)
+    {
+        /* an instruction from the data stream: the program counter already
+         * points past the OUT EXEC that fetched it */
+        if (jumped)
+            m->pc = target;
+    }
+    else if (jumped)             m->pc = target;
     else if (m->pc == m->wrap)   m->pc = m->wrap_target;
     else                         m->pc++;
+    m->exec_pending = new_exec;
     if (m->pc >= m->len)
         sim_fail(sim, m, "ran off the end of the program", instr);
     m->delay_left = delay;

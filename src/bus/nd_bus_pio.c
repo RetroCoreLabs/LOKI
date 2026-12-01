@@ -1,0 +1,822 @@
+/**************************************************************************
+** ND BUS PIO BACKEND - see nd_bus_pio.h.                                 **
+**                                                                        **
+** What happens where:                                                    **
+**                                                                        **
+**  IOX and IDENT. The CPU's address is latched by hardware at BAPR~. C    **
+**  does not have to see BAPR~: it sees the cycle itself - BIOXE~ low, or   **
+**  BINIDENT~ low at our blocked slot - and the CPU waits there until it is **
+**  answered. C then (1) has ndb_dbus read the address out of the latches,  **
+**  (2) puts it to the verified nd_bus_slave / nd_bus_ident_gate machines,  **
+**  exactly as the polled backend does, and (3) hands ndb_exec a script     **
+**  that plays the answer on the pins. A write's data word is fetched with  **
+**  the CAPTURE strobe in between. A script ends by raising a flag; until   **
+**  that flag is seen nothing new is started.                               **
+**                                                                        **
+**  DMA. dma_start() queues the word (address, data, strobe patterns) and   **
+**  one token for ndb_grant. From there to the end of the cycle no C code   **
+**  takes part; this file only collects the result.                         **
+**                                                                        **
+**  Both at once. While a DMA word waits for its grant the CPU still runs   **
+**  cycles, and C looks at each one (a latch read) and answers those that   **
+**  are ours. A grant cannot come while a CPU cycle is in progress - but a  **
+**  command of C's can reach the PIO late, after that cycle. The PIO        **
+**  programs sort that out between themselves (see "WHO MAY USE DBUS WHEN"  **
+**  in nd_bus_engine.pio).                                                  **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+#include <stddef.h>
+#include <string.h>
+
+#include "nd_bus_pio.h"
+#include "nd_bus_pins.h"
+#include "nd_bus_ident_gate.h"
+#include "nd_intmap.h"
+
+#define BD_RELEASED   0xFFFFFFu
+
+/* ---- ndb_dbus words ------------------------------------------------------ */
+#define TAG_ADDR   0xA1u        /* plain read: the address the latches hold     */
+#define TAG_DATA   0xD2u        /* CAPTURE strobe, then read: an IOX write word */
+#define TAG_MASK   0x33u        /* the interrupt mask was written               */
+#define TAG_DMA    0x4Du        /* our own DMA read (the word in X)             */
+
+#define DBUS_WORD(first, second, tag) \
+    ((uint32_t)(first) | ((uint32_t)(second) << 8) | ((uint32_t)(tag) << 16))
+
+/* The result: [11:0] U1 + bus bits, [23:12] U2 + bus bits, [31:24] tag.
+ * The bus bits (BAPR, BIOXE, BDAP, BDRY; 1 = asserted) are taken in the same
+ * clock cycle as the byte beside them, about 50 ns apart for U1 and U2. */
+#define RX_TAG(w)      ((uint8_t)((w) >> 24))
+#define RX_BD16(w)     ((uint32_t)(((w) & 0xFFu) | ((((w) >> 12) & 0xFFu) << 8)))
+/* BIOXE~ low at both bytes: both are from ONE IOX cycle, the one whose data
+ * phase is running. (Between two cycles BIOXE~ is high for far longer than
+ * 50 ns: the gap, then the whole address cycle.) */
+#define RX_BIOXE_BOTH(w)  (((((w) >> 9) & 1u) != 0u) && ((((w) >> 21) & 1u) != 0u))
+/* BAPR~ low at either byte: an address is being clocked in right now. */
+#define RX_BAPR_ANY(w)    (((((w) >> 8) & 1u) != 0u) || ((((w) >> 20) & 1u) != 0u))
+
+/* ---- ndb_dma_cycle word (see nd_bus_engine.pio) -------------------------- */
+#define CYCLE_WRITE   0x06BABu
+#define CYCLE_READ    0x0FFEFu
+
+/* ---- ndb_exec scripts: PIO instructions as data --------------------------- *
+ * ndb_exec has one optional side-set pin (BD_OE_BUS), so in every instruction
+ * bit 12 = "side-set given", bit 11 = its value, bits 10:8 = delay.
+ * SET pins: bit 0 BDRY_OUT, bit 1 BINPUT_OUT (1 = released).
+ * WAIT pins, from BIOXE_IN: 0 BIOXE, 13 BINACK, 17 BINIDENT (1 = asserted). */
+#define X_DELAY(n)          ((uint16_t)((n) << 8))
+#define X_BD_ON             ((uint16_t)0x1000u)             /* side 0 */
+#define X_BD_OFF            ((uint16_t)0x1800u)             /* side 1 */
+#define X_NOP               ((uint16_t)0xA042u)             /* mov y, y */
+#define X_SET_PINS(v)       ((uint16_t)(0xE000u | (v)))
+#define X_WAIT_PIN(pol, p)  ((uint16_t)(0x2020u | ((pol) << 7) | (p)))
+#define X_LOAD_GO           ((uint16_t)0xC018u)             /* irq next set 0 */
+#define X_DONE              ((uint16_t)0xC003u)             /* irq set 3      */
+
+#define XP_BIOXE     0u
+#define XP_BINACK    13u
+#define XP_BINIDENT  17u
+
+#define XS_IDLE      3u         /* BDRY~ and BINPUT~ released */
+#define XS_BINPUT    1u         /* BINPUT~ low                */
+#define XS_BOTH      0u         /* BINPUT~ and BDRY~ low      */
+#define XS_BDRY      2u         /* BDRY~ low                  */
+
+/* IOX read: BINPUT~, wait for BINACK~, data into U7-U9, BD drivers on, 120 ns,
+ * BDRY~; let go when BIOXE~ goes high (strobes first, then BD). */
+static const uint16_t k_script_read[] = {
+    X_SET_PINS(XS_BINPUT),
+    X_WAIT_PIN(1u, XP_BINACK),
+    X_LOAD_GO,
+    X_NOP | X_DELAY(7u),
+    X_NOP | X_BD_ON | X_DELAY(7u),
+    X_NOP | X_DELAY(7u),
+    X_SET_PINS(XS_BOTH),
+    X_WAIT_PIN(0u, XP_BIOXE),
+    X_SET_PINS(XS_IDLE),
+    X_NOP | X_BD_OFF,
+    X_DONE,
+    X_NOP
+};
+
+/* IOX write: the data is in the latches already. BDRY~ until BIOXE~ goes high. */
+static const uint16_t k_script_write[] = {
+    X_SET_PINS(XS_BDRY),
+    X_WAIT_PIN(0u, XP_BIOXE),
+    X_SET_PINS(XS_IDLE),
+    X_DONE
+};
+
+/* IDENT: ident code into U7-U9, BD drivers on, 120 ns, BDRY~; let go when
+ * BINIDENT~ goes high. No BINPUT~, no BINACK~. */
+static const uint16_t k_script_ident[] = {
+    X_WAIT_PIN(1u, XP_BINIDENT),
+    X_LOAD_GO,
+    X_NOP | X_DELAY(7u),
+    X_NOP | X_BD_ON | X_DELAY(7u),
+    X_NOP | X_DELAY(7u),
+    X_SET_PINS(XS_BDRY),
+    X_WAIT_PIN(0u, XP_BINIDENT),
+    X_SET_PINS(XS_IDLE),
+    X_NOP | X_BD_OFF,
+    X_DONE
+};
+
+/* ---- limits, in passes of nd_bus_pio_poll() ------------------------------- */
+#define CMD_TIMEOUT_POLLS   4096u   /* a DBUS command that never comes back        */
+#define DMA_STUCK_POLLS     4096u   /* a granted cycle that never ends (no CPU)    */
+#define SCRIPT_END_POLLS    4u      /* the CPU's strobe is high and the script has  *
+                                     * not ended (it needs 60 ns): it started too   *
+                                     * late and hangs                               */
+
+typedef enum
+{
+    SL_IDLE = 0,
+    SL_IOX_ADDR,        /* BIOXE~ low: waiting for the address out of the latches */
+    SL_IOX_DATA,        /* a write to us: waiting for the data word               */
+    SL_IOX_ANSWER,      /* the script is answering: waiting for its end           */
+    SL_IDENT_ADDR,      /* BINIDENT~ low at our blocked slot: waiting for the code */
+    SL_IDENT_MASK,      /* ours: the interrupt line is released first             */
+    SL_IDENT_ANSWER,    /* the script is answering: waiting for its end           */
+    SL_IDENT_PASSING,   /* a search that is not ours is going by                  */
+    SL_WAIT_QUIET       /* the engine was restarted: wait for a quiet bus         */
+} slave_state;
+
+static struct
+{
+    const nd_bus_pio_ll    *ll;
+    const nd_bus_slave_dev *dev;
+    nd_bus_slave            slave;
+    nd_bus_ident_gate       gate;
+    slave_state             sl;
+
+    /* interrupt lines */
+    uint8_t  int_want;          /* what the devices want                       */
+    uint8_t  int_bus;           /* what is in U16 = on the bus                 */
+    uint8_t  int_writing;       /* the mask a write in flight carries          */
+    bool     chain_want;        /* what ndb_ichain was last asked for          */
+    bool     chain_blocked;     /* NDB_PIN_OE_DAISY_IDENT, read this pass      */
+
+    /* the one ndb_dbus command in flight */
+    bool     cmd_busy;
+    uint32_t cmd_polls;
+    bool     got_addr, got_data;
+    uint32_t rx_word;
+
+    /* the answer script */
+    uint32_t script_polls;
+    uint32_t answer_raw;        /* an IDENT answer waiting for its mask write  */
+
+    /* DMA */
+    bool     dma_busy;          /* a word between dma_start and dma_poll true  */
+    bool     dma_queued;        /* its words are in the PIO                    */
+    bool     dma_cycle_done;
+    bool     dma_have_data;
+    bool     dma_acked;
+    bool     dma_wr;
+    bool     dma_err;
+    uint32_t dma_addr;
+    uint16_t dma_wdata, dma_rdata;
+    uint32_t dma_cycle_polls;
+    uint64_t polls;
+
+    nd_bus_pio_stats stats;
+} g;
+
+/* ---- small helpers -------------------------------------------------------- */
+
+/* One command for ndb_dbus: the word first, then the token for ndb_cgate. */
+static void dbus_command(uint8_t first, uint8_t second, uint8_t tag)
+{
+    g.ll->tx_put(g.ll->ctx, NDB_SM_DBUS, DBUS_WORD(first, second, tag));
+    g.ll->tx_put(g.ll->ctx, NDB_SM_CGATE, 1u);
+    g.cmd_busy  = true;
+    g.cmd_polls = 0u;
+}
+
+/* The address (or whatever the latches hold) out of U1/U2. U16 is rewritten
+ * with the mask it has. */
+static void read_latches(void)
+{
+    g.got_addr = false;
+    dbus_command(g.int_bus, g.int_bus, TAG_ADDR);
+}
+
+/* A new interrupt mask into U16. X of ndb_dbus - the word our own DMA read
+ * strobes with - gets the new mask FIRST: a DMA read can then never put the
+ * old mask back, whichever of the two reaches U16 first. Only called with no
+ * DMA word queued, or inside a CPU cycle (no grant can come), so ndb_dbus is
+ * waiting and its X may be loaded. */
+static void mask_write(uint8_t mask)
+{
+    g.int_writing = mask;
+    g.ll->set_x(g.ll->ctx, NDB_SM_DBUS,
+                DBUS_WORD(mask | NDB_INTLATCH_CAPTURE, mask, TAG_DMA));
+    dbus_command(mask, mask, TAG_MASK);
+}
+
+static void run_script(const uint16_t *script, unsigned count)
+{
+    unsigned i;
+
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
+    g.script_polls = 0u;
+    for (i = 0u; i + 1u < count; i += 2u)
+        g.ll->tx_put(g.ll->ctx, NDB_SM_EXEC, (uint32_t)script[i] | ((uint32_t)script[i + 1u] << 16));
+}
+
+static uint32_t dma_second_word(void)
+{
+    return g.dma_wr ? ((~(uint32_t)g.dma_wdata) & 0xFFFFFFu) : BD_RELEASED;
+}
+
+/* Put the answer of an IOX read or an IDENT into ndb_load's FIFO. If a DMA
+ * word is queued its two words are there already, and ours has to go first:
+ * empty the FIFO and queue all three again. Only ever called inside a CPU
+ * cycle addressed to us, when no grant can come. */
+static void queue_answer(uint32_t raw24)
+{
+    if (g.dma_queued)
+    {
+        g.ll->restart(g.ll->ctx, NDB_SM_LOAD);
+        g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, raw24);
+        g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, (~g.dma_addr) & 0xFFFFFFu);
+        g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, dma_second_word());
+    }
+    else
+    {
+        g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, raw24);
+    }
+}
+
+/* The IDENT chain enable. C only asks: ndb_ichain opens at once, and blocks
+ * when no search can be on its way - which may take a while. Whether the
+ * block is in place is read back from the pin, a pass later at the earliest.
+ * Opening also takes back a block that is still waiting: otherwise it would
+ * land later, behind C's back. */
+static void chain_apply(bool want_block)
+{
+    if (want_block)
+    {
+        if (!g.chain_want && g.ll->chain_request(g.ll->ctx, true))
+            g.chain_want = true;
+    }
+    else if (g.chain_want || g.ll->pin(g.ll->ctx, NDB_PIN_OE_DAISY_IDENT))
+    {
+        g.ll->restart(g.ll->ctx, NDB_SM_ICHAIN);
+        if (g.ll->chain_request(g.ll->ctx, false))
+            g.chain_want = false;
+    }
+}
+
+/* Everything of ours off the bus and the engine back to its first
+ * instructions; interrupt lines released and the chain open, to be built up
+ * again by the rules. For the cases that should not happen: a command that
+ * never comes back, a DMA cycle that never ends, an answer that started after
+ * its cycle was over. A DMA word that was queued is queued again. */
+static void engine_reset(void)
+{
+    unsigned sm;
+
+    for (sm = 0u; sm < NDB_SM_COUNT; sm++)
+        g.ll->restart(g.ll->ctx, (ndb_sm)sm);
+    g.ll->release_bus(g.ll->ctx);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR_ARM);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_DMA_CYCLE);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
+
+    g.ll->chain_request(g.ll->ctx, false);                      /* opening is always safe */
+    g.chain_want = g.chain_blocked = false;
+    nd_bus_ident_gate_init(&g.gate);
+    if (g.dev != NULL)
+        nd_bus_slave_init(&g.slave, g.dev);
+
+    g.cmd_busy   = false;
+    g.got_addr   = g.got_data = false;
+    g.dma_queued = false;
+    g.int_bus    = 0u;
+    mask_write(0u);
+    g.sl = SL_WAIT_QUIET;
+}
+
+/* ---- init ------------------------------------------------------------------ */
+
+void nd_bus_pio_init(const nd_bus_pio_ll *ll)
+{
+    memset(&g, 0, sizeof g);
+    g.ll = ll;
+    nd_bus_ident_gate_init(&g.gate);
+    g.ll->chain_request(g.ll->ctx, false);                     /* chain passes */
+    /* U16 powers up with anything in it: write "all released". */
+    mask_write(0u);
+}
+
+void nd_bus_pio_set_int(uint16_t level, bool assert)
+{
+    uint8_t bit;
+
+    if (level < 10u || level > 13u)
+        return;
+    bit = (uint8_t)(1u << (level - 10u));
+    if (assert) g.int_want |= bit;
+    else        g.int_want &= (uint8_t)~bit;
+}
+
+void nd_bus_pio_get_stats(nd_bus_pio_stats *out)
+{
+    if (out != NULL)
+        *out = g.stats;
+}
+
+/* ---- DMA: the nd_bus_hal ---------------------------------------------------- */
+
+static bool pio_dma_start(void *ctx, uint32_t address, bool is_write, uint16_t wdata)
+{
+    (void)ctx;
+    if (g.dma_busy)
+        return false;
+    g.dma_addr  = address & 0xFFFFFFu;
+    g.dma_wr    = is_write;
+    g.dma_wdata = wdata;
+    g.dma_busy  = true;
+    g.dma_queued = g.dma_cycle_done = g.dma_have_data = g.dma_acked = g.dma_err = false;
+    return true;                        /* queued by the next poll */
+}
+
+static bool pio_dma_poll(void *ctx, uint16_t *out_rdata, bool *out_err)
+{
+    (void)ctx;
+    if (!g.dma_busy || !g.dma_acked)
+        return false;
+    if (out_rdata) *out_rdata = g.dma_rdata;
+    if (out_err)   *out_err   = g.dma_err;
+    g.dma_busy = false;
+    return true;
+}
+
+static bool pio_dma_busy(void *ctx)
+{
+    (void)ctx;
+    return g.dma_busy;
+}
+
+static uint64_t pio_dma_ticks(void *ctx)
+{
+    (void)ctx;
+    return g.polls;
+}
+
+static const nd_bus_hal g_dma_hal = {
+    .dma_start = pio_dma_start,
+    .dma_poll  = pio_dma_poll,
+    .dma_busy  = pio_dma_busy,
+    .ticks     = pio_dma_ticks
+};
+
+const nd_bus_hal *nd_bus_pio_dma_hal(void)
+{
+    return &g_dma_hal;
+}
+
+/* Hand the word to the PIO. ndb_grant's token goes last: everything else must
+ * be in place when the grant comes. */
+static void dma_queue(void)
+{
+    g.ll->restart(g.ll->ctx, NDB_SM_BERR);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR_ARM);
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR);
+    g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, (~g.dma_addr) & 0xFFFFFFu);
+    g.ll->tx_put(g.ll->ctx, NDB_SM_LOAD, dma_second_word());
+    g.ll->tx_put(g.ll->ctx, NDB_SM_CYCLE, g.dma_wr ? CYCLE_WRITE : CYCLE_READ);
+    g.ll->tx_put(g.ll->ctx, NDB_SM_GRANT, 1u);
+    g.dma_queued      = true;
+    g.dma_cycle_done  = false;
+    g.dma_have_data   = false;
+    g.dma_cycle_polls = 0u;
+}
+
+static void dma_service(void)
+{
+    uint32_t word;
+
+    if (!g.dma_busy || g.dma_acked)
+        return;
+
+    if (!g.dma_queued)
+    {
+        /* At once, also in the middle of a CPU cycle to us: BREQ~ may go out
+         * then (the grant comes after the cycle), and an answer that is still
+         * to be loaded goes in front of the DMA words (queue_answer). */
+        dma_queue();
+        return;
+    }
+
+    if (!g.dma_cycle_done && g.ll->rx_get(g.ll->ctx, NDB_SM_CYCLE, &word))
+        g.dma_cycle_done = true;
+
+    if (g.dma_cycle_done && (g.dma_wr || g.dma_have_data))
+    {
+        g.dma_err    = g.ll->flag(g.ll->ctx, NDB_FLAG_BERR);
+        g.dma_queued = false;
+        g.dma_acked  = true;
+        if (g.dma_err) g.stats.dma_berror++;
+        else           g.stats.dma_words++;
+        return;
+    }
+
+    /* Granted and never ended: there is no CPU to time the cycle out. */
+    if (g.ll->flag(g.ll->ctx, NDB_FLAG_DMA_CYCLE))
+    {
+        if (++g.dma_cycle_polls >= DMA_STUCK_POLLS)
+        {
+            engine_reset();
+            g.dma_rdata = 0u;
+            g.dma_err   = true;
+            g.dma_acked = true;
+            g.stats.dma_stuck++;
+        }
+    }
+    else
+    {
+        g.dma_cycle_polls = 0u;
+    }
+}
+
+/* ---- what ndb_dbus delivered ------------------------------------------------ */
+
+static void take_results(void)
+{
+    uint32_t word;
+
+    while (g.ll->rx_get(g.ll->ctx, NDB_SM_DBUS, &word))
+    {
+        switch (RX_TAG(word))
+        {
+        case TAG_DMA:
+            g.dma_rdata     = (uint16_t)((~RX_BD16(word)) & 0xFFFFu);
+            g.dma_have_data = true;
+            break;
+        case TAG_ADDR:
+            g.rx_word  = word;
+            g.got_addr = true;
+            g.cmd_busy = false;
+            break;
+        case TAG_DATA:
+            g.rx_word  = word;
+            g.got_data = true;
+            g.cmd_busy = false;
+            break;
+        case TAG_MASK:
+            g.int_bus  = g.int_writing;
+            g.cmd_busy = false;
+            break;
+        default:
+            break;
+        }
+    }
+
+    /* A command is held back while our own DMA cycle runs: that time does not
+     * count (a cycle that never ends is dma_service's case). */
+    if (g.cmd_busy && !g.ll->flag(g.ll->ctx, NDB_FLAG_DMA_CYCLE) &&
+        ++g.cmd_polls >= CMD_TIMEOUT_POLLS)
+    {
+        g.stats.cmd_timeouts++;
+        engine_reset();
+    }
+}
+
+/* ---- the slave side ----------------------------------------------------------- */
+
+static void slave_levels(nd_bus_slave_in *in, uint32_t raw)
+{
+    in->bapr_n     = true;
+    in->bmem_n     = true;
+    in->bioxe_n    = true;
+    in->binack_n   = true;
+    in->outident_n = true;
+    in->bd_out_n   = raw;
+}
+
+static void gate_levels(nd_ident_gate_in *in, uint32_t raw)
+{
+    in->bapr_n           = true;
+    in->bioxe_n          = true;
+    in->inident_n        = true;
+    in->bd_out_n         = raw;
+    in->want_mask        = g.int_want;
+    in->chain_is_blocked = g.chain_blocked;
+}
+
+/* The slave machine with every line released: whatever cycle it was in is
+ * over. */
+static void slave_released(void)
+{
+    nd_bus_slave_in  in;
+    nd_bus_slave_out out;
+
+    nd_bus_slave_cycle_not_ours(&g.slave);
+    slave_levels(&in, BD_RELEASED);
+    nd_bus_slave_step(&g.slave, &in, &out);
+}
+
+/* Write the mask the gate allows on the bus, if it differs. Not with a DMA
+ * word queued: its grant may come at any moment, and X of ndb_dbus (which a
+ * DMA read uses) may only be loaded while ndb_dbus is surely waiting. The
+ * line then changes between two DMA words. */
+static void mask_service(uint8_t allowed)
+{
+    if (allowed == g.int_bus || g.cmd_busy || g.dma_queued)
+        return;
+    mask_write(allowed);
+}
+
+/* The IOX cycle whose address or data came back is not ours, or is over.
+ * If BIOXE~ is low now it is still that cycle - or already the next one,
+ * which may be ours: the latches tell, so they are read again at once. */
+static void iox_look_again(bool bioxe)
+{
+    slave_released();
+    if (bioxe)
+    {
+        read_latches();
+        g.sl = SL_IOX_ADDR;
+    }
+    else
+    {
+        g.sl = SL_IDLE;
+    }
+}
+
+/* Has the answer script run to its end? `strobe_low` = the CPU's strobe of
+ * this cycle is still low. A script that has not ended although the strobe is
+ * high started after its cycle was over (the CPU gave up) and may hang with a
+ * line pulled low: everything is restarted. */
+static bool script_finished(bool strobe_low)
+{
+    if (g.ll->flag(g.ll->ctx, NDB_FLAG_SCRIPT_DONE))
+    {
+        g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
+        return true;
+    }
+    if (strobe_low)
+    {
+        g.script_polls = 0u;
+    }
+    else if (++g.script_polls >= SCRIPT_END_POLLS)
+    {
+        g.stats.script_aborts++;
+        engine_reset();
+    }
+    return false;
+}
+
+static void slave_step(bool bioxe, bool binident)
+{
+    nd_bus_slave_in   in;
+    nd_bus_slave_out  out;
+    nd_ident_gate_in  gin;
+    nd_ident_gate_out gout;
+    uint32_t raw;
+
+    g.chain_blocked = g.ll->pin(g.ll->ctx, NDB_PIN_OE_DAISY_IDENT);
+
+    switch (g.sl)
+    {
+    case SL_IDLE:
+        if (!bioxe && !binident)
+        {
+            /* Nothing at our slot: let the gate block or open the chain and
+             * put interrupt lines on the bus (block first, line a pass later). */
+            gate_levels(&gin, BD_RELEASED);
+            nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+            chain_apply(gout.chain_block);
+            mask_service(gout.bus_mask);
+            break;
+        }
+        if (g.cmd_busy)
+            break;                      /* a mask write is on its way: next pass */
+        if (bioxe)
+        {
+            read_latches();
+            g.sl = SL_IOX_ADDR;
+        }
+        else if (g.chain_blocked)
+        {
+            read_latches();             /* the search stops at us: is it ours? */
+            g.sl = SL_IDENT_ADDR;
+        }
+        else
+        {
+            g.sl = SL_IDENT_PASSING;    /* the chain passes: not our search */
+        }
+        break;
+
+    case SL_IOX_ADDR:
+        if (!g.got_addr)
+            break;
+        g.got_addr = false;
+        if (!bioxe || !RX_BIOXE_BOTH(g.rx_word))
+        {
+            /* BIOXE~ was not low all through the read, or is high now: that
+             * cycle is over (somebody else answered it) and the two bytes may
+             * not even be from one address. Never act on that. */
+            g.stats.stale_cycles++;
+            iox_look_again(bioxe);
+            break;
+        }
+        raw = RX_BD16(g.rx_word) | 0xFF0000u;
+
+        slave_released();
+        slave_levels(&in, raw);
+        in.bapr_n = false;                              /* the address cycle */
+        nd_bus_slave_step(&g.slave, &in, &out);
+
+        if (g.slave.phase == ND_BUS_SLAVE_WRITE)
+        {
+            g.got_data = false;
+            dbus_command(g.int_bus | NDB_INTLATCH_CAPTURE, g.int_bus, TAG_DATA);
+            g.sl = SL_IOX_DATA;
+        }
+        else if (g.slave.phase == ND_BUS_SLAVE_READ)
+        {
+            slave_levels(&in, raw);
+            in.bioxe_n = false;                         /* the data phase: BINPUT~ */
+            nd_bus_slave_step(&g.slave, &in, &out);
+            in.binack_n = false;                        /* the device is read      */
+            nd_bus_slave_step(&g.slave, &in, &out);
+            queue_answer(out.bd_in_n & 0xFFFFFFu);
+            run_script(k_script_read, sizeof k_script_read / sizeof k_script_read[0]);
+            g.stats.iox_answered++;
+            g.sl = SL_IOX_ANSWER;
+        }
+        else
+        {
+            iox_look_again(bioxe);                      /* a cycle for somebody else */
+        }
+        break;
+
+    case SL_IOX_DATA:
+        if (!g.got_data)
+            break;
+        g.got_data = false;
+        if (!bioxe || !RX_BIOXE_BOTH(g.rx_word))
+        {
+            /* The cycle is over (the CPU gave up on us): no write to the
+             * device, no BDRY~. */
+            g.stats.stale_cycles++;
+            iox_look_again(bioxe);
+            break;
+        }
+        raw = RX_BD16(g.rx_word) | 0xFF0000u;
+        slave_levels(&in, raw);
+        in.bioxe_n = false;                             /* the device is written */
+        nd_bus_slave_step(&g.slave, &in, &out);
+        run_script(k_script_write, sizeof k_script_write / sizeof k_script_write[0]);
+        g.stats.iox_answered++;
+        g.sl = SL_IOX_ANSWER;
+        break;
+
+    case SL_IOX_ANSWER:
+        if (!script_finished(bioxe))
+            break;
+        slave_levels(&in, BD_RELEASED);                 /* BIOXE~ high: the end */
+        nd_bus_slave_step(&g.slave, &in, &out);
+        g.sl = SL_IDLE;
+        break;
+
+    case SL_IDENT_ADDR:
+        if (!g.got_addr)
+            break;
+        g.got_addr = false;
+        if (!binident || RX_BAPR_ANY(g.rx_word))
+        {
+            /* The search is gone, or a new address was being clocked in while
+             * the latches were read. Look again from the start. */
+            g.stats.stale_cycles++;
+            g.sl = SL_IDLE;
+            break;
+        }
+        raw = RX_BD16(g.rx_word) | 0xFF0000u;
+
+        /* The search's address cycle (its level code), then the search. */
+        gate_levels(&gin, raw);
+        gin.bapr_n = false;
+        nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+        gate_levels(&gin, raw);
+        gin.inident_n = false;
+        nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+
+        slave_released();
+        slave_levels(&in, raw);
+        in.bapr_n = false;
+        nd_bus_slave_step(&g.slave, &in, &out);
+        slave_levels(&in, raw);
+        in.outident_n = gout.ident_n;                   /* shown only if it is ours */
+        nd_bus_slave_step(&g.slave, &in, &out);
+
+        if (!gout.ident_n && g.slave.idcode != 0u)
+        {
+            g.answer_raw = out.bd_in_n & 0xFFFFFFu;
+            g.stats.ident_answered++;
+
+            /* The device that answered dropped its request. If nothing else
+             * of ours is pending on that level the line is released - before
+             * the answer goes out, because both need DBUS. */
+            if (g.dev->int_bits != NULL)
+            {
+                g.int_want &= nd_intmap_sum(g.dev->int_bits(g.dev->ctx));
+                nd_bus_ident_gate_release(&g.gate, g.int_want, &gout);
+            }
+            if (gout.bus_mask != g.int_bus)
+            {
+                mask_write(gout.bus_mask);              /* inside our cycle: no grant can come */
+                g.sl = SL_IDENT_MASK;
+            }
+            else
+            {
+                queue_answer(g.answer_raw);
+                run_script(k_script_ident, sizeof k_script_ident / sizeof k_script_ident[0]);
+                g.sl = SL_IDENT_ANSWER;
+            }
+        }
+        else
+        {
+            if (!gout.ident_n)                          /* our level, but no device has a code */
+                nd_bus_ident_gate_declined(&g.gate, &gout);
+            slave_released();
+            chain_apply(gout.chain_block);              /* open: the search goes on */
+            g.sl = SL_IDENT_PASSING;
+        }
+        break;
+
+    case SL_IDENT_MASK:
+        if (g.cmd_busy)
+            break;
+        queue_answer(g.answer_raw);
+        run_script(k_script_ident, sizeof k_script_ident / sizeof k_script_ident[0]);
+        g.sl = SL_IDENT_ANSWER;
+        break;
+
+    case SL_IDENT_ANSWER:
+        if (!script_finished(binident))
+            break;
+        gate_levels(&gin, BD_RELEASED);                 /* BINIDENT~ high: the end */
+        nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+        slave_levels(&in, BD_RELEASED);
+        nd_bus_slave_step(&g.slave, &in, &out);
+        g.sl = SL_IDLE;
+        break;
+
+    case SL_IDENT_PASSING:
+        gate_levels(&gin, BD_RELEASED);
+        gin.inident_n = !binident;
+        nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+        if (binident)
+        {
+            if (!gout.chain_block)
+                chain_apply(false);                     /* opening is always safe */
+            break;
+        }
+        g.sl = SL_IDLE;
+        break;
+
+    case SL_WAIT_QUIET:
+    default:
+        if (!bioxe && !binident && !g.cmd_busy)
+            g.sl = SL_IDLE;
+        break;
+    }
+}
+
+static void slave_service(void)
+{
+    const bool bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
+    const bool binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
+    const slave_state before = g.sl;
+
+    slave_step(bioxe, binident);
+
+    /* A cycle was wrapped up in this pass: look at the bus at once. The CPU's
+     * next cycle may be waiting already, and a pass is long. */
+    if (before != SL_IDLE && g.sl == SL_IDLE)
+        slave_step(bioxe, binident);
+}
+
+/* ---- the poll ------------------------------------------------------------------- */
+
+void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
+{
+    if (g.dev != dev)
+    {
+        nd_bus_slave_init(&g.slave, dev);
+        g.dev = dev;
+    }
+    g.polls++;
+
+    take_results();
+    dma_service();
+    slave_service();
+}

@@ -100,7 +100,8 @@ arbiter in a PIO SM" plan of §3 (kept below as the interlock-reasoning referenc
 **Two corrections, 2026-12-01:**
 - **DMA is the exception.** Between the grant and the address there is no time for C, so the
   whole granted cycle runs in PIO; C only queues the word and reads the result. The programs are
-  in `src/bus/nd_bus_dma.pio`, design and simulation results in `PIO-DMA-ENGINE.md`.
+  in `src/bus/nd_bus_engine.pio`, design and simulation results in `PIO-BUS-ENGINE.md`. The IOX and
+  IDENT answers are played by PIO too, from short scripts that C queues; C decides, PIO times.
 - **IRQ flags are not limited to one block on the RP2350.** A state machine can set and wait for
   the flags of the previous or the next PIO block (`irq prev` / `irq next`). The DMA engine uses
   this to spread over three blocks; one block has neither the pins (32, `GPIOBASE` 0 or 16) nor

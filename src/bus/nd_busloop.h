@@ -32,6 +32,11 @@ uint32_t nd_busloop_core1_sampled(void);
 /** Coarse stage code of the core-1 loop (wedge locator). See nd_busloop.c. */
 uint32_t nd_busloop_core1_stage(void);
 
+/** Longest time between two polls of the real bus so far, in microseconds
+ *  (0 without a real-pins backend). The PIO backend answers an IOX or IDENT
+ *  in two to three passes: a pass has to stay under about 2 us. */
+uint32_t nd_busloop_pass_max_us(void);
+
 /** Loop stage at which the corruption guard first tripped (0 = never). */
 uint32_t nd_busloop_guard_trip_stage(void);
 

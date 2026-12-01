@@ -1,0 +1,122 @@
+/**************************************************************************
+** ND BUS PIO BACKEND - the real pins through the PIO bus engine          **
+**                                                                        **
+** The same job as nd_bus_gpio (answer IOX and IDENT, raise interrupts,   **
+** move DMA words), but everything on the bus that has to be on time is    **
+** done by the PIO programs in nd_bus_engine.pio. This file is the part    **
+** that decides: it watches the bus, asks the devices, and queues words    **
+** and scripts for the PIO. It contains no pico-sdk call: it reaches the   **
+** PIO through the small interface below, so the SAME code runs on the     **
+** RP2350 (src/hal/rp2350-card/nd_bus_pio_hw.c) and on the host against    **
+** the PIO simulator (test/host/test_pio_bus.c).                           **
+**                                                                        **
+** STATUS: simulated only. NOT run on hardware.                            **
+** Design and numbers: docs/design/PIO-BUS-ENGINE.md.                      **
+**                                                                        **
+** Ronny Hansen                                                           **
+***************************************************************************/
+#ifndef ND_BUS_PIO_H
+#define ND_BUS_PIO_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "nd_bus_slave.h"
+#include "nd_bus_hal.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The eight state machines of nd_bus_engine.pio. */
+typedef enum
+{
+    NDB_SM_LOAD = 0,    /* PIO0  24 bits into the output latches U7-U9          */
+    NDB_SM_DBUS,        /* PIO0  U16 writes, reading U1/U2                      */
+    NDB_SM_CGATE,       /* PIO1  lets C's ndb_dbus commands through             */
+    NDB_SM_GRANT,       /* PIO1  BREQ~ and the grant chain                      */
+    NDB_SM_CYCLE,       /* PIO2  the DMA cycle                                  */
+    NDB_SM_BERR,        /* PIO2  BERROR~ latch                                  */
+    NDB_SM_EXEC,        /* PIO2  IOX / IDENT answer scripts                     */
+    NDB_SM_ICHAIN,      /* PIO1  the IDENT chain enable                         */
+    NDB_SM_COUNT
+} ndb_sm;
+
+/* IRQ flags of the engine that C looks at (all in PIO2). */
+typedef enum
+{
+    NDB_FLAG_BERR_ARM  = 1,     /* ndb_berr armed (C only clears it)            */
+    NDB_FLAG_BERR      = 2,     /* BERROR~ seen during our DMA cycle             */
+    NDB_FLAG_SCRIPT_DONE = 3,   /* an answer script ran to its end               */
+    NDB_FLAG_DMA_CYCLE = 5      /* our DMA cycle is running (flag D)             */
+} ndb_flag;
+
+/* What this file needs from whatever holds the PIO: the RP2350, or the
+ * simulator. None of these may block. */
+typedef struct nd_bus_pio_ll
+{
+    void *ctx;
+
+    /* FIFOs. tx_put returns false if the FIFO is full; rx_get false if empty. */
+    bool (*tx_put)(void *ctx, ndb_sm sm, uint32_t word);
+    bool (*rx_get)(void *ctx, ndb_sm sm, uint32_t *word);
+
+    /* Back to the first instruction, FIFOs and shift registers empty. */
+    void (*restart)(void *ctx, ndb_sm sm);
+
+    /* Load a waiting state machine's X register (only used for ndb_dbus). */
+    void (*set_x)(void *ctx, ndb_sm sm, uint32_t value);
+
+    bool (*flag)(void *ctx, ndb_flag flag);
+    void (*flag_clear)(void *ctx, ndb_flag flag);
+
+    /* Level at a pin, whoever drives it (gpio_get). */
+    bool (*pin)(void *ctx, unsigned gpio);
+
+    /* Ask ndb_ichain to block (true) or open (false) the IDENT chain. Opening
+     * happens at once; blocking when the bus has been quiet (read the pin,
+     * NDB_PIN_OE_DAISY_IDENT, to see it in place). False if the request could
+     * not be queued: ask again. */
+    bool (*chain_request)(void *ctx, bool block);
+
+    /* Every bus pin the PIO drives back to its idle level (after an abort,
+     * with the state machines that drive them restarted). */
+    void (*release_bus)(void *ctx);
+} nd_bus_pio_ll;
+
+/** Bind to a PIO and put everything into its idle state. The state machines
+ *  must already be loaded, configured and running (the ll owner does that). */
+void nd_bus_pio_init(const nd_bus_pio_ll *ll);
+
+/** One pass: look at the bus, take what the PIO has delivered, act. Call it
+ *  from the bus loop as often as possible - how often decides how fast an IOX
+ *  or IDENT is answered (two to three passes plus about 0.5 us). `dev` must
+ *  be stable. */
+void nd_bus_pio_poll(const nd_bus_slave_dev *dev);
+
+/** Interrupt lines, as nd_bus_gpio_set_int(): only records the wish. */
+void nd_bus_pio_set_int(uint16_t level, bool assert);
+
+/** DMA: the nd_bus_hal for a device's DMA engine. One word per dma_start. */
+const nd_bus_hal *nd_bus_pio_dma_hal(void);
+
+typedef struct nd_bus_pio_stats
+{
+    uint32_t iox_answered;      /* IOX cycles to us, answered                      */
+    uint32_t ident_answered;    /* IDENT searches answered with an ident code      */
+    uint32_t dma_words;         /* DMA words completed without error               */
+    uint32_t dma_berror;        /* DMA words ended by BERROR~                      */
+    uint32_t dma_stuck;         /* DMA words given up: granted, never ended        */
+    uint32_t stale_cycles;      /* a cycle was over before we had its address      */
+    uint32_t cmd_timeouts;      /* a DBUS command never came back: engine restarted */
+    uint32_t script_aborts;     /* an answer began after its cycle was over (the    *
+                                 * CPU had given up): engine restarted              */
+} nd_bus_pio_stats;
+
+void nd_bus_pio_get_stats(nd_bus_pio_stats *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ND_BUS_PIO_H */

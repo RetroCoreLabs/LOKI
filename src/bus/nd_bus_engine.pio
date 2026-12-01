@@ -1,0 +1,336 @@
+;-----------------------------------------------------------------------------
+; ND-100 BUS ENGINE in PIO (LOKI rev1, RP2350B)
+;
+; Everything on the bus that has to be on time runs here; C decides what to do
+; and queues it (src/bus/nd_bus_pio.c).
+;   DMA      the whole granted cycle, from the grant to the end, with no C code
+;            in between: about 0.5 us to BDAP~ (the bus timer allows 8 us).
+;   IOX and  C sees the cycle (BIOXE~ or BINIDENT~ low), fetches the address,
+;   IDENT    asks the devices, and hands PIO a short script for the answer.
+;
+; STATUS: simulated only (test/host/test_pio_bus.c runs these programs, as
+; assembled by pioasm, in a cycle-accurate PIO model against a ns-timed model
+; of the board and of the bus, driven by the real nd_bus_pio.c). NOT run on
+; hardware. See docs/design/PIO-BUS-ENGINE.md.
+;
+; Three PIO blocks, because one block reaches only 32 pins (GPIOBASE 0 or 16)
+; and holds only 32 instructions:
+;
+;   PIO0  GPIOBASE 0   ndb_load       24 bits into the output latches U7-U9
+;                      ndb_dbus       U16 writes (interrupt mask, CAPTURE
+;                                     strobe) and reading U1/U2 into the RX FIFO
+;   PIO1  GPIOBASE 16  ndb_grant      BREQ~, freeze at BMEM~, take or pass
+;                      ndb_cgate      lets C's DBUS commands through, but not
+;                                     during our own DMA cycle
+;                      ndb_ichain     blocks / opens the IDENT chain, never
+;                                     while a search is on its way
+;   PIO2  GPIOBASE 16  ndb_dma_cycle  BD drivers and strobes of the DMA cycle
+;                      ndb_berr       BERROR~ latch for the DMA cycle
+;                      ndb_exec       runs the IOX / IDENT answer scripts
+;
+; The blocks form a ring PIO0 -> PIO1 -> PIO2 -> PIO0; a state machine can set
+; and wait for the IRQ flags of the next or the previous block (RP2350).
+;   PIO0 flag 0  go, ndb_load        set by ndb_dma_cycle and by scripts
+;   PIO0 flag 1  go, ndb_dbus        set by ndb_cgate (C) and ndb_dma_cycle
+;   PIO0 flag 6  BUSY                ndb_dbus is working
+;   PIO0 flag 7  "this go is C's"    set by ndb_cgate
+;   PIO2 flag 0  the grant is ours   set by ndb_grant
+;   PIO2 flag 1  arm ndb_berr        set by ndb_dma_cycle
+;   PIO2 flag 2  BERROR~ seen        set by ndb_berr, read and cleared by C
+;   PIO2 flag 3  script done         set by a script's last instruction
+;   PIO2 flag 5  D: our DMA cycle    set and cleared by ndb_dma_cycle
+; All state machines run at the system clock, no divider: 150 MHz, 6.67 ns
+; per instruction. Every delay below is counted in those cycles.
+;
+; All bus lines are ACTIVE LOW. The *_IN pins come through 74LVC14 inverters:
+; pin 1 = line asserted. The *_OUT pins go through an inverter and a MOSFET:
+; pin 0 = line asserted, pin 1 = released. BD goes in and out RAW: C inverts.
+;
+; WHO MAY USE DBUS WHEN. DBUS (8 wires) is shared by ndb_load and ndb_dbus,
+; and a wrong byte there ends up as a wrong address on the ND's bus. The rules:
+;  - inside our own DMA cycle only ndb_dma_cycle starts anything on DBUS;
+;  - C's commands reach ndb_dbus only through ndb_cgate, which holds them
+;    back from the moment the cycle begins (flag D) until it is over;
+;  - a command that slipped through just before has raised BUSY by the time
+;    ndb_dma_cycle looks, and the cycle waits for it;
+;  - C loads U7-U9 for an IOX or IDENT answer only inside that CPU cycle,
+;    when no grant can come.
+;-----------------------------------------------------------------------------
+.pio_version 1
+
+;-----------------------------------------------------------------------------
+; ndb_load - PIO0. 24 bits into the output latches U7-U9, a byte at a time.
+;
+; Pins:  OUT  base DBUS (GPIO12), 8 pins (also "mov pindirs")
+;        SIDE base LE_OUT_0 (GPIO29), 3 pins: LE_OUT_0, 1, 2 (rising edge loads)
+; TX: one word per load, raw (as it goes on BD), bits 23:0.
+; Flag 0 starts a load. For a DMA word C queues two words (address, then the
+; write data or 0xFFFFFF for a read) and ndb_dma_cycle starts each. For an IOX
+; read or an IDENT answer C queues one word and the script starts it.
+;
+; A byte is on DBUS one cycle before its LE rises and one cycle after
+; (74LVC574A: set-up 2 ns, hold 2 ns). A load takes 8 cycles from the flag.
+;-----------------------------------------------------------------------------
+.program ndb_load
+.side_set 3
+.wrap_target
+    pull block          side 0
+    wait 1 irq 0        side 0      ; go
+    mov pindirs, ~null  side 0      ; DBUS: outputs
+    out pins, 8         side 0      ; byte 0
+    nop                 side 1      ; LE_OUT_0
+    out pins, 8         side 0      ; byte 1
+    nop                 side 2      ; LE_OUT_1
+    out pins, 8         side 0      ; byte 2
+    nop                 side 4      ; LE_OUT_2
+    mov pindirs, null   side 0      ; DBUS: inputs again
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_dbus - PIO0. The interrupt latch U16 and the input latches U1/U2.
+; ONE operation, always the same: write U16 twice, read U1 and U2, push.
+;
+; Pins:  OUT  base DBUS (GPIO12), 8 pins (also "mov pindirs")
+;        IN   base DBUS (GPIO12): "in pins, 12" = DBUS + BAPR, BIOXE, BDAP,
+;             BDRY as they are at that moment (GPIO20-23)
+;        SET  base OE_IN_0 (GPIO26), 3 pins: 0 = that input latch on DBUS
+;        SIDE base LE_INT (GPIO3), 1 pin: rising edge loads U16
+;        STATUS = IRQ flag 7 of this block
+; The word, from C's TX FIFO or from X:
+;        [7:0]   first U16 byte      [15:8]  second U16 byte
+;        [23:16] a tag that comes back with the result
+; What the two bytes do:
+;        mask, mask               U16 rewritten, nothing else: a plain read
+;        new mask, new mask       the interrupt lines change
+;        mask|CAPTURE, mask       U1-U3 are clocked with what is on BD now
+;                                 (LATCH_CLK = BAPR_IN xor CAPTURE), then read
+; RX: [11:0] U1 with the four bus bits, [23:12] U2 with them, [31:24] the tag.
+;
+; Flag 1 starts it. If flag 7 is set the go is C's and its word is in the TX
+; FIFO; otherwise it is our own DMA read (ndb_dma_cycle, BDRY~ just fell) and
+; the word is X, which C keeps at "mask|CAPTURE, mask, DMA tag".
+; DBUS is read 6 cycles after an OE goes low (latch enable 7.5 ns, then the
+; input synchroniser), with every OE off for two cycles in between (a
+; 74LVC574A may take 8 ns to let go and 1 ns to come on).
+;-----------------------------------------------------------------------------
+.program ndb_dbus
+.side_set 1
+.wrap_target
+    wait 1 irq 1        side 0      ; go
+    irq set 6           side 0      ; BUSY
+    mov osr, x          side 0      ; our own DMA read, unless ...
+    mov y, status       side 0
+    jmp !y go           side 0
+    pull block          side 0      ; ... the go is C's: its word
+    irq clear 7         side 0
+go:
+    mov pindirs, ~null  side 0      ; DBUS: outputs
+    out pins, 8         side 0      ; first U16 byte
+    nop                 side 1      ; LE_INT
+    out pins, 8         side 0      ; second U16 byte
+    nop                 side 1      ; LE_INT
+    mov pindirs, null   side 0      ; DBUS: inputs
+    set pins, 0b110     side 0 [5]  ; U1 on DBUS
+    in pins, 12         side 0
+    set pins, 0b111     side 0 [1]  ; off
+    set pins, 0b101     side 0 [5]  ; U2 on DBUS
+    in pins, 12         side 0
+    set pins, 0b111     side 0      ; off
+    in osr, 8           side 0      ; the tag
+    push noblock        side 0
+    irq clear 6         side 0      ; not busy
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_cgate - PIO1. C's way to ndb_dbus. C puts the command word into
+; ndb_dbus's TX FIFO first and then one token (any word) here.
+; Held back while our own DMA cycle runs (flag D of PIO2).
+;-----------------------------------------------------------------------------
+.program ndb_cgate
+.wrap_target
+    pull block              ; one token per command
+    wait 0 irq next 5       ; not inside our DMA cycle
+    irq prev set 7          ; "this go is C's"
+    irq prev set 1          ; go
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_ichain - PIO1. The IDENT chain enable (OE_DAISY_IDENT: 1 = blocked).
+;
+; Opening the chain is always safe. Blocking it is not: a block that lands
+; while BINIDENT~ is passing through U14 cuts the search short for the cards
+; behind us. C cannot time that, so it only asks, and this program blocks
+; when no search can be on its way: BINIDENT~ high and no address strobe
+; (BAPR~) for 12 looks in a row, 4 cycles apart = 320 ns. A search follows
+; its BAPR~ by about 100 ns (ND-06.016.01 p129), so one that is coming has
+; been seen as BAPR~. Any BAPR~ or BINIDENT~ starts the count again.
+;
+; Pins:  SET  base OE_DAISY_IDENT (GPIO47), 1 pin
+;        IN   base BAPR_IN (GPIO20), IN_COUNT 1: "mov y, pins" is BAPR alone
+;        JMP  pin INIDENT_IN (GPIO38)
+; Autopull at 32 bits. C sends one word per change, two instructions:
+;        open :  "set pins, 0", then a no-op
+;        block:  "jmp guard" (the address this program is loaded at), no-op
+; The state machine starts at the wrap target, not at the first instruction.
+;-----------------------------------------------------------------------------
+.program ndb_ichain
+public guard:
+    set x, 11               ; 12 looks
+quiet:
+    jmp pin guard           ; a search is at our slot: let it pass, start over
+    mov y, pins             ; BAPR~
+    jmp y-- guard           ; an address cycle: a search may follow, start over
+    jmp x-- quiet
+    set pins, 1             ; the bus was quiet for 320 ns: block
+.wrap_target
+    out exec, 16            ; C's next instruction
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_grant - PIO1. Ask for the bus; take the grant or pass it on, never both.
+;
+; Pins:  SET  base BREQ_OUT (GPIO45), 2 pins: bit 0 BREQ_OUT (0 = BREQ~ low),
+;             bit 1 OE_DAISY_GRANT (1 = grant chain blocked)
+;        IN   base BMEM_IN (GPIO33), IN_COUNT 1: "mov x, pins" is BMEM alone
+;        JMP  pin INGRANT_IN (GPIO37)
+; C starts a request by pushing any word, after everything else is queued.
+;
+; The rules (ND-06.016.01 sec V.3/V.4, as nd_bus_grant_gate.c):
+;  - block the chain first and BREQ~ after it; never block while a grant is
+;    passing or a round is running;
+;  - 8 cycles after the block (it is surely in place then) look at BMEM~:
+;    low = a round began around our block. It is not ours (y = 0), BREQ~
+;    stays off, and its grant, if it comes to our slot, is passed on;
+;  - otherwise BREQ~ goes out, and the next BMEM~ edge freezes our request in
+;    (y = 1): a grant in that round is ours;
+;  - a grant of a round that is not ours: chain open (passing late is safe),
+;    wait until it is over, then start again.
+; What decides is this state machine's own view of BMEM~, like the request
+; flip-flop on an ND card - not whether the bus control unit saw our BREQ~.
+;-----------------------------------------------------------------------------
+.program ndb_grant
+.wrap_target
+    pull block              ; C: one word = one request
+pass:
+    set pins, 0b01          ; BREQ~ released, chain passes (the idle state)
+quiet:
+    wait 0 pin 0            ; no round running (BMEM~ high) ...
+    jmp pin quiet           ; ... and no grant passing: only then
+    set pins, 0b11    [7]   ; block the chain. 8 cycles: it is surely in place
+    set y, 0
+    mov x, pins             ; did a round begin meanwhile?
+    jmp x-- watch           ; yes: not ours, watch it go by
+request:
+    set pins, 0b10          ; BREQ~ low, chain blocked
+    wait 1 pin 0            ; BMEM~ falls: our request is frozen in
+    set y, 1
+watch:                      ; a round is running; y = 1 if it froze our request
+    jmp pin got             ; a grant is at our slot
+    mov x, pins
+    jmp x-- watch           ; BMEM~ still low: keep watching
+    jmp request             ; round over and nothing for us: keep asking
+got:
+    jmp !y pass             ; not our round: pass the grant on, start again
+    set pins, 0b11          ; ours: BREQ~ released, chain stays blocked
+    irq next set 0          ; start the cycle (ndb_dma_cycle)
+held:
+    jmp pin held            ; blocked until the grant is gone (BDRY~ ends it)
+    set pins, 0b01          ; chain passes again
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_dma_cycle - PIO2. The granted cycle: BD drivers and strobes.
+;
+; Pins:  OUT  base BAPR_OUT (GPIO41), 4 pins: bit 0 BAPR, 1 BDRY, 2 BINPUT,
+;             3 BDAP. 1 = released. BDRY is always written 1: in our own cycle
+;             BDRY~ belongs to memory.
+;        SIDE base BD_OE_BUS (GPIO32), 1 pin, optional: 0 = BD drivers on
+;        IN   base BDRY_IN (GPIO23): pin 0 = BDRY, pin 29 = BAPR_IN (GPIO20)
+; TX word, one per DMA word (shifted out to the right, in this order):
+;        [3:0]   P1  after the grant:   write 0xB (BINPUT~ low)   read 0xF
+;        [7:4]   P2  address strobe:    write 0xA                 read 0xE
+;        [11:8]  P3  address done:      write 0xB                 read 0xF
+;        [12]    1 = read
+;        [16:13] P4  data strobe:       write 0x3                 read 0x7
+;        so: write = 0x06BAB, read = 0x0FFEF
+; RX: one word (value of no meaning) when the cycle is over.
+;
+; Order on the bus, every step with its strobe after its data:
+;   flag D -> wait for ndb_dbus to be idle -> direction (BINPUT~)
+;   -> address into U7-U9 -> BD drivers on -> BAPR~ low -> BAPR~ released
+;   -> wait until BAPR~ IS high (own receiver) -> second word into U7-U9
+;   write: BDAP~ low                read: BD drivers off -> BDAP~ low
+;   -> BDRY~ from memory            read: ndb_dbus clocks the word in and
+;                                         reads it, BDAP~ still low
+;   -> strobes released -> BD drivers off -> BDRY~ high -> done
+;-----------------------------------------------------------------------------
+.program ndb_dma_cycle
+.side_set 1 opt
+.wrap_target
+    pull block                  ; the word's strobe patterns
+    wait 1 irq 0                ; the grant is ours (ndb_grant)
+    irq set 5             [7]   ; D: no new C command reaches DBUS from here
+    irq set 1             [3]   ; ndb_berr: watch BERROR~
+    wait 0 irq next 6           ; a command that slipped through is BUSY: wait
+    irq next set 0              ; ndb_load: the address (8 cycles)
+    out pins, 4           [7]   ; P1: direction
+    nop           side 0  [7]   ; BD drivers on: address set-up before BAPR~
+    out pins, 4           [7]   ; P2: BAPR~ low
+    nop                   [7]   ;     ... 16 cycles in all
+    out pins, 4                 ; P3: BAPR~ released
+    wait 0 pin 29               ; BAPR~ is high on the bus
+    irq next set 0        [7]   ; ndb_load: the second word
+    out x, 1              [7]   ; read?  (and data set-up before BDAP~)
+    jmp !x strobe
+    nop           side 1        ; read: BD drivers off
+strobe:
+    out pins, 4                 ; P4: BDAP~ low
+    wait 1 pin 0                ; BDRY~: memory took the data / gives its data
+    jmp !x release
+    irq next set 1        [7]   ; read: ndb_dbus takes the word, BDAP~ still low
+release:
+    nop                   [7]
+    mov pins, ~null       [7]   ; all strobes released
+    nop           side 1        ; BD drivers off, after BDAP~ is on its way up
+    wait 0 pin 0                ; BDRY~ high: the cycle is over
+    irq clear 5                 ; D off
+    push noblock                ; tell C
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_berr - PIO2. BERROR~ during OUR DMA cycle, as a latch (ND's 3207 has a
+; flip-flop for this). BERROR~ is a pulse of 50-76 ns = 7 to 11 cycles.
+;
+; Pins:  IN base BERROR_IN (GPIO39)
+; Flag 1 (set by ndb_dma_cycle at the grant) arms it; flag 2 = BERROR~ seen.
+; Before every word C restarts this state machine and clears flags 1 and 2:
+; without a BERROR~ it is still waiting for one from the last cycle.
+;-----------------------------------------------------------------------------
+.program ndb_berr
+.wrap_target
+    wait 1 irq 1                ; our cycle begins
+    wait 1 pin 0                ; BERROR~
+    irq set 2                   ; latched until C clears it
+.wrap
+
+;-----------------------------------------------------------------------------
+; ndb_exec - PIO2. Runs a script: PIO instructions that C puts into the TX
+; FIFO, two per word (bits 15:0 first). Used for the answer to an IOX or
+; IDENT cycle, where the steps wait for the CPU and nothing is tighter than
+; a few hundred ns. One instruction takes two cycles here.
+;
+; Configured with autopull at 32 bits and the TX FIFO joined (8 words = 16
+; instructions). The script's instructions use this state machine's pins:
+;        SET  base BDRY_OUT (GPIO42), 2 pins: bit 0 BDRY, bit 1 BINPUT
+;             (1 = released)
+;        SIDE base BD_OE_BUS (GPIO32), 1 pin, optional: 0 = BD drivers on
+;        IN   base BIOXE_IN (GPIO21): pin 0 BIOXE, pin 13 BINACK (GPIO34),
+;             pin 17 BINIDENT (GPIO38)
+; The scripts are built in src/bus/nd_bus_pio.c. Each ends with "irq set 3":
+; C starts nothing new before it has seen that flag.
+;-----------------------------------------------------------------------------
+.program ndb_exec
+.side_set 1 opt
+.wrap_target
+    out exec, 16
+.wrap

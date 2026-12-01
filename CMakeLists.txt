@@ -180,9 +180,21 @@ endif()
 # devices answer IOX/IDENT on the pins but still move their DMA words in the
 # virtual nd_ndmem window, so the card never becomes bus master. Turn this on
 # for step 5 of the bring-up ladder (DMA). UNVALIDATED on hardware.
-option(NDM_DMA_VIA_PINS "Device DMA over the real bus pins (needs BUSGPIO, UNVALIDATED)" OFF)
-if(NDM_DMA_VIA_PINS AND NOT (NDM_ENABLE_FAT AND NDM_ENABLE_BUSGPIO))
-    message(FATAL_ERROR "NDM_DMA_VIA_PINS=ON requires NDM_ENABLE_FAT=ON and NDM_ENABLE_BUSGPIO=ON")
+option(NDM_DMA_VIA_PINS "Device DMA over the real bus pins (needs BUSGPIO or BUS_PIO, UNVALIDATED)" OFF)
+# The real pins through the PIO bus engine (src/bus/nd_bus_engine.pio, driver
+# src/bus/nd_bus_pio.c): DMA cycles, IOX and IDENT answers and the chain gates
+# timed by PIO, C only deciding. The backend meant for a real ND-100; the polled
+# gpio backend (BUSGPIO) stays for the slow Tang rig. One or the other.
+# Default OFF: simulated only (test/host/test_pio_bus.c), NOT run on hardware.
+option(NDM_BUS_PIO "Real pins through the PIO bus engine (simulated only, UNVALIDATED on hardware)" OFF)
+if(NDM_BUS_PIO AND NDM_ENABLE_BUSGPIO)
+    message(FATAL_ERROR "NDM_BUS_PIO and NDM_ENABLE_BUSGPIO are alternatives: choose one real-pins backend")
+endif()
+if(NDM_BUS_PIO AND NOT NDM_ENABLE_BUSSIM)
+    message(FATAL_ERROR "NDM_BUS_PIO=ON requires NDM_ENABLE_BUSSIM=ON (shared device layer)")
+endif()
+if(NDM_DMA_VIA_PINS AND NOT (NDM_ENABLE_FAT AND (NDM_ENABLE_BUSGPIO OR NDM_BUS_PIO)))
+    message(FATAL_ERROR "NDM_DMA_VIA_PINS=ON requires NDM_ENABLE_FAT=ON and a real-pins backend (NDM_ENABLE_BUSGPIO=ON or NDM_BUS_PIO=ON)")
 endif()
 if(NDM_DMA_VIA_PINS AND NDM_DMA_VIA_MASTER)
     message(FATAL_ERROR "NDM_DMA_VIA_PINS and NDM_DMA_VIA_MASTER are alternatives: choose one")
@@ -309,6 +321,19 @@ if(NDM_ENABLE_BUSGPIO)
     )
 endif()
 
+if(NDM_BUS_PIO)
+    # The PIO bus engine: eight programs in three PIO blocks, the portable
+    # driver that decides, and its RP2350 half (loads the programs, sets up
+    # the state machines and pins). The pin map is the LOKI card's.
+    target_sources(ndmodule_core PRIVATE
+        src/bus/nd_bus_pio.c             # the driver (host-tested against the PIO simulator)
+        src/bus/nd_bus_ident_gate.c      # IDENT chain: block before asserting, answer or pass
+        src/hal/rp2350-card/nd_bus_pio_hw.c
+    )
+    target_include_directories(ndmodule_core PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/hal/rp2350-card)
+    pico_generate_pio_header(ndmodule_core ${CMAKE_CURRENT_LIST_DIR}/src/bus/nd_bus_engine.pio)
+endif()
+
 if(NDM_ENABLE_NDFS)
     set(NDFS_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/norskdata-ndfs/ndfs-c)
     if(NOT EXISTS ${NDFS_DIR}/src/filesystem.c)
@@ -378,6 +403,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_BUSGPIO=$<BOOL:${NDM_ENABLE_BUSGPIO}>
     NDM_DMA_VIA_MASTER=$<BOOL:${NDM_DMA_VIA_MASTER}>
     NDM_DMA_VIA_PINS=$<BOOL:${NDM_DMA_VIA_PINS}>
+    NDM_BUS_PIO=$<BOOL:${NDM_BUS_PIO}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
 )
 

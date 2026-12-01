@@ -157,9 +157,9 @@ are done (commit 040b748), and (c) no BINPUT~/BINACK~ on IDENT since 2026-12-01.
 interrupt enable on IDENT was already there: every device core does it in its own `ident()`.
 The DMA master drives the real pins since 2026-12-01 (polled, slow rig only; see "DMA cycle on the
 real pins" below), and the data word of an IOX write is fetched with the `CAP_STROBE` (see
-"Capturing the data word"). The DMA half of the PIO bus engine is written and simulated
-(`PIO-DMA-ENGINE.md`). Open: (g) BD16–23, the IOX/IDENT half of the PIO engine, and its firmware
-driver.
+"Capturing the data word"). The PIO bus engine (DMA, IOX and IDENT, both daisy chains) is written,
+simulated and built into the firmware behind `NDM_BUS_PIO` since 2026-12-02 (`PIO-BUS-ENGINE.md`);
+it has not run on hardware. Open: (g) BD16–23.
 
 ## DMA as bus master: what the board provides
 
@@ -366,8 +366,8 @@ Limits:
   four polls, so more than 12 µs. The ND-100 manual gives the bus timer 8 µs from bus allocation to
   BDRY~; the ND-120 fires after 19.5–32.6 µs. On a real machine this backend's DMA cycles will
   time out. It is for the slow-clocked Tang rig; a real machine needs the PIO bus engine.
-  The PIO programs for it exist and are simulated: 0.94 µs from bus allocation to BDRY~ in the
-  worst case, see `PIO-DMA-ENGINE.md`. They are not in the firmware yet.
+  It exists and is simulated: 1.03 µs from bus allocation to BDRY~ in the worst case, see
+  `PIO-BUS-ENGINE.md`. It is in the firmware behind `NDM_BUS_PIO`; not run on hardware.
 - **What sampling BERROR~ missed (checked 2026-12-01, fixed with the latch):**
   - in every phase, a pulse that fell between two polls: 50–76 ns against several µs per poll,
     so nearly all of them;

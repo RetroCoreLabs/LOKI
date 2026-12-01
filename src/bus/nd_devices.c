@@ -39,7 +39,11 @@
 #include "nd_ndmem.h"
 #include "ndm_media.h"
 #if NDM_DMA_VIA_PINS
+#if NDM_BUS_PIO
+#include "nd_bus_pio.h"          /* route device DMA to the real bus pins (PIO engine) */
+#else
 #include "nd_bus_gpio.h"         /* route device DMA to the real bus pins */
+#endif
 #endif
 #if NDM_DMA_VIA_MASTER
 #include "nd_bus_master_hal.h"   /* route device DMA through the real bus master */
@@ -357,8 +361,13 @@ void nd_devices_init(void)
 #if NDM_DMA_VIA_PINS
     /* The real thing: each DMA word is a bus-master cycle on the ND-100 bus
      * (BREQ, grant, address, data) into the machine's own memory, run by the
-     * gpio backend from nd_bus_gpio_poll(). nd_ndmem is not involved. */
+     * real-pins backend: in PIO (nd_bus_engine.pio), or by the gpio backend
+     * from nd_bus_gpio_poll(). nd_ndmem is not involved. */
+#if NDM_BUS_PIO
+    nd_dma_engine_init(&g_dma_engine, nd_bus_pio_dma_hal(), NULL);
+#else
     nd_dma_engine_init(&g_dma_engine, nd_bus_gpio_dma_hal(), NULL);
+#endif
 #elif NDM_DMA_VIA_MASTER
     /* Route each DMA word through the real nd_bus_master request/grant/data
      * handshake (against a virtual BCU over the same nd_ndmem window). Default
@@ -596,8 +605,8 @@ void nd_devices_tick(void)
      * machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK) chains via
      * completion callbacks either way. */
 #if NDM_DMA_VIA_PINS
-    /* On the real pins a DMA word is a bus cycle, and the bus only moves in
-     * nd_bus_gpio_poll() - once per pass of the bus loop, not in here. So
+    /* On the real pins a DMA word is a bus cycle, and its result only comes
+     * in with the backend's poll - once per pass of the bus loop, not in here. So
      * advance the engine ONE step per pass. Draining it in a loop would spin
      * 4096 times on a word that cannot complete until the next poll, and
      * keep the bus (IOX answers included) waiting all that time. */

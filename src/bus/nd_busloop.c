@@ -33,8 +33,25 @@
 
 #include "nd_bus_transport.h"
 #include "nd_bus_virtual.h"
-#if NDM_ENABLE_BUSGPIO
+#if NDM_BUS_PIO
+#include "nd_bus_pio.h"            /* real pins through the PIO bus engine */
+#include "nd_bus_pio_hw.h"
+#elif NDM_ENABLE_BUSGPIO
 #include "nd_bus_gpio.h"           /* Phase E: real-pins backend via nd_bus_slave */
+#endif
+
+/* The loop drives the real ND-100 bus, through one of the two backends:
+ * the PIO bus engine (NDM_BUS_PIO) or the polled gpio one (NDM_ENABLE_BUSGPIO,
+ * for the slow Tang rig). Both take the same calls. */
+#define ND_REAL_PINS (NDM_BUS_PIO || NDM_ENABLE_BUSGPIO)
+#if NDM_BUS_PIO
+#define nd_real_bus_init()            nd_bus_pio_hw_init()
+#define nd_real_bus_poll(dev)         nd_bus_pio_poll(dev)
+#define nd_real_bus_set_int(lvl, on)  nd_bus_pio_set_int((lvl), (on))
+#elif NDM_ENABLE_BUSGPIO
+#define nd_real_bus_init()            nd_bus_gpio_init()
+#define nd_real_bus_poll(dev)         nd_bus_gpio_poll(dev)
+#define nd_real_bus_set_int(lvl, on)  nd_bus_gpio_set_int((lvl), (on))
 #endif
 #include "nd_devices.h"
 #include "nd_intmap.h"             /* interrupt_bits -> logger sum/level (host-tested) */
@@ -148,11 +165,23 @@ uint32_t nd_busloop_core1_stage(void)
     return g_core1_stage;
 }
 
+/* Longest time between two polls of the real bus, in microseconds. This is
+ * what decides whether an IOX or IDENT is answered in time: the PIO backend
+ * needs two passes for a read and three for a write or an IDENT, plus about
+ * 0.5 us, and the ND-100's bus timer allows 8 us from the address. So a pass
+ * has to stay under about 2 us. Measure it on the board before trusting it. */
+static volatile uint32_t g_pass_max_us = 0;
+
+uint32_t nd_busloop_pass_max_us(void)
+{
+    return g_pass_max_us;
+}
+
 /* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
 static void busloop_task(void *pv)
 {
-#if NDM_ENABLE_BUSGPIO
-    /* Phase E: drive the REAL ND-100 bus. The gpio poll runs the verified
+#if ND_REAL_PINS
+    /* Phase E: drive the REAL ND-100 bus. The backend's poll runs the verified
      * nd_bus_slave handshake against the registry, so there is no separate
      * sample/dispatch/drive step (the handshake dispatches internally). */
     const nd_bus_slave_dev *slave_dev = nd_devices_bus_slave_dev();
@@ -160,6 +189,9 @@ static void busloop_task(void *pv)
     const nd_bus_transport *t = nd_bus_virtual_get();
 #endif
     uint16_t prev_bits = 0;
+#if ND_REAL_PINS
+    uint32_t last_poll_us = time_us_32();
+#endif
     (void)pv;
 
     /* Task #4: arm THIS core's (core 1) DWT write-watchpoints on the same two
@@ -172,7 +204,7 @@ static void busloop_task(void *pv)
 
     for (;;)
     {
-#if !NDM_ENABLE_BUSGPIO
+#if !ND_REAL_PINS
         bus_cycle    c;
         bus_response r;
 #endif
@@ -192,11 +224,19 @@ static void busloop_task(void *pv)
             continue;
         }
 
-#if NDM_ENABLE_BUSGPIO
+#if ND_REAL_PINS
         /* One real-bus step: sample pins -> nd_bus_slave handshake (which calls
-         * the device layer at the right edges) -> drive pins. */
+         * the device layer at the right edges) -> drive pins. With the PIO
+         * engine: take what the PIO delivered, queue what it has to do next. */
         C1_STAGE(20);
-        nd_bus_gpio_poll(slave_dev);
+        {
+            const uint32_t now_us = time_us_32();
+
+            if (now_us - last_poll_us > g_pass_max_us)
+                g_pass_max_us = now_us - last_poll_us;
+            last_poll_us = now_us;
+        }
+        nd_real_bus_poll(slave_dev);
         g_core1_sampled++;
 #else
         /* Drain all injected cycles: dispatch to the device, drive the reply. */
@@ -221,7 +261,7 @@ static void busloop_task(void *pv)
 
         C1_STAGE(40);
         bits = nd_devices_int_bits();
-#if NDM_ENABLE_BUSGPIO
+#if ND_REAL_PINS
         /* Real pins: hand the interrupt state to the backend (bit N of
          * interrupt_bits = ND level N). It blocks the IDENT chain before a line
          * is asserted and opens it again when none is left - without this the
@@ -234,7 +274,7 @@ static void busloop_task(void *pv)
         {
             uint16_t level;
             for (level = 10u; level <= 13u; level++)
-                nd_bus_gpio_set_int(level, ((bits >> level) & 1u) != 0u);
+                nd_real_bus_set_int(level, ((bits >> level) & 1u) != 0u);
         }
 #endif
         if (bits != prev_bits)
@@ -278,8 +318,8 @@ void nd_busloop_start(void)
     nd_bus_virtual_init();
     nd_core1_bridge_init();
     nd_devices_init();
-#if NDM_ENABLE_BUSGPIO
-    nd_bus_gpio_init();   /* every ND-bus GPIO to its SAFE state before driving */
+#if ND_REAL_PINS
+    nd_real_bus_init();   /* every ND-bus GPIO to its SAFE state before driving */
 #endif
 
     /* The bus loop: PINNED to core 1. High priority + never-blocking means it
