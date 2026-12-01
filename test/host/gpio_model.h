@@ -30,9 +30,10 @@ void     gm_reset(void);
 
 /* ---- ND-bus -> Pico (the test drives these) --------------------------- */
 
-/* Set the level an INPUT pin presents to the Pico (1 = released/high,
- * 0 = asserted/low). Used for the active-low bus control sniffs
- * (BAPR_IN / BIOXE_IN / BINACK_IN / INIDENT_IN, and any other sniff). */
+/* Set the level an INPUT pin presents to the Pico. This is the PIN level. The
+ * bus control sniffs (BAPR_IN, BIOXE_IN, BINACK_IN, INIDENT_IN, BMEM_IN,
+ * INGRANT_IN, ...) sit behind a 74LVC14 inverter, so for them 1 = bus line
+ * ASSERTED, 0 = released. gm_reset() leaves them all released (0). */
 void     gm_set_pin(unsigned pin, int level);
 
 /* Load the 3 input latches with the RAW 24-bit value on BD (active low, as

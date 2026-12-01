@@ -92,7 +92,7 @@ ndm_host_test(host_bus_master_hal test_bus_master_hal.c
 #      Needs nd_bus_pins.h from the card HAL on the include path.
 ndm_host_test(host_bus_gpio test_bus_gpio.c
     ${SRC_BUS}/nd_bus_gpio.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_arbiter.c
-    ${SRC_BUS}/nd_bus_ident_gate.c gpio_model.c)
+    ${SRC_BUS}/nd_bus_ident_gate.c ${SRC_BUS}/nd_bus_grant_gate.c gpio_model.c)
 target_include_directories(host_bus_gpio PRIVATE ${REPO_ROOT}/src/hal/rp2350-card)
 target_compile_definitions(host_bus_gpio PRIVATE NDM_ENABLE_BUSGPIO=1)
 
@@ -107,6 +107,12 @@ ndm_host_test(host_bus_arbiter test_bus_arbiter.c ${SRC_BUS}/nd_bus_arbiter.c)
 #       slave is shown a search only behind an unbroken chain block - after
 #       every step. Pure C, no shim.
 ndm_host_test(host_bus_ident_gate test_bus_ident_gate.c ${SRC_BUS}/nd_bus_ident_gate.c)
+
+# 2c4c. The DMA grant chain GATE: block before BREQ, freeze at BMEM, take or
+#       pass on (never both). Alone, and with the REAL nd_bus_master behind it
+#       against a small BCU + memory model. Safety property checked every step.
+ndm_host_test(host_bus_grant_gate test_bus_grant_gate.c
+    ${SRC_BUS}/nd_bus_grant_gate.c ${SRC_BUS}/nd_bus_master.c)
 
 # 2c5. The arbiter COMPOSED with the real slave + real master: derives the
 #      arbiter inputs from actual nd_bus_slave / nd_bus_master state (the glue

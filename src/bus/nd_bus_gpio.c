@@ -30,6 +30,7 @@
 #include "nd_bus_pins.h"
 #include "nd_bus_arbiter.h"        /* ownership interlock: no drive without the bus */
 #include "nd_bus_ident_gate.h"     /* IDENT chain: block or pass, never both        */
+#include "nd_bus_grant_gate.h"     /* DMA grant chain: take or pass, never both     */
 
 /* --- low-level pin helpers --------------------------------------------- *
  * DBUS (GPIO12..19) is bidirectional: INPUT while reading an input latch,
@@ -131,6 +132,14 @@ static nd_bus_ident_gate g_gate;
 static bool              g_gate_ready    = false;
 static bool              g_chain_blocked = false;
 
+/* DMA grant chain gate state. g_grant_blocked mirrors NDB_PIN_OE_DAISY_GRANT.
+ * g_dma_want is the request (nd_bus_gpio_dma_request); g_dma_granted says a
+ * grant that is ours is in. BREQ~ is written by nd_bus_gpio_poll() only. */
+static nd_bus_grant_gate g_grant_gate;
+static bool              g_grant_blocked = false;
+static bool              g_dma_want      = false;
+static bool              g_dma_granted   = false;
+
 /* Push the current mask through the LE_INT latch: drive DBUS, pulse LE_INT
  * (LOW->HIGH->LOW, capture on the rising edge like the LE_OUT latches), then
  * release DBUS back to input so it does not fight a later read. */
@@ -222,13 +231,16 @@ void nd_bus_gpio_init(void)
     int_latch_flush();
     nd_bus_gpio_int_outputs(true);
 
-    /* Daisy chains: default LOW = hardware pass-through ENABLED. The IDENT
-     * chain is blocked by nd_bus_gpio_poll() while an interrupt is asserted
-     * (ident_chain_apply below). The GRANT chain is not gated yet: there is no
-     * real-pins DMA master. TODO(hw): gate it the same way before BREQ is used. */
+    /* Daisy chains: default LOW = hardware pass-through ENABLED. The poll
+     * blocks the IDENT chain while an interrupt is asserted and the GRANT
+     * chain while a DMA request is out (ident_chain_apply / grant_chain_apply
+     * below); the two gate modules decide. */
     init_out(NDB_PIN_OE_DAISY_GRANT, 0); init_out(NDB_PIN_OE_DAISY_IDENT, 0);
     g_chain_blocked = false;
     g_gate_ready    = false;
+    g_grant_blocked = false;
+    g_dma_want      = false;
+    g_dma_granted   = false;
 }
 
 /* --- the poll: pins -> nd_bus_slave -> pins ----------------------------- *
@@ -262,6 +274,33 @@ static void __not_in_flash_func(ident_chain_apply)(bool want_block)
     g_chain_blocked = want_block;
 }
 
+/* The same for the DMA grant chain (the other half of U14): pin LOW =
+ * INGRANT~ passes to OUTGRANT~, pin HIGH = blocked. Never raised while a
+ * grant is passing through. */
+static void __not_in_flash_func(grant_chain_apply)(bool want_block)
+{
+    if (want_block == g_grant_blocked)
+        return;
+    if (want_block && trig_active(NDB_PIN_INGRANT_IN))
+        return;                         /* grant in flight: not now */
+
+    gpio_put(NDB_PIN_OE_DAISY_GRANT, want_block ? 1 : 0);
+    g_grant_blocked = want_block;
+}
+
+/* --- DMA bus request ---------------------------------------------------- *
+ * Only records the wish. The poll blocks the grant chain first and asserts
+ * BREQ~ one poll later (nd_bus_grant_gate.h has the rules). */
+void nd_bus_gpio_dma_request(bool want)
+{
+    g_dma_want = want;
+}
+
+bool nd_bus_gpio_dma_granted(void)
+{
+    return g_dma_granted;
+}
+
 /* Drive an active-low control line: level==true releases (HIGH), false asserts
  * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released.
  * These are WIRED-OR lines (BAPR/BDRY/BINPUT/BDAP/BREQ) - we may NEVER actively
@@ -278,6 +317,8 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     nd_bus_slave_out  out;
     nd_ident_gate_in  gate_in;
     nd_ident_gate_out gate_out;
+    nd_grant_gate_in  grant_in;
+    nd_grant_gate_out grant_out;
 
     /* One-time bind of the device layer to the handshake machine. */
     if (!g_slave_ready || g_slave.dev != dev)
@@ -289,6 +330,7 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     if (!g_gate_ready)
     {
         nd_bus_ident_gate_init(&g_gate);
+        nd_bus_grant_gate_init(&g_grant_gate);
         g_gate_ready = true;
     }
 
@@ -341,6 +383,26 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         g_int_mask = gate_out.bus_mask;
         int_latch_flush();
     }
+
+    /* --- DMA grant chain gate (nd_bus_grant_gate) ------------------------ *
+     * Decides: grant chain blocked or passing, whether BREQ~ may be on the
+     * bus, and whether a grant that arrives is ours. BREQ~ is a request, not
+     * a drive of the bus, so it is not gated by bus ownership below - but it
+     * goes out ONLY from here, behind a grant chain that is already blocked.
+     * TODO(hw): there is no real-pins DMA master yet. When it lands it must
+     * take its grant from nd_bus_gpio_dma_granted() (never the raw INGRANT~
+     * pin) and ask through the arbiter (master_want_bus / master_go). */
+    grant_in.bmem_n           = !trig_active(NDB_PIN_BMEM_IN);
+    grant_in.ingrant_n        = !trig_active(NDB_PIN_INGRANT_IN);
+    grant_in.want_breq        = g_dma_want;
+    grant_in.chain_is_blocked = g_grant_blocked;
+    nd_bus_grant_gate_step(&g_grant_gate, &grant_in, &grant_out);
+
+    /* Chain pin first, BREQ~ second: a request that is new this poll was only
+     * allowed because the block was seen in place a poll ago. */
+    grant_chain_apply(grant_out.chain_block);
+    drive_ctrl_n(NDB_PIN_BREQ_OUT, grant_out.breq_n);
+    g_dma_granted = !grant_out.ingrant_n;
 
     /* --- bus-ownership interlock (nd_bus_arbiter) ----------------------- *
      * The slave's response only reaches the shared BD transceiver / control

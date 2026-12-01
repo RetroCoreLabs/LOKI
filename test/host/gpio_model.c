@@ -171,8 +171,16 @@ void gm_reset(void)
     {
         dir_[i]  = GPIO_IN;
         outv_[i] = 0;
-        inv_[i]  = 1;           /* every bus line idles RELEASED (active low) */
+        inv_[i]  = 1;           /* open-drain / pulled-up lines idle HIGH */
     }
+    /* The bus control inputs reach their GPIO through a 74LVC14 inverter
+     * (U10/U11): a RELEASED bus line reads 0 at the pin, an asserted one 1. */
+    inv_[NDB_PIN_BAPR_IN]    = 0;  inv_[NDB_PIN_BIOXE_IN]   = 0;
+    inv_[NDB_PIN_BDAP_IN]    = 0;  inv_[NDB_PIN_BDRY_IN]    = 0;
+    inv_[NDB_PIN_BMEM_IN]    = 0;  inv_[NDB_PIN_BINACK_IN]  = 0;
+    inv_[NDB_PIN_BMCL_IN]    = 0;  inv_[NDB_PIN_BINPUT_IN]  = 0;
+    inv_[NDB_PIN_INGRANT_IN] = 0;  inv_[NDB_PIN_INIDENT_IN] = 0;
+    inv_[NDB_PIN_BERROR_IN]  = 0;
     latch_in_[0]  = latch_in_[1]  = latch_in_[2]  = 0xFF;   /* released BD */
     latch_out_[0] = latch_out_[1] = latch_out_[2] = 0x00;
     /* A real 74LVC574 powers up with UNDEFINED contents. Model that with a

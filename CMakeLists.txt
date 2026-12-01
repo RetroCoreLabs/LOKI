@@ -292,6 +292,7 @@ if(NDM_ENABLE_BUSGPIO)
         src/bus/nd_bus_gpio.c
         src/bus/nd_bus_arbiter.c         # ownership interlock: gates BD drive to one owner
         src/bus/nd_bus_ident_gate.c      # IDENT chain: block before asserting, answer or pass
+        src/bus/nd_bus_grant_gate.c      # DMA grant chain: block before BREQ, take or pass
     )
 endif()
 

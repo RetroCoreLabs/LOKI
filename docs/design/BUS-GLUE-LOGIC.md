@@ -210,10 +210,55 @@ How the chain gate works, and its limits:
 - This is the polled bit-bang backend. One poll takes several microseconds, so it follows the
   slow-clocked rig, not a real ND-100, where BINIDENT~ comes about 100 ns after BAPR~. The rules
   move unchanged into the PIO bus engine.
-- The grant chain (`NDB_PIN_OE_DAISY_GRANT`) is not gated yet. It needs the same treatment before
-  LOKI drives BREQ~ on real pins.
+- After a search has been passed on, the block has to be seen in place again (one poll) before
+  LOKI counts as flagged. A search for LOKI's own level inside that one poll is passed on as well
+  and nobody answers it; the CPU asks again because the interrupt line is still low.
+- The grant chain (`NDB_PIN_OE_DAISY_GRANT`) is gated the same way: next section.
 - Host tests: `host_bus_ident_gate` (the gate alone, safety property checked after every step) and
   `host_bus_gpio` (the gate in the pin backend).
+
+## DMA grant chain: what LOKI must do
+
+Source: ND-06.016.01 sec V.3 and V.4 (Fig. V.3.1, V.4.1, V.4.2), the 3207 readings. The grant chain is
+the other half of U14: INGRANT~ in, OUTGRANT~ on to the next slot, enable `NDB_PIN_OE_DAISY_GRANT`
+(low = pass, high = blocked). The rules are the IDENT rules with other signal names: the freeze
+point is the BMEM~ leading edge, the token is INGRANT~.
+
+| ND step | On LOKI |
+|---|---|
+| A controller asserts BREQ~ | Chain blocked first, BREQ~ (Q5) one step later, once the block has been seen in place. |
+| The bus control unit asserts BMEM~: this freezes the request status | A grant is LOKI's only if BREQ~ was already on the bus and the chain already blocked at this edge. |
+| INGRANT~ arrives; the first frozen requester takes it and stops the search | Ours: shown to the DMA master, chain stays blocked. Not ours: hidden from the master, chain opened so it goes on, closed again afterwards. |
+| Granted: release BREQ~, drive the address and BAPR~ | BREQ~ released at once; the chain stays blocked until INGRANT~ goes high. |
+| BDRY~ leading edge: the bus control unit releases BMEM~ and INGRANT~ | Chain passes again when there is no request left. |
+
+What is in the code (`src/bus/nd_bus_grant_gate.c`, wired into `src/bus/nd_bus_gpio.c`):
+
+- `nd_bus_gpio_dma_request()` only records the wish; `nd_bus_gpio_poll()` writes the chain pin and
+  BREQ~. `nd_bus_gpio_dma_granted()` reports a grant only if it is LOKI's.
+- BREQ~ is on the bus only behind a confirmed block. If a grant for another card has to be passed
+  on, BREQ~ is taken back while the chain is open and asserted again when the block is back. So the
+  bus control unit never freezes a request LOKI could not safely take.
+- A BMEM~ with no grant (the CPU's own memory cycles) changes nothing: LOKI stays blocked and
+  requesting.
+- The existing DMA master (`nd_bus_master.c`, a port of the Verilog master) keeps its own freeze
+  latch and an `outgrant_n` output. On LOKI the chain is U14 and a pin, so the gate decides: the
+  master's `outgrant_n` is not used, and the master only ever sees a grant the gate has flagged.
+- Host tests: `host_bus_grant_gate` (the gate alone, then the real master behind it against a small
+  bus control unit and memory model: a read, a write, and a card behind LOKI served first) and
+  `host_bus_gpio` (the pins).
+
+Limits:
+
+- **There is still no DMA master on the real pins.** The gate makes BREQ~ and the grant chain safe
+  for it; the address, strobes and data of the cycle itself are not wired to pins yet. Until they
+  are, do not call `nd_bus_gpio_dma_request(true)`: a grant nobody uses ends in the CPU's bus
+  timeout.
+- The same timing limits as for the IDENT chain: polled bit-bang code, several microseconds per
+  poll, good for the slow-clocked rig only. A grant passed on is late by one poll. The pin is never
+  raised while INGRANT~ reads low; what remains is the time between that read and the write.
+- The request does not go through the bus arbiter (`nd_bus_arbiter`) yet. The master backend must
+  ask there first.
 
 ## Not built: the full hardware version
 

@@ -99,6 +99,27 @@ static int chain_blocked(void)
     return gm_ctrl(NDB_PIN_OE_DAISY_IDENT);
 }
 
+/* 1 = the DMA grant chain is blocked, 0 = INGRANT~ passes to the next slot. */
+static int grant_blocked(void)
+{
+    return gm_ctrl(NDB_PIN_OE_DAISY_GRANT);
+}
+
+/* 1 = BREQ~ asserted on the bus (the pin is driven LOW to assert). */
+static int breq_asserted(void)
+{
+    return gm_ctrl(NDB_PIN_BREQ_OUT) == 0;
+}
+
+/* Drive BMEM~ / INGRANT~ as the bus control unit does (wire level in, the
+ * 74LVC14 inverts it on the way to the pin), then poll. */
+static void grant_poll(int bmem, int ingrant)
+{
+    gm_set_pin(NDB_PIN_BMEM_IN,    !bmem);
+    gm_set_pin(NDB_PIN_INGRANT_IN, !ingrant);
+    idle_poll();
+}
+
 int main(void)
 {
     gm_reset();
@@ -273,6 +294,65 @@ int main(void)
     idle_poll();
     CHECK_EQ(gm_int_latch(), 0x0u, "release: no line left on the bus");
     CHECK(!chain_blocked(), "release: IDENT chain passes again");
+
+    /* ============ DMA request: BLOCK the grant chain, THEN BREQ ============== *
+     * Same rule as for interrupts. If BREQ went out with the chain open, LOKI
+     * would take a grant that also went on to the next slot: two bus masters. */
+    CHECK(!grant_blocked(), "dma: grant chain passes after init");
+    CHECK(!breq_asserted(), "dma: BREQ released after init");
+    CHECK(!nd_bus_gpio_dma_granted(), "dma: no grant after init");
+
+    nd_bus_gpio_dma_request(true);
+    CHECK(!grant_blocked() && !breq_asserted(), "dma: the request alone touches no pin");
+
+    grant_poll(REL, REL);
+    CHECK(grant_blocked(), "dma: poll 1 blocks the grant chain");
+    CHECK(!breq_asserted(), "dma: poll 1 does NOT assert BREQ yet");
+
+    grant_poll(REL, REL);
+    CHECK(breq_asserted(), "dma: poll 2 asserts BREQ");
+    CHECK(!nd_bus_gpio_dma_granted(), "dma: not granted yet");
+
+    grant_poll(ASR, REL);                               /* BMEM: we are frozen in */
+    CHECK(!nd_bus_gpio_dma_granted(), "dma: BMEM alone is not a grant");
+    grant_poll(ASR, ASR);                               /* INGRANT arrives        */
+    CHECK(nd_bus_gpio_dma_granted(), "dma: the grant is ours");
+    CHECK(grant_blocked(), "dma: chain blocked, the grant does not go on");
+
+    nd_bus_gpio_dma_request(false);                     /* granted: drop BREQ     */
+    grant_poll(ASR, ASR);
+    CHECK(!breq_asserted(), "dma: BREQ released once granted");
+    CHECK(nd_bus_gpio_dma_granted() && grant_blocked(),
+          "dma: grant held and chain blocked for the whole cycle");
+
+    grant_poll(REL, REL);                               /* BDRY: the BCU ends the grant */
+    CHECK(!nd_bus_gpio_dma_granted(), "dma: grant over");
+    CHECK(!grant_blocked(), "dma: grant chain passes again");
+
+    /* ============ a grant that is NOT ours: pass it on ====================== *
+     * BMEM falls for another card's round before our BREQ is on the bus. */
+    grant_poll(ASR, REL);                               /* somebody's round begins */
+    nd_bus_gpio_dma_request(true);
+    grant_poll(ASR, REL);                               /* block written           */
+    grant_poll(ASR, REL);                               /* BREQ out, too late      */
+    CHECK(breq_asserted() && grant_blocked(), "other: we are blocked and requesting");
+    grant_poll(ASR, ASR);                               /* its grant reaches us    */
+    CHECK(!nd_bus_gpio_dma_granted(), "other: that grant is not ours");
+    CHECK(!grant_blocked(), "other: chain opened, the grant goes on");
+    CHECK(!breq_asserted(), "other: BREQ taken back while the chain is open");
+    grant_poll(REL, REL);                               /* round over              */
+    CHECK(grant_blocked(), "other: chain blocked again");
+    grant_poll(REL, REL);
+    CHECK(breq_asserted(), "other: BREQ back on the bus");
+    grant_poll(ASR, REL);                               /* the next round          */
+    grant_poll(ASR, ASR);
+    CHECK(nd_bus_gpio_dma_granted(), "other: the next grant is ours");
+    nd_bus_gpio_dma_request(false);
+    grant_poll(REL, REL);
+    CHECK(!grant_blocked() && !breq_asserted(), "other: all released afterwards");
+
+    /* The two chains are independent halves of U14. */
+    CHECK(!chain_blocked(), "dma: the IDENT chain was never touched by the grant gate");
 
     TD_DONE();
 }

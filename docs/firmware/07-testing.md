@@ -58,8 +58,9 @@ ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 | `host_bus_slave` | the ND-100 bus-slave IOX/IDENT handshake FSM | `nd_bus_slave.c` |
 | `host_bus_master` | the DMA bus master FSM vs a BCU+memory model (incl. read skew) | `nd_bus_master.c` |
 | `host_bus_master_hal` | a device DMA word through the master into the shared `nd_ndmem` | `nd_bus_master_hal.c`, `nd_bus_master.c`, `nd_ndmem.c` |
-| `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, IDENT chain block before an interrupt line is asserted | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c` |
+| `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, IDENT chain block before an interrupt line is asserted, grant chain block before BREQ | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c`, `nd_bus_grant_gate.c` |
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
+| `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
 | `host_media_parse` | the `/ndm.cfg` line parser | `ndm_media_parse.c` |

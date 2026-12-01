@@ -80,6 +80,22 @@ void nd_bus_gpio_set_int(uint16_t level, bool assert);
  * after first flushing an all-released mask (the latch powers up random). */
 void nd_bus_gpio_int_outputs(bool enable);
 
+/* ---- DMA bus request (BREQ~) and the grant chain ------------------------- *
+ * nd_bus_gpio_dma_request(true) only RECORDS the wish; nd_bus_gpio_poll() acts:
+ *   poll 1 blocks the grant chain (NDB_PIN_OE_DAISY_GRANT), poll 2 sees the
+ *   block in place and asserts BREQ~. Later if a grant is passing just then.
+ * nd_bus_gpio_dma_granted() is true while a grant that is OURS is in: the
+ * round's BMEM~ edge came after our BREQ~ was on the bus and the chain blocked.
+ * Any other grant is passed on to the next slot and never reported here.
+ * On the grant: call nd_bus_gpio_dma_request(false) (BREQ~ is released, the
+ * chain stays blocked until INGRANT~ goes high) and run the memory cycle.
+ * Rules: nd_bus_grant_gate.h.
+ *
+ * DO NOT call nd_bus_gpio_dma_request(true) until a real-pins DMA master runs
+ * the cycle: a grant that nobody uses ends in the CPU's bus timeout. */
+void nd_bus_gpio_dma_request(bool want);
+bool nd_bus_gpio_dma_granted(void);
+
 #ifdef __cplusplus
 }
 #endif
