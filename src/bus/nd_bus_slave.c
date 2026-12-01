@@ -51,14 +51,30 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
     /* --- Address phase: BAPR falling (NDBus.cpp:55-91) -------------------- *
      * Capture the de-inverted 24-bit address, decide direction from bit 0
      * (0 = read, 1 = write), and claim-check BOTH parities because bit 0 is
-     * the R/W flag, not part of the register match. */
+     * the R/W flag, not part of the register match.
+     *
+     * A cycle is OURS only if a device claims the address AND it is not a
+     * memory cycle. BMEM~ low at BAPR~ means the address is a memory address,
+     * from the CPU or from a DMA master (our own included): ND's 3207 blocks
+     * its address comparator with BMEM~ for exactly this reason, or a memory
+     * address with the same low bits would be taken for an IOX address.
+     *
+     * `phase` leaves IDLE ONLY for a cycle that is ours. NDBus.cpp set it on
+     * every BAPR and cleared it only when BIOXE went high - so after any
+     * memory cycle or IDENT (no BIOXE follows) the slave looked busy for good,
+     * and the bus arbiter, which reads phase != IDLE as "slave cycle in
+     * progress", would never let the DMA master have the bus. */
     if (bapr_fall)
     {
         s->bus_address = (~in->bd_out_n) & 0xFFFFFFu;         /* :59 invert    */
-        s->bus_claimed = s->dev->claims(s->dev->ctx, s->bus_address & ~1u) ||
-                         s->dev->claims(s->dev->ctx, s->bus_address |  1u); /* :75 */
-        s->phase   = (s->bus_address & 1u) ? ND_BUS_SLAVE_WRITE
-                                           : ND_BUS_SLAVE_READ;  /* :78-87    */
+        s->bus_claimed = in->bmem_n &&
+                         (s->dev->claims(s->dev->ctx, s->bus_address & ~1u) ||
+                          s->dev->claims(s->dev->ctx, s->bus_address |  1u)); /* :75 */
+        if (!s->bus_claimed)
+            s->phase = ND_BUS_SLAVE_IDLE;                     /* not for us    */
+        else
+            s->phase = (s->bus_address & 1u) ? ND_BUS_SLAVE_WRITE
+                                             : ND_BUS_SLAVE_READ;  /* :78-87  */
         s->binput_n = true;                                   /* :90 clear     */
     }
 
@@ -122,6 +138,12 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
         }
         /* Always release the ident data lines so no stale code lingers. */
         s->bd_in_n = ND_BUS_RELEASED;
+
+        /* That address cycle was an IDENT. If its level code also happened to
+         * be a claimed IOX address, the IOX state it left behind ends here:
+         * no BIOXE will come to clear it. */
+        s->phase       = ND_BUS_SLAVE_IDLE;
+        s->bus_claimed = false;
     }
 
     /* --- IOX data phase: BIOXE falling (NDBus.cpp:194-217) ---------------- *
@@ -172,6 +194,7 @@ void nd_bus_slave_step(nd_bus_slave *s, const nd_bus_slave_in *in,
         s->binput_n = true;
         s->bd_in_n  = ND_BUS_RELEASED;
         s->phase    = ND_BUS_SLAVE_IDLE;
+        s->bus_claimed = false;
     }
 
     /* Latch previous levels for next step's edge detection (NDBus.cpp:312+). */

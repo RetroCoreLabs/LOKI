@@ -205,6 +205,14 @@ the bit-bang backend drives BD first, a PIO version needs an explicit delay.
 `nd_bus_slave.c` now differs on purpose from its twins in the nd-120 repository
 (`NDBus.cpp`, `ND_BUS_SLAVE.v`), which still use BINPUT~/BINACK~ for IDENT. They were not changed.
 
+Also since 2026-12-01: an address is LOKI's only if BMEM~ is high at BAPR~ (the 3207 blocks its
+address comparator with BMEM~), and the slave's cycle state is idle unless a cycle is LOKI's. It
+used to be set on every BAPR~ and cleared only when BIOXE~ went high, so after a memory cycle or
+an IDENT the bus arbiter saw the slave as busy and would have kept the DMA master off the bus.
+One case is left: an IDENT that is not LOKI's, with a level code (004, 011, 022, 043) that is also
+a claimed IOX address. The slave never sees that search end, so the state clears at the next
+BAPR~.
+
 How the chain gate works, and its limits:
 
 - `nd_bus_gpio_set_int()` only records the wish. `nd_bus_gpio_poll()` raises the chain pin on one

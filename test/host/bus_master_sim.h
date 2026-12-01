@@ -32,6 +32,7 @@ static void bms_step(bms_sim *S)
 static void bms_idle(bms_sim *S)
 {
     S->in.bapr_n     = true;
+    S->in.bmem_n     = true;      /* IOX and IDENT cycles are not memory cycles */
     S->in.bioxe_n    = true;
     S->in.binack_n   = true;
     S->in.outident_n = true;

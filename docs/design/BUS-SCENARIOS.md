@@ -196,6 +196,19 @@ flowchart TD
 never asserted and BD stays released (`0xFFFFFF`) → CPU reads 0. Confirmed by the test
 `bus_master_sim.h: bms_iox_read(expect_claimed=false)` which asserts BINPUT/BDRY never fire.
 
+**When a cycle is ours, and when it ends (changed 2026-12-01).** The diagrams above show a
+claimed address. At `bapr_fall` the slave now sets:
+
+- `bus_claimed` = a device claims the address **and BMEM is high**. BMEM low at BAPR is a
+  memory cycle (CPU or a DMA master, our own included); its address is never an IOX address,
+  even with the same low bits. ND's 3207 blocks its address comparator with BMEM the same way.
+- `phase` = READ/WRITE only if `bus_claimed`, otherwise IDLE.
+
+`phase` returns to IDLE when BIOXE goes high, when an IDENT search ends, or at the next BAPR
+that is not for us. Before, `phase` was set on every BAPR and cleared only by BIOXE going high,
+so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase != IDLE` as
+`slave_active` and would never have handed the bus to the DMA master.
+
 ---
 
 ## 4. Scenario: IOX write (CPU writes one of our device registers)

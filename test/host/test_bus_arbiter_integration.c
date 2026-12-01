@@ -61,8 +61,64 @@ int main(void)
     nd_bus_arbiter_init(&arb);
     nd_bus_slave_init(&slv, &g_dev);
     memset(&sin, 0, sizeof sin);
-    sin.bapr_n = sin.bioxe_n = sin.binack_n = sin.outident_n = true;
+    sin.bapr_n = sin.bmem_n = sin.bioxe_n = sin.binack_n = sin.outident_n = true;
     sin.bd_out_n = RELEASED;
+
+    /* ============ PART 0: bus traffic that is NOT ours ==================== *
+     * Memory cycles, an IOX for another card and an IDENT all strobe BAPR,
+     * and none of them ends with a BIOXE addressed to us. After each one the
+     * slave must be idle again, so that a waiting DMA request gets the bus.
+     * (The slave used to stay "busy" from any BAPR until a BIOXE went high:
+     * after the first memory cycle the master was locked out for good.) */
+    {
+        /* {bapr,bmem,bioxe,outident,bd} per bus step */
+        static const struct { int ba, bm, bi, id; uint32_t bd; const char *what; } seq[] = {
+            { 0, 0, 1, 1, INV(0x123456), "memory cycle" },
+            { 1, 0, 1, 1, RELEASED,      "memory cycle" },
+            { 1, 1, 1, 1, RELEASED,      "memory cycle" },
+            { 0, 0, 1, 1, INV(0x40),     "memory cycle on our IOX address bits" },
+            { 1, 0, 1, 1, RELEASED,      "memory cycle on our IOX address bits" },
+            { 1, 1, 1, 1, RELEASED,      "memory cycle on our IOX address bits" },
+            { 0, 1, 1, 1, INV(0x200),    "IOX for another card" },
+            { 1, 1, 1, 1, RELEASED,      "IOX for another card" },
+            { 1, 1, 0, 1, RELEASED,      "IOX for another card" },
+            { 1, 1, 1, 1, RELEASED,      "IOX for another card" },
+            { 0, 1, 1, 1, INV(0011),     "IDENT" },
+            { 1, 1, 1, 1, RELEASED,      "IDENT" },
+            { 1, 1, 1, 0, RELEASED,      "IDENT" },
+            { 1, 1, 1, 1, RELEASED,      "IDENT" },
+        };
+        for (i = 0; i < (int)(sizeof seq / sizeof seq[0]); i++)
+        {
+            sin.bapr_n     = seq[i].ba;
+            sin.bmem_n     = seq[i].bm;
+            sin.bioxe_n    = seq[i].bi;
+            sin.binack_n   = true;
+            sin.outident_n = seq[i].id;
+            sin.bd_out_n   = seq[i].bd;
+            nd_bus_slave_step(&slv, &sin, &sout);
+
+            memset(&ain, 0, sizeof ain);
+            arb_from_slave(&slv, &sout, &ain);
+            CHECK(!ain.slave_active, seq[i].what);
+            nd_bus_arbiter_step(&arb, &ain, &aout);
+            CHECK(aout.owner == ND_ARB_NONE, "not ours: nobody owns the bus");
+        }
+
+        /* A DMA request now gets the bus at once. */
+        memset(&ain, 0, sizeof ain);
+        arb_from_slave(&slv, &sout, &ain);
+        ain.master_want_bus = true;
+        nd_bus_arbiter_step(&arb, &ain, &aout);
+        CHECK(aout.owner == ND_ARB_MASTER && aout.master_go,
+              "not ours: the DMA master is not locked out by foreign bus traffic");
+
+        /* back to idle for the parts below */
+        memset(&ain, 0, sizeof ain);
+        nd_bus_arbiter_step(&arb, &ain, &aout);
+        CHECK(aout.owner == ND_ARB_NONE, "not ours: arbiter idle again");
+        sin.bmem_n = true;
+    }
 
     /* ============ PART 1: real IOX read, DMA pending the whole time ====== *
      * The scripted CPU-side read sequence (mirrors bus_master_sim.h, one step

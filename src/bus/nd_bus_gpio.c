@@ -342,6 +342,7 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
      * daisy input arriving at this slot) does NOT go to the slave directly:
      * the chain gate below decides whether a search is ours. */
     in.bapr_n     = !trig_active(NDB_PIN_BAPR_IN);
+    in.bmem_n     = !trig_active(NDB_PIN_BMEM_IN);
     in.bioxe_n    = !trig_active(NDB_PIN_BIOXE_IN);
     in.binack_n   = !trig_active(NDB_PIN_BINACK_IN);
     gate_in.inident_n = !trig_active(NDB_PIN_INIDENT_IN);

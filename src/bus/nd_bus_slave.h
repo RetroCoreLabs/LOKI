@@ -29,6 +29,8 @@
 **   a. BDAP is never asserted: only a DMA master drives it.              **
 **   b. IDENT is answered with the ident code on BD and BDRY, at once.    **
 **      No BINPUT, no wait for BINACK - those belong to an IOX read.      **
+**   c. An address is ours only if BMEM is high at BAPR (not a memory     **
+**      cycle), and the cycle state is IDLE unless a cycle is ours.       **
 **                                                                        **
 ** SIGNAL CONVENTION: every *_n field carries the raw wire LEVEL, active   **
 ** low - true (1) = released/inactive/high, false (0) = ASSERTED/low. So   **
@@ -73,6 +75,9 @@ typedef struct nd_bus_slave_dev
 typedef struct nd_bus_slave_in
 {
     bool     bapr_n;      /* Bus Address PResent  - falling edge = capture addr */
+    bool     bmem_n;      /* Bus MEMory reference - asserted (false) at BAPR =  *
+                           * a memory address, never an IOX address for us.    *
+                           * MUST be driven: leave it true if there is no BMEM. */
     bool     bioxe_n;     /* Bus I/O eXecute      - opens the IOX data phase    */
     bool     binack_n;    /* Bus INput ACKnowledge- CPU ready for IOX read data */
     bool     outident_n;  /* IDENT poll token     - falling edge = IDENT poll   */
@@ -89,7 +94,11 @@ typedef struct nd_bus_slave_out
     bool     bdry_n;      /* data ready / accepted (terminates the data phase)  */
 } nd_bus_slave_out;
 
-/** Internal transaction phase, from the address LSB at BAPR (NDBus.cpp). */
+/** Internal transaction phase. IDLE unless an IOX cycle addressed to one of
+ *  our devices is in progress: set at BAPR (direction from the address LSB)
+ *  only for a claimed, non-memory address; back to IDLE when BIOXE goes high,
+ *  when an IDENT search ends, or at the next BAPR that is not for us. The bus
+ *  arbiter reads phase != IDLE as "slave cycle in progress". */
 typedef enum
 {
     ND_BUS_SLAVE_IDLE  = 0,

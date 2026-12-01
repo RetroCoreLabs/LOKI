@@ -288,6 +288,85 @@ int main(void)
         S.in.outident_n = true;
         bms_step(&S); bms_step(&S);
         CHECK(S.out.bdry_n, "stray BINACK: released normally afterwards");
+
+        /* 11b: that IDENT's level code was also a claimed IOX address, so the
+         *      address cycle left IOX state behind - and no BIOXE comes to
+         *      clear it. It must end with the search. */
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE,
+              "cycle state: IDLE after an IDENT on a claimed address");
+    }
+
+    /* 12: the cycle state is IDLE unless a cycle is OURS. The bus arbiter
+     *     reads phase != IDLE as "slave cycle in progress"; a state that
+     *     sticks would keep the DMA master off the bus for good. */
+    {
+        fake_dev d2 = { .base = FD_BASE, .int_pending = false };
+        nd_bus_slave_dev v2 = { fd_claims, fd_read, fd_write, fd_ident, &d2 };
+
+        bms_init(&S, &v2);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "cycle state: IDLE after init");
+
+        /* an address nobody claims */
+        bms_apr(&S, 0500u);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE,
+              "cycle state: IDLE after a BAPR that is not for us");
+
+        /* a claimed read: busy from BAPR until BIOXE goes high */
+        bms_apr(&S, FD_BASE);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_READ, "cycle state: READ on a claimed address");
+        S.in.bioxe_n = false;
+        bms_step(&S);
+        S.in.binack_n = false;
+        bms_step(&S);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_READ, "cycle state: still READ in the data phase");
+        S.in.binack_n = true;
+        S.in.bioxe_n  = true;
+        bms_step(&S);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "cycle state: IDLE when BIOXE goes high");
+
+        /* a claimed address followed by a BAPR for somebody else: the old
+         * state must not survive the new address cycle */
+        bms_apr(&S, FD_BASE);
+        bms_apr(&S, 0500u);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE,
+              "cycle state: a new BAPR that is not for us clears it");
+
+        /* an IDENT for a level we do not have: no BIOXE follows */
+        bms_apr(&S, 0011u);
+        S.in.outident_n = false;
+        bms_step(&S);
+        S.in.outident_n = true;
+        bms_step(&S);
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "cycle state: IDLE after an IDENT");
+    }
+
+    /* 13: a MEMORY cycle is never ours. BMEM is low at BAPR; the address is a
+     *     memory address, even if its low bits equal one of our IOX addresses
+     *     (ND's 3207 blocks its address comparator with BMEM). */
+    {
+        fake_dev d3 = { .base = FD_BASE, .int_pending = false };
+        nd_bus_slave_dev v3 = { fd_claims, fd_read, fd_write, fd_ident, &d3 };
+
+        bms_init(&S, &v3);
+        S.in.bmem_n = false;                             /* memory cycle */
+        bms_apr(&S, FD_CONTROL);                         /* same bits as our write reg */
+        CHECK(S.slave.phase == ND_BUS_SLAVE_IDLE, "memory cycle: not ours, state IDLE");
+        CHECK(!S.slave.bus_claimed, "memory cycle: address not claimed");
+
+        /* Even if a BIOXE followed (it does not on a real bus), nothing happens. */
+        S.in.bd_out_n = (~(uint32_t)0x0001u) & 0xFFFFFFu;
+        S.in.bioxe_n  = false;
+        bms_step(&S); bms_step(&S);
+        CHECK(S.out.bdry_n && S.out.binput_n, "memory cycle: no answer");
+        CHECK(!d3.int_pending, "memory cycle: the device was not written");
+        S.in.bioxe_n  = true;
+        S.in.bd_out_n = 0xFFFFFFu;
+        S.in.bmem_n   = true;
+        bms_step(&S);
+
+        /* The same address as a real IOX (BMEM high) is taken. */
+        bms_iox_write(&S, FD_CONTROL, 0x0001u);
+        CHECK(d3.int_pending, "memory cycle: the same address as an IOX is ours");
     }
 
     TD_DONE();
