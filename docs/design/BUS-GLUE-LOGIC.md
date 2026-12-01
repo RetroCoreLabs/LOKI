@@ -185,17 +185,35 @@ Rules for firmware:
 6. **Pass on quickly.** If LOKI is blocked for one level and the search is for another, LOKI's
    reaction time is added to the search for every card behind it. That decision belongs in PIO.
 
-State of the code on 2026-12-01 (`src/bus/nd_bus_slave.c`, `src/bus/nd_bus_gpio.c`), nothing changed:
+State of the code on 2026-12-01 (`src/bus/nd_bus_slave.c`, `src/bus/nd_bus_gpio.c`,
+`src/bus/nd_bus_ident_gate.c`):
 
 | Rule | Code today |
 |---|---|
 | 4, BDRY~ release | **Correct.** BDRY~, BINPUT~ and BD are released when BINIDENT~ goes high (`outident_rise`). |
 | 3, no BINPUT~/BINACK~ | **Wrong.** BINPUT~ is asserted when BINIDENT~ falls, and BDRY~ only comes when BINACK~ falls. If the CPU sends no BINACK~ in an IDENT cycle, LOKI never answers and the CPU times out. |
-| 2 and 6, the chain | **Missing.** `NDB_PIN_OE_DAISY_IDENT` is set to pass-through at start-up and never changed. LOKI answers while BINIDENT~ also goes on to the next slot, so a card behind LOKI with an interrupt on the same level answers too. |
-| 1, freeze | **Missing.** The devices are asked when BINIDENT~ falls, not at the BAPR~ edge. |
+| 2 and 6, the chain | **Done in the bit-bang backend** (`nd_bus_ident_gate.c`). The chain is blocked before an interrupt line is asserted, stays blocked while LOKI answers, is opened for a search on another level and closed again afterwards. Before this, the pin was never changed and LOKI answered while the search also went on to the next slot. Timing is only as good as the poll loop: see the limits below. |
+| 1, freeze | **Done** in the same module. The slave is shown a search only if that interrupt line was on the bus and the chain block in place before the search's BAPR~. |
 | BINACK~ branch | The IOX read case is tested before the IDENT case. A poll code that is also a claimed IOX address would return IOX read data. Goes away with rule 3. |
 
 Not known: whether the ND CPU answers BINACK~ if a card does assert BINPUT~ during an IDENT.
+
+How the chain gate works, and its limits:
+
+- `nd_bus_gpio_set_int()` only records the wish. `nd_bus_gpio_poll()` raises the chain pin on one
+  poll and asserts the interrupt line on the next, after it has seen the pin high with BAPR~ and
+  BINIDENT~ both idle. A release goes out on the next poll.
+- The pin is raised only if BINIDENT~ reads high immediately before the write. Raising it while a
+  search pulse is passing through U14 would cut the pulse short for the cards behind LOKI. What
+  remains is the time between that read and the write: tens of nanoseconds in this code, about
+  15 ns for a PIO version.
+- This is the polled bit-bang backend. One poll takes several microseconds, so it follows the
+  slow-clocked rig, not a real ND-100, where BINIDENT~ comes about 100 ns after BAPR~. The rules
+  move unchanged into the PIO bus engine.
+- The grant chain (`NDB_PIN_OE_DAISY_GRANT`) is not gated yet. It needs the same treatment before
+  LOKI drives BREQ~ on real pins.
+- Host tests: `host_bus_ident_gate` (the gate alone, safety property checked after every step) and
+  `host_bus_gpio` (the gate in the pin backend).
 
 ## Not built: the full hardware version
 

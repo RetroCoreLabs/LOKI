@@ -86,6 +86,19 @@ static void poll_cycle(int bapr, int bioxe, int binack, int ident, uint32_t raw)
     nd_bus_gpio_poll(&g_dev);
 }
 
+/* A poll with every bus line released. nd_bus_gpio_set_int() only records a
+ * wish; the chain block and the interrupt latch are written by the poll. */
+static void idle_poll(void)
+{
+    poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+}
+
+/* 1 = the IDENT chain is blocked (U14 off), 0 = BINIDENT~ passes to the next slot. */
+static int chain_blocked(void)
+{
+    return gm_ctrl(NDB_PIN_OE_DAISY_IDENT);
+}
+
 int main(void)
 {
     gm_reset();
@@ -126,27 +139,20 @@ int main(void)
     poll_cycle(REL, REL, REL, REL, INV(0x55AAu));       /* BIOXE rising: release */
     CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "write: BDRY released");
 
-    /* ===================== IDENT (level 11 -> code) =================== *
-     * The level is the address captured at BAPR (0011 octal = 9), decoded
-     * by the slave's 004/011/022/043 table; OUTIDENT then polls it. */
-    poll_cycle(ASR, REL, REL, REL, INV(0011u));         /* BAPR falling: addr=011 */
-    poll_cycle(REL, REL, REL, ASR, INV(0011u));         /* OUTIDENT falling: poll */
-    CHECK_EQ(g_dev_state.last_ident_level, DEV_IDENT_LVL,
-             "ident: slave decoded octal 011 -> level 11");
-    CHECK(gm_bus_driven(), "ident: 245 drives the ident code");
-    CHECK_EQ(gm_output_latch(), INV(DEV_IDENT_CODE),
-             "ident: inverted ident code in the output latches");
-    CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 0, "ident: BINPUT asserted");
-
-    poll_cycle(REL, REL, REL, REL, INV(0011u));         /* OUTIDENT rising: release */
-    CHECK(!gm_bus_driven(), "ident: bus released after the poll");
-
-    /* ===================== INTERRUPTS via LE_INT ===================== *
-     * BINT10..13 are LATCHED, not dedicated pins: nd_bus_gpio_set_int writes a
-     * 4-bit mask onto DBUS and pulses LE_INT, capturing it into the 4th 574.
-     * gm_int_latch() returns what that latch holds (bit n = level 10+n). This
-     * proves the mask maintenance + the DBUS+strobe path (not 4 GPIO). */
+    /* ============ IDENT with NO interrupt asserted: pass, never answer ======= *
+     * The device would hand out a code for level 11, but LOKI has no interrupt
+     * line asserted, so the chain passes and the search is not ours. */
     CHECK_EQ(gm_int_latch(), 0x0u, "int: all released after init");
+    CHECK(!chain_blocked(), "chain: passes after init");
+
+    g_dev_state.last_ident_level = 0u;
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));         /* BAPR falling: code 011 */
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));         /* BINIDENT falling       */
+    CHECK(!gm_bus_driven(), "no int: the search is not answered");
+    CHECK(gm_ctrl(NDB_PIN_BDRY_OUT) == 1, "no int: BDRY stays released");
+    CHECK(!chain_blocked(), "no int: the search passes to the next slot");
+    CHECK_EQ(g_dev_state.last_ident_level, 0u, "no int: the devices are not even asked");
+    poll_cycle(REL, REL, REL, REL, INV(0011u));         /* BINIDENT rising        */
 
     /* /OE_INT (GPIO40): the latch powers up with garbage (model: 0x0B), so init
      * must flush mask 0 BEFORE enabling the latch outputs - the backplane must
@@ -156,23 +162,86 @@ int main(void)
     CHECK(gm_int_outputs_enabled(), "int: latch outputs enabled after init");
     CHECK_EQ(gm_int_bus(), 0x0u, "int: no BINT line asserted on the bus after init");
 
-    nd_bus_gpio_set_int(11u, true);                     /* assert level 11 -> bit1 */
-    CHECK_EQ(gm_int_latch(), 0x2u, "int: level 11 asserted (bit1) via LE_INT latch");
-    CHECK_EQ(gm_int_bus(), 0x2u, "int: level 11 reaches the bus (outputs enabled)");
+    /* ============ raising an interrupt: BLOCK the chain, THEN assert ========= *
+     * BINT10..13 are LATCHED, not dedicated pins: the poll writes a 4-bit mask
+     * onto DBUS and pulses LE_INT, capturing it into the 4th 574 (gm_int_latch(),
+     * bit n = level 10+n). The IDENT chain must be blocked before the line goes
+     * low, or LOKI would answer a search that also went on to the next slot. */
+    nd_bus_gpio_set_int(11u, true);                     /* want level 11 -> bit1 */
+    CHECK_EQ(gm_int_latch(), 0x0u, "raise: set_int alone puts nothing on the bus");
+    CHECK(!chain_blocked(), "raise: set_int alone does not touch the chain");
 
+    idle_poll();
+    CHECK(chain_blocked(), "raise: poll 1 blocks the IDENT chain");
+    CHECK_EQ(gm_int_latch(), 0x0u, "raise: poll 1 does NOT assert the line yet");
+
+    idle_poll();
+    CHECK_EQ(gm_int_latch(), 0x2u, "raise: poll 2 asserts level 11 (bit1) via LE_INT");
+    CHECK_EQ(gm_int_bus(), 0x2u, "raise: level 11 reaches the bus (outputs enabled)");
+
+    /* ===================== IDENT, our level (11 -> code) =============== *
+     * The level is the address captured at BAPR (0011 octal = 9), decoded
+     * by the 004/011/022/043 table; BINIDENT then polls it. */
+    poll_cycle(ASR, REL, REL, REL, INV(0011u));         /* BAPR falling: addr=011 */
+    poll_cycle(REL, REL, REL, ASR, INV(0011u));         /* BINIDENT falling: poll */
+    CHECK_EQ(g_dev_state.last_ident_level, DEV_IDENT_LVL,
+             "ident: slave decoded octal 011 -> level 11");
+    CHECK(gm_bus_driven(), "ident: 245 drives the ident code");
+    CHECK_EQ(gm_output_latch(), INV(DEV_IDENT_CODE),
+             "ident: inverted ident code in the output latches");
+    CHECK(gm_ctrl(NDB_PIN_BINPUT_OUT) == 0, "ident: BINPUT asserted");
+    CHECK(chain_blocked(), "ident: chain stays blocked while we answer");
+
+    poll_cycle(REL, REL, REL, REL, INV(0011u));         /* BINIDENT rising: release */
+    CHECK(!gm_bus_driven(), "ident: bus released after the poll");
+    CHECK(chain_blocked(), "ident: chain still blocked, level 11 is still asserted");
+
+    /* ============ IDENT, another level (12): pass it on ================= *
+     * We are blocked for level 11, the CPU searches level 12 for a card behind
+     * us. Not ours: do not answer, open the chain for this search, close it
+     * again afterwards. */
+    g_dev_state.last_ident_level = 0u;
+    poll_cycle(ASR, REL, REL, REL, INV(0022u));         /* BAPR falling: code 022 */
+    poll_cycle(REL, REL, REL, ASR, INV(0022u));         /* BINIDENT falling       */
+    CHECK(!gm_bus_driven(), "other level: not answered");
+    CHECK(!chain_blocked(), "other level: chain opened, the search goes on");
+    CHECK_EQ(g_dev_state.last_ident_level, 0u, "other level: the devices are not asked");
+    poll_cycle(REL, REL, REL, REL, INV(0022u));         /* BINIDENT rising        */
+    CHECK(chain_blocked(), "other level: chain blocked again after the search");
+    CHECK_EQ(gm_int_latch(), 0x2u, "other level: level 11 stayed asserted throughout");
+    idle_poll();                                        /* block seen in place again */
+
+    /* ===================== more interrupt lines ====================== */
     nd_bus_gpio_set_int(13u, true);                     /* add level 13 -> bit3 */
+    idle_poll();
     CHECK_EQ(gm_int_latch(), 0xAu, "int: levels 11+13 held together (mask 0b1010)");
 
     nd_bus_gpio_set_int(10u, true);                     /* add level 10 -> bit0 */
     nd_bus_gpio_set_int(12u, true);                     /* add level 12 -> bit2 */
+    idle_poll();
     CHECK_EQ(gm_int_latch(), 0xFu, "int: all four levels asserted (mask 0b1111)");
 
+    /* ============ IDENT, our line but no device has a code (12) ========== *
+     * Level 12 is asserted, so the search is shown to the slave - but the test
+     * device only knows level 11. Nobody answers: pass the search on. */
+    g_dev_state.last_ident_level = 0u;
+    poll_cycle(ASR, REL, REL, REL, INV(0022u));         /* BAPR falling: code 022 */
+    poll_cycle(REL, REL, REL, ASR, INV(0022u));         /* BINIDENT falling       */
+    CHECK_EQ(g_dev_state.last_ident_level, 12u, "no code: the devices were asked");
+    CHECK(!gm_bus_driven(), "no code: nothing driven");
+    CHECK(!chain_blocked(), "no code: chain opened, the search goes on");
+    poll_cycle(REL, REL, REL, REL, INV(0022u));         /* BINIDENT rising        */
+    CHECK(chain_blocked(), "no code: chain blocked again after the search");
+    idle_poll();
+
     nd_bus_gpio_set_int(11u, false);                    /* clear just level 11 */
+    idle_poll();
     CHECK_EQ(gm_int_latch(), 0xDu, "int: clearing level 11 leaves 10+12+13 (0b1101)");
 
     /* Out-of-range levels are ignored, mask unchanged. */
     nd_bus_gpio_set_int(9u,  true);
     nd_bus_gpio_set_int(14u, true);
+    idle_poll();
     CHECK_EQ(gm_int_latch(), 0xDu, "int: levels outside 10..13 ignored");
 
     /* /OE_INT kill switch: release ALL BINT lines at once without losing the
@@ -185,9 +254,10 @@ int main(void)
     CHECK_EQ(gm_int_bus(), 0xDu, "int: mask back on the bus after re-enable");
 
     /* A latch write must not leave the shared DBUS driven (else it fights a
-     * later read/BD-drive). After set_int, poll a normal read and confirm it
-     * still reassembles correctly. */
+     * later read/BD-drive). After a mask change, poll a normal read and confirm
+     * it still reassembles correctly. */
     nd_bus_gpio_set_int(12u, false);
+    idle_poll();
     CHECK_EQ(gm_int_latch(), 0x9u, "int: down to 10+13 (0b1001)");
     poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));
     poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
@@ -195,6 +265,14 @@ int main(void)
              "int: DBUS free after LE_INT - a later read still reassembles");
     CHECK_EQ(gm_int_latch(), 0x9u, "int: mask unchanged by an intervening read");
     poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));   /* release */
+    CHECK(chain_blocked(), "int: chain blocked as long as any line is asserted");
+
+    /* ============ last line released: the chain passes again ============== */
+    nd_bus_gpio_set_int(10u, false);
+    nd_bus_gpio_set_int(13u, false);
+    idle_poll();
+    CHECK_EQ(gm_int_latch(), 0x0u, "release: no line left on the bus");
+    CHECK(!chain_blocked(), "release: IDENT chain passes again");
 
     TD_DONE();
 }

@@ -62,7 +62,16 @@ void nd_bus_gpio_poll(const nd_bus_slave_dev *dev);
  * writes it onto DBUS and pulses LE_INT into the 4th 74LVC574; the latch drives
  * BINT10..13 through 74LVC06 inverting open-drain buffers (assert = bus line
  * pulled low; release = buffer floats, bus pull-up wins). Levels outside 10..13
- * are ignored. */
+ * are ignored.
+ *
+ * This only RECORDS the wish; nd_bus_gpio_poll() puts it on the bus:
+ *   assert  - poll 1 blocks the IDENT chain (NDB_PIN_OE_DAISY_IDENT), poll 2
+ *             sees the block in place and asserts the line. Later if a search
+ *             is passing through just then.
+ *   release - the line is released on the next poll; the chain opens again
+ *             when no line is asserted any more.
+ * While a line is asserted LOKI answers an IDENT search for that level and
+ * passes on every other search (nd_bus_ident_gate.h has the rules). */
 void nd_bus_gpio_set_int(uint16_t level, bool assert);
 
 /* Gate the interrupt latch outputs via /OE_INT (NDB_PIN_OE_INT, GPIO40).

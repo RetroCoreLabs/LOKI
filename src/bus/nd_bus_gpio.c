@@ -29,6 +29,7 @@
 
 #include "nd_bus_pins.h"
 #include "nd_bus_arbiter.h"        /* ownership interlock: no drive without the bus */
+#include "nd_bus_ident_gate.h"     /* IDENT chain: block or pass, never both        */
 
 /* --- low-level pin helpers --------------------------------------------- *
  * DBUS (GPIO12..19) is bidirectional: INPUT while reading an input latch,
@@ -117,10 +118,18 @@ static inline bool trig_active(unsigned pin) { return gpio_get(pin) != 0; }
  * released. Init therefore flushes mask 0 FIRST and only then enables the
  * outputs. See CONTROLLER-DESIGN.md DESIGN UPDATE banner (2026-11-28).
  *
- * NOTE: this shares the DBUS with the BD-drive path. A flush here must not race a
- * data cycle - on the single-threaded slow rig the poll loop and set_int() do not
- * overlap; a PIO SM_LATCH will arbitrate this via the ownership referee. */
-static uint8_t g_int_mask = 0u;         /* current interrupt mask (levels 10..13) */
+ * TWO masks. g_int_want is what the firmware asked for (nd_bus_gpio_set_int).
+ * g_int_mask is what is in the latch, i.e. on the bus. The IDENT chain gate
+ * (nd_bus_ident_gate) moves a line from the first to the second only after the
+ * IDENT chain is blocked: "block before asserting". Only nd_bus_gpio_poll()
+ * writes the latch, so a flush can never race the BD-drive path on the DBUS. */
+static uint8_t g_int_want = 0u;         /* interrupt mask the firmware wants       */
+static uint8_t g_int_mask = 0u;         /* interrupt mask in the latch = on the bus */
+
+/* IDENT chain gate state. g_chain_blocked mirrors NDB_PIN_OE_DAISY_IDENT. */
+static nd_bus_ident_gate g_gate;
+static bool              g_gate_ready    = false;
+static bool              g_chain_blocked = false;
 
 /* Push the current mask through the LE_INT latch: drive DBUS, pulse LE_INT
  * (LOW->HIGH->LOW, capture on the rising edge like the LE_OUT latches), then
@@ -141,10 +150,11 @@ void nd_bus_gpio_set_int(uint16_t level, bool assert)
         return;
     bit = (uint8_t)(1u << (level - 10u));       /* level 10 -> bit0 ... 13 -> bit3 */
 
-    if (assert) g_int_mask |= bit;
-    else        g_int_mask &= (uint8_t)~bit;
-
-    int_latch_flush();
+    /* Only record the wish. The next nd_bus_gpio_poll() blocks the IDENT chain
+     * first and puts the line on the bus one poll later; a release goes out on
+     * the next poll. */
+    if (assert) g_int_want |= bit;
+    else        g_int_want &= (uint8_t)~bit;
 }
 
 /* Gate the interrupt latch outputs. enable=false drives /OE_INT HIGH: the latch
@@ -207,13 +217,18 @@ void nd_bus_gpio_init(void)
      *   3. only now enable the latch outputs - the bus sees "all released". */
     init_out(NDB_PIN_OE_INT, 1);
     init_out(NDB_PIN_LE_INT, 0);
+    g_int_want = 0u;
     g_int_mask = 0u;
     int_latch_flush();
     nd_bus_gpio_int_outputs(true);
 
-    /* Daisy chains: default LOW = hardware pass-through ENABLED (never block the
-     * chain unless we are deliberately capturing an IDENT/GRANT). */
+    /* Daisy chains: default LOW = hardware pass-through ENABLED. The IDENT
+     * chain is blocked by nd_bus_gpio_poll() while an interrupt is asserted
+     * (ident_chain_apply below). The GRANT chain is not gated yet: there is no
+     * real-pins DMA master. TODO(hw): gate it the same way before BREQ is used. */
     init_out(NDB_PIN_OE_DAISY_GRANT, 0); init_out(NDB_PIN_OE_DAISY_IDENT, 0);
+    g_chain_blocked = false;
+    g_gate_ready    = false;
 }
 
 /* --- the poll: pins -> nd_bus_slave -> pins ----------------------------- *
@@ -227,6 +242,26 @@ static nd_bus_slave   g_slave;
 static bool           g_slave_ready = false;
 static nd_bus_arbiter g_arb;          /* the anti-collision bus-ownership referee */
 
+/* Put the IDENT chain where the gate wants it. U14 (74AHCT125): pin LOW =
+ * BINIDENT~ passes to BOUTIDENT~, pin HIGH = blocked.
+ *   - Opening is always safe: BOUTIDENT~ then follows BINIDENT~, at worst late.
+ *   - Blocking while a search pulse is passing would cut that pulse short for
+ *     the cards behind us. So BINIDENT~ is read again right here, and if it is
+ *     low the pin is left alone until the next poll. What remains is the time
+ *     between this read and the write below.
+ * g_chain_blocked is fed back to the gate as "the pin at the last sample", so
+ * the gate only counts a block that was really written. */
+static void __not_in_flash_func(ident_chain_apply)(bool want_block)
+{
+    if (want_block == g_chain_blocked)
+        return;
+    if (want_block && trig_active(NDB_PIN_INIDENT_IN))
+        return;                         /* search in flight: not now */
+
+    gpio_put(NDB_PIN_OE_DAISY_IDENT, want_block ? 1 : 0);
+    g_chain_blocked = want_block;
+}
+
 /* Drive an active-low control line: level==true releases (HIGH), false asserts
  * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released.
  * These are WIRED-OR lines (BAPR/BDRY/BINPUT/BDAP/BREQ) - we may NEVER actively
@@ -239,8 +274,10 @@ static inline void drive_ctrl_n(unsigned pin, bool level_n)
 
 void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 {
-    nd_bus_slave_in  in;
-    nd_bus_slave_out out;
+    nd_bus_slave_in   in;
+    nd_bus_slave_out  out;
+    nd_ident_gate_in  gate_in;
+    nd_ident_gate_out gate_out;
 
     /* One-time bind of the device layer to the handshake machine. */
     if (!g_slave_ready || g_slave.dev != dev)
@@ -249,17 +286,23 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
         nd_bus_arbiter_init(&g_arb);
         g_slave_ready = true;
     }
+    if (!g_gate_ready)
+    {
+        nd_bus_ident_gate_init(&g_gate);
+        g_gate_ready = true;
+    }
 
     /* Sample the bus control inputs. nd_bus_slave wants the WIRE level (1 =
      * released/high, 0 = asserted/low). The GPIOs sit behind the 74LVC14
      * inverters (U10/U11), so a GPIO reads 1 when the line is ASSERTED: invert
      * here to get the wire level back. (BD is different: the input latches do
-     * not invert, and the machine inverts BD itself.) Map OUTIDENT <- the ident
-     * daisy input pin (/INIDENT arriving at this slot). */
+     * not invert, and the machine inverts BD itself.) BINIDENT~ (the ident
+     * daisy input arriving at this slot) does NOT go to the slave directly:
+     * the chain gate below decides whether a search is ours. */
     in.bapr_n     = !trig_active(NDB_PIN_BAPR_IN);
     in.bioxe_n    = !trig_active(NDB_PIN_BIOXE_IN);
     in.binack_n   = !trig_active(NDB_PIN_BINACK_IN);
-    in.outident_n = !trig_active(NDB_PIN_INIDENT_IN);
+    gate_in.inident_n = !trig_active(NDB_PIN_INIDENT_IN);
 
     /* BD 0-23 as driven by the CPU, RAW (active low). TODO(hw): the input
      * latches (74LVC574) capture BD on a clock edge; whether that edge is /BAPR
@@ -270,7 +313,34 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
      * reflects address vs data is the open item. */
     in.bd_out_n = bd_read24() & 0xFFFFFFu;
 
+    /* --- IDENT chain gate (nd_bus_ident_gate) --------------------------- *
+     * Decides: chain blocked or passing, which BINT lines may be on the bus,
+     * and whether this search is ours. The slave only ever sees a search for
+     * which the chain has been blocked since before its BAPR~, so we cannot
+     * answer a search that also went on to the next slot. */
+    gate_in.bapr_n           = in.bapr_n;
+    gate_in.bioxe_n          = in.bioxe_n;
+    gate_in.bd_out_n         = in.bd_out_n;
+    gate_in.want_mask        = g_int_want;
+    gate_in.chain_is_blocked = g_chain_blocked;
+    nd_bus_ident_gate_step(&g_gate, &gate_in, &gate_out);
+
+    in.outident_n = gate_out.ident_n;
+
     nd_bus_slave_step(&g_slave, &in, &out);
+
+    /* Shown a search, but no device has an ident code for it: pass it on. */
+    if (!gate_out.ident_n && g_slave.idcode == 0u)
+        nd_bus_ident_gate_declined(&g_gate, &gate_out);
+
+    /* Chain pin first, interrupt lines second: a line that is new this poll
+     * was only allowed because the block was seen in place a poll ago. */
+    ident_chain_apply(gate_out.chain_block);
+    if (gate_out.bus_mask != g_int_mask)
+    {
+        g_int_mask = gate_out.bus_mask;
+        int_latch_flush();
+    }
 
     /* --- bus-ownership interlock (nd_bus_arbiter) ----------------------- *
      * The slave's response only reaches the shared BD transceiver / control

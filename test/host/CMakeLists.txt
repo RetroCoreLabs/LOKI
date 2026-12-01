@@ -91,7 +91,8 @@ ndm_host_test(host_bus_master_hal test_bus_master_hal.c
 #      arbitration on the host - Tier 0.5 of docs/design/TANG-LATCH-EMULATION.md.
 #      Needs nd_bus_pins.h from the card HAL on the include path.
 ndm_host_test(host_bus_gpio test_bus_gpio.c
-    ${SRC_BUS}/nd_bus_gpio.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_arbiter.c gpio_model.c)
+    ${SRC_BUS}/nd_bus_gpio.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_arbiter.c
+    ${SRC_BUS}/nd_bus_ident_gate.c gpio_model.c)
 target_include_directories(host_bus_gpio PRIVATE ${REPO_ROOT}/src/hal/rp2350-card)
 target_compile_definitions(host_bus_gpio PRIVATE NDM_ENABLE_BUSGPIO=1)
 
@@ -100,6 +101,12 @@ target_compile_definitions(host_bus_gpio PRIVATE NDM_ENABLE_BUSGPIO=1)
 #      scenarios, asserting the safety invariant after every step. Pure C, no
 #      shim. Golden model for docs/design/PIO-BUS-ARBITER.md.
 ndm_host_test(host_bus_arbiter test_bus_arbiter.c ${SRC_BUS}/nd_bus_arbiter.c)
+
+# 2c4b. The IDENT chain GATE: block before asserting an interrupt, freeze at
+#       BAPR, answer or pass on (never both). Checks the safety property - the
+#       slave is shown a search only behind an unbroken chain block - after
+#       every step. Pure C, no shim.
+ndm_host_test(host_bus_ident_gate test_bus_ident_gate.c ${SRC_BUS}/nd_bus_ident_gate.c)
 
 # 2c5. The arbiter COMPOSED with the real slave + real master: derives the
 #      arbiter inputs from actual nd_bus_slave / nd_bus_master state (the glue

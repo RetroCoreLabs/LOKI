@@ -291,6 +291,7 @@ if(NDM_ENABLE_BUSGPIO)
     target_sources(ndmodule_core PRIVATE
         src/bus/nd_bus_gpio.c
         src/bus/nd_bus_arbiter.c         # ownership interlock: gates BD drive to one owner
+        src/bus/nd_bus_ident_gate.c      # IDENT chain: block before asserting, answer or pass
     )
 endif()
 
