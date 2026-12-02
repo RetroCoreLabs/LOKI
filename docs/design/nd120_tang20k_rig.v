@@ -22,16 +22,15 @@
 //   i_*  = Pico drives  -> FPGA input     o_*  = Tang drives -> Pico samples (FPGA output)
 //   io_* = shared 8-bit latched data bus (INOUT / tri-state)
 //
-// POLARITY ON THE WIRES (2026-12-02) - THIS SKELETON IS WRONG, READ BEFORE USING IT.
+// POLARITY ON THE WIRES (2026-12-02).
 // The wires carry what the Pico's PINS carry on the card, not the ND bus level.
 // On the card there is one inverter between the bus and each control pin
 // (src/hal/rp2350-card/nd_bus_pins.h, "POLARITY AT THE GPIO PINS"):
-//   o_*  (ten sniffs, and BERROR when it is added): the card has a 74LVC14A
+//   o_*  (the eleven sniffs, BERROR among them): the card has a 74LVC14A
 //        INVERTER in front of the pin. The firmware reads 1 = line ASSERTED,
-//        0 = released. So the Tang must drive  o_x = ~(bus line x), IDLE = 0.
-//        The "assign o_x = 1'b1" lines below are the bus level: with them the
-//        firmware sees EVERY line asserted on an idle bus. They, and the
-//        "/BAPR" style port comments, date from before commit 040b748.
+//        0 = released. This top therefore drives  o_x = ~(bus line x), and on
+//        an idle bus ALL ELEVEN WIRES ARE 0. The "/" in a port comment names
+//        the bus line; it does not mean the wire is active low.
 //   i_*_out (BAPR, BDRY, BINPUT, BDAP, BREQ): NOT inverted. Wire 0 = the Pico
 //        asserts the line, 1 = released. Join them to the wired-AND bus as they are.
 //   i_oe_in0..2, i_bd_oe_bus: 0 = enabled, idle 1.   i_le_out0..2, i_le_int:
@@ -53,20 +52,21 @@ module nd120_tang20k_rig (
     inout  wire [7:0]  io_dbus,      // balls 42 41 56 54 51 48 55 49
 
     // ---- trigger sniffs: FPGA drives, Pico samples -------------------------
-    //      MUST be driven INVERTED: 1 = line asserted, idle 0 (header: POLARITY).
-    output wire        o_bapr,       // /BAPR   ball 15
-    output wire        o_bioxe,      // /BIOXE  ball 16
-    output wire        o_bdap,       // /BDAP   ball 76
-    output wire        o_bdry_in,    // /BDRY   ball 86
+    //      Driven INVERTED: wire 1 = line asserted, idle 0 (header: POLARITY).
+    output wire        o_bapr,       // /BAPR   ball 15   Pico GPIO20
+    output wire        o_bioxe,      // /BIOXE  ball 16   Pico GPIO21
+    output wire        o_bdap,       // /BDAP   ball 76   Pico GPIO22
+    output wire        o_bdry_in,    // /BDRY   ball 86   Pico GPIO23
 
     // ---- slow sniffs: FPGA drives, Pico samples ----------------------------
-    //      MUST be driven INVERTED: 1 = line asserted, idle 0 (header: POLARITY).
-    output wire        o_bmem,       // BMEM     ball 17
-    output wire        o_binack,     // BINACK   ball 18
-    output wire        o_bmcl,       // BMCL     ball 26
-    output wire        o_binput,     // BINPUT   ball 29
-    output wire        o_ingrant,    // INGRANT  ball 19
-    output wire        o_inident,    // INIDENT  ball 20
+    //      Driven INVERTED: wire 1 = line asserted, idle 0 (header: POLARITY).
+    output wire        o_bmem,       // /BMEM     ball 17   Pico GPIO33
+    output wire        o_binack,     // /BINACK   ball 18   Pico GPIO34
+    output wire        o_bmcl,       // /BMCL     ball 26   Pico GPIO35
+    output wire        o_binput,     // /BINPUT   ball 29   Pico GPIO36
+    output wire        o_ingrant,    // /INGRANT  ball 19   Pico GPIO37
+    output wire        o_inident,    // /INIDENT  ball 20   Pico GPIO38
+    output wire        o_berror,     // /BERROR   ball 85   Pico GPIO39  (added 2026-12-02)
 
     // ---- latch control: Pico drives, FPGA reads ----------------------------
     input  wire        i_oe_in0,     // /OE_IN_0  (input 574 slice 0->DBUS)  ball 73
@@ -76,7 +76,7 @@ module nd120_tang20k_rig (
     input  wire        i_le_out1,    // LE_OUT_1  ball 27
     input  wire        i_le_out2,    // LE_OUT_2  ball 28
     input  wire        i_bd_oe_bus,  // /BD_OE_BUS (245 master OE onto the ND bus) ball 25
-    input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30
+    input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30, Pico GPIO3
 
     // ---- control drives: Pico drives, FPGA reads ---------------------------
     //      NOT inverted: 0 = the Pico asserts the line, 1 = released.
@@ -88,7 +88,8 @@ module nd120_tang20k_rig (
 
     // ---- INTERRUPTS are LATCHED, not individual pins -----------------------
     //      BINT10..13 come from the interrupt/config latch below (loaded from DBUS
-    //      on LE_INT), NOT from 4 dedicated ports. Freed balls: 79, 80, 85.
+    //      on LE_INT), NOT from 4 dedicated ports. That freed balls 79, 80 and 85:
+    //      85 now carries BERROR, 79 is the onboard LED, 80 is the last spare.
     // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
     //      a single-card rig has no downstream slot to test the daisy against;
     //      2 of the freed balls could carry it if wanted. See TANG-RIG-PIN-BUDGET.md.
@@ -100,7 +101,8 @@ module nd120_tang20k_rig (
     // can be exercised by nd_bus_gpio.c alone.  TODO(cpu): replace with the real
     // bus once this top is wired into the nd-120 core (deferred).
     // ------------------------------------------------------------------------
-    wire [23:0] emu_bd;      // 24-bit ND bus data the Pico wants to READ
+    wire [23:0] emu_bd;      // 24-bit ND bus data the Pico wants to READ, as the
+                             // bus LEVEL (BD is not inverted on the card)
     // TODO(cpu): drive emu_bd, the sniff levels, and consume the Pico's outbound
     //            word (emu_bd_out) + control (BREQ/BINT/...) from the CPU model.
     assign emu_bd = 24'h000000;    // placeholder pattern
@@ -159,23 +161,43 @@ module nd120_tang20k_rig (
     assign io_dbus = dbus_drive_en ? dbus_slice : 8'bZ;
 
     // ========================================================================
-    // Sniffs the Pico samples. Wire these to the emulated bus/CPU (TODO(cpu)).
-    // Idle levels are the RELEASED (high) state of the active-low ND lines so a
-    // not-yet-connected rig reads "bus idle" rather than a false strobe.
-    // WRONG SINCE COMMIT 040b748 (see POLARITY in the header): the firmware reads
-    // these pins as 1 = ASSERTED, so 1'b1 here is "every line asserted". Idle is
-    // 1'b0, and with the CPU wired in each is the INVERSE of its bus line.
+    // The ND bus control lines the card receives, AS THEY ARE ON THE BUS: active
+    // low, 1 = released (idle), 0 = asserted. Placeholders: nobody drives the
+    // emulated bus yet, so every line is released.
+    // TODO(cpu): replace each constant with that line of the emulated ND bus -
+    // the merged wired-AND line, with the Pico's own i_*_out already joined in.
     // ------------------------------------------------------------------------
-    assign o_bapr    = 1'b1;
-    assign o_bioxe   = 1'b1;
-    assign o_bdap    = 1'b1;
-    assign o_bdry_in = 1'b1;
-    assign o_bmem    = 1'b1;
-    assign o_binack  = 1'b1;
-    assign o_bmcl    = 1'b1;
-    assign o_binput  = 1'b1;
-    assign o_ingrant = 1'b1;
-    assign o_inident = 1'b1;
+    wire emu_bapr_n    = 1'b1;
+    wire emu_bioxe_n   = 1'b1;
+    wire emu_bdap_n    = 1'b1;
+    wire emu_bdry_n    = 1'b1;
+    wire emu_bmem_n    = 1'b1;
+    wire emu_binack_n  = 1'b1;
+    wire emu_bmcl_n    = 1'b1;
+    wire emu_binput_n  = 1'b1;
+    wire emu_ingrant_n = 1'b1;
+    wire emu_inident_n = 1'b1;
+    wire emu_berror_n  = 1'b1;
+
+    // ========================================================================
+    // Sniffs the Pico samples. On the card a 74LVC14A INVERTER sits between each
+    // of these bus lines and its pin, and the firmware reads 1 = ASSERTED
+    // (nd_bus_gpio.c trig_active(), nd_bus_engine.pio). So every sniff is the
+    // INVERSE of its bus line: on an idle bus all eleven wires are 0.
+    // Do not "simplify" these to the bus level: with 1 on an idle wire the
+    // firmware sees that line asserted.
+    // ------------------------------------------------------------------------
+    assign o_bapr    = ~emu_bapr_n;
+    assign o_bioxe   = ~emu_bioxe_n;
+    assign o_bdap    = ~emu_bdap_n;
+    assign o_bdry_in = ~emu_bdry_n;
+    assign o_bmem    = ~emu_bmem_n;
+    assign o_binack  = ~emu_binack_n;
+    assign o_bmcl    = ~emu_bmcl_n;
+    assign o_binput  = ~emu_binput_n;
+    assign o_ingrant = ~emu_ingrant_n;
+    assign o_inident = ~emu_inident_n;
+    assign o_berror  = ~emu_berror_n;   // a bus timeout: a RISING edge on this wire
 
     // ========================================================================
     // Pico-driven control the CPU model must observe (BREQ, the DMA master

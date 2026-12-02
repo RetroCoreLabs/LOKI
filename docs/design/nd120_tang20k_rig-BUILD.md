@@ -82,7 +82,8 @@ open-drain driver. Each wire has ONE driver and both ends are push-pull, so noth
 fight on them. The wired-OR itself (CPU + memory + time-out + this card all pulling one
 line) has to happen INSIDE the Tang, with `ND_BUS_TERMINATOR` (nd-120
 `Verilog/Shared/support`), and the merged line goes back out on `/X_IN`. Today it does not:
-`nd120_tang20k_rig.v` ties every sniff high and ignores every `i_*_out` (`TODO(cpu)`).
+`nd120_tang20k_rig.v` holds every bus line released (so every sniff wire is 0, see
+"Polarity" below) and ignores every `i_*_out` (`TODO(cpu)`).
 
 Pull-ups that exist today: none on the wires. `nd120_tang20k_rig.cst` has `PULL_MODE=NONE`
 on every rig ball; the card firmware (`nd_bus_gpio.c`) turns on no pulls; the only
@@ -112,19 +113,21 @@ inverted: idle 0, 1 = asserted.** On the card every bus input reaches its GPIO t
 and the PIO bus engine the same (`src/bus/nd_bus_engine.pio`). That is all eleven inputs:
 BAPR, BIOXE, BDAP, BDRY (GPIO20-23), BMEM, BINACK, BMCL, BINPUT, INGRANT, INIDENT
 (GPIO33-38) and BERROR (GPIO39). BERROR is taken from a RISING edge at the pin.
-`nd120_tang20k_rig.v` still drives these wires at the bus's own level (idle 1): with that
-top the firmware sees every line asserted on an idle bus. The top has to change, not the
-firmware.
+`nd120_tang20k_rig.v` does this since 2026-12-02: each bus line is a wire `emu_x_n` (bus
+level, 1 = released) and each sniff is `o_x = ~emu_x_n`, so an idle bus puts 0 on all eleven
+wires. Wiring the CPU in means replacing the `emu_x_n` constants, never the inversion.
 
 The other direction is NOT inverted: on the five `_OUT` wires (GPIO41-45) pin LOW = line
 asserted, HIGH = released, as on the card (GPIO, 74LVC14, MOSFET). The enables keep their
 sense too: `/OE_IN_0..2` and `/BD_OE_BUS` active low, `LE_OUT_0..2` and `LE_INT` rising edge.
 
-BERROR~ is not on the rig. Possible wire: Tang ball 85 (the only spare apart from 80; it is
-the SD slot's DAT1, which the CPU top does not use - its SD reader is 1-bit - and which has
-a 10 k pull-up on the Tang board) to Pico GPIO39 (the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3). What an
-inserted SD card does on DAT1 in 1-bit mode is not checked. Needs a `wiredef.json` entry in
-nd-120, and the Tang drives it inverted like the other `_IN` wires (1 = bus error).
+BERROR~ is on the rig files since 2026-12-02: port `o_berror`, Tang ball 85, to Pico GPIO39
+(the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3), driven inverted like the
+other `_IN` wires (1 = bus error, idle 0). Ball 85 was the only spare apart from 80. It is
+the SD slot's DAT1, which the CPU top does not use (its SD reader is 1-bit), and it has a
+10 k pull-up on the Tang board. What an inserted SD card does on DAT1 in 1-bit mode is not
+checked: keep the Tang's slot empty on the rig. Still to do outside this repo: the wire
+itself, and its entry in `wiredef.json` and the wiring plan in nd-120.
 GPIO39 is not free on the rig as planned: `nd120_tang20k_rig.cst` and the wire list still
 have `LE_INT` (ball 30) on GPIO39. `LE_INT` is GPIO3 since 2026-12-01 (`NDB_PIN_LE_INT`), so
 that wire's Pico end moves to GPIO3 first. The Olimex module has a fixed 2.2 k pull-up on

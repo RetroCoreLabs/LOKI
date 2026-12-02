@@ -25,16 +25,18 @@
 //   io_dbus  the bus level of BD, not inverted.
 //
 // PIN BUDGET (see TANG-RIG-PIN-BUDGET.md): the Tang 0.1" header exposes 34 signal
-// balls; the full bus is 36. This rig wires only **31** by LATCHING the interrupts:
-// BINT10..13 are not individual pins - the Pico writes the 4-bit interrupt mask onto
-// DBUS and pulses LE_INT (the 4th latch), and the FPGA latch drives the emulated
-// CPU's BINT lines. That replaces 4 wires with 1 strobe, freeing balls 31/80/85.
+// balls; the full bus is 36. This rig wires **32** (31 + BERROR since 2026-12-02) by
+// LATCHING the interrupts: BINT10..13 are not individual pins - the Pico writes the
+// 4-bit interrupt mask onto DBUS and pulses LE_INT (the 4th latch), and the FPGA latch
+// drives the emulated CPU's BINT lines. That replaces 4 wires with 1 strobe, freeing
+// balls 31/80/85. Ball 31 carries /BAPR_OUT and ball 85 carries BERROR; ball 80 is the
+// last spare.
 //
 // All 4 interrupt levels are kept. The daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB
-// GPIO46/47) is still not wired (a single-card rig cannot exercise it), but 2 of the
-// freed balls could carry it. Balls 80/85 (ex-microSD DAT2/DAT1) are free anyway
-// because in RIG/INTERFACE MODE the Tang's onboard SD is idle (the Pico IS the device
-// set and the Pico's SD streams the data across the bus). UART balls stay default.
+// GPIO46/47) is still not wired (a single-card rig cannot exercise it); only ball 80
+// is left for it. Balls 80/85 (ex-microSD DAT2/DAT1) are usable because in
+// RIG/INTERFACE MODE the Tang's onboard SD is idle (the Pico IS the device set and the
+// Pico's SD streams the data across the bus). UART balls stay default.
 // See PIO-BUS-ARBITER.md 2a for the DBUS time-multiplex / LE_INT latch payload.
 // ============================================================================
 
@@ -78,10 +80,17 @@ IO_LOC  "o_binput" 29;            IO_PORT "o_binput" IO_TYPE=LVCMOS33 PULL_MODE=
 IO_LOC  "o_ingrant" 19;           IO_PORT "o_ingrant" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INGRANT      Pico GPIO37
 IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;  // INIDENT      Pico GPIO38
 
+// ---- BERROR  (FPGA OUTPUT -> Pico samples; added 2026-12-02) -------------------------------
+//      Wire level: 1 = BERROR~ ASSERTED (bus timeout), idle 0 (inverted, see POLARITY above).
+//      Ball 85 is the microSD slot's DAT1 and has a 10 k pull-up on the Tang board: no SD card
+//      in the Tang's slot on the rig (what a card does on DAT1 is not checked).
+//      Pico GPIO39 is free only after the LE_INT wire (ball 30) has moved to GPIO3.
+IO_LOC  "o_berror" 85;            IO_PORT "o_berror" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;   // BERROR_IN    Pico GPIO39
+
 // ---- Interrupts: LATCHED via LE_INT - no dedicated pins ------------------------------------
 //      BINT10..13 are NOT wired individually. The Pico writes the 4-bit interrupt mask onto DBUS
 //      and pulses LE_INT (i_le_int, in the latch group above); the FPGA interrupt/config LATCH
-//      holds it and drives the emulated CPU's BINT10..13. Freed spare balls: 79, 80, 85 (79 = onboard WS2812 LED)
+//      holds it and drives the emulated CPU's BINT10..13. Freed balls: 79, 80, 85 (79 = onboard WS2812 LED, 85 = BERROR now)
 //      (ex-BINT11/12/13). DBUS byte layout: PIO-BUS-ARBITER.md 2a (interrupt/config-latch byte).
 //
 //      Daisy (/OE_DAISY_GRANT/_IDENT, PCB Pico GPIO46/47) still not wired - a single-card rig
