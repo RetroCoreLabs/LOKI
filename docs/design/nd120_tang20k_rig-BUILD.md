@@ -105,17 +105,33 @@ What is missing, and why it matters:
   once the Tang is configured. While the Tang is unconfigured their level is not known
   (not measured).
 
-Polarity: the card firmware reads every `_IN` pin as the WIRE level (1 = released, poll in
-`nd_bus_gpio.c`) and the Tang rig top drives the wire level (idle 1) - these two agree. The
-uncommitted `nd_bus_pins.h` now says the card's `_IN` pins pass a 74LVC14 and are ACTIVE
-HIGH (1 = asserted). If that is right, the card firmware disagrees with the PCB, and the rig
-has to follow whichever is chosen. Open question, not decided here.
+Polarity (decided, corrected here 2026-12-02): **the Tang has to drive every `_IN` wire
+inverted: idle 0, 1 = asserted.** On the card every bus input reaches its GPIO through a
+74LVC14A inverter (U10/U11), and the firmware reads the pins that way since commit `040b748`
+("read control inputs through the inverters"): `trig_active()` in `src/bus/nd_bus_gpio.c`,
+and the PIO bus engine the same (`src/bus/nd_bus_engine.pio`). That is all eleven inputs:
+BAPR, BIOXE, BDAP, BDRY (GPIO20-23), BMEM, BINACK, BMCL, BINPUT, INGRANT, INIDENT
+(GPIO33-38) and BERROR (GPIO39). BERROR is taken from a RISING edge at the pin.
+`nd120_tang20k_rig.v` still drives these wires at the bus's own level (idle 1): with that
+top the firmware sees every line asserted on an idle bus. The top has to change, not the
+firmware.
+
+The other direction is NOT inverted: on the five `_OUT` wires (GPIO41-45) pin LOW = line
+asserted, HIGH = released, as on the card (GPIO, 74LVC14, MOSFET). The enables keep their
+sense too: `/OE_IN_0..2` and `/BD_OE_BUS` active low, `LE_OUT_0..2` and `LE_INT` rising edge.
 
 BERROR~ is not on the rig. Possible wire: Tang ball 85 (the only spare apart from 80; it is
 the SD slot's DAT1, which the CPU top does not use - its SD reader is 1-bit - and which has
 a 10 k pull-up on the Tang board) to Pico GPIO39 (the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3). What an
 inserted SD card does on DAT1 in 1-bit mode is not checked. Needs a `wiredef.json` entry in
-nd-120 and the same polarity decision as the other `_IN` pins.
+nd-120, and the Tang drives it inverted like the other `_IN` wires (1 = bus error).
+GPIO39 is not free on the rig as planned: `nd120_tang20k_rig.cst` and the wire list still
+have `LE_INT` (ball 30) on GPIO39. `LE_INT` is GPIO3 since 2026-12-01 (`NDB_PIN_LE_INT`), so
+that wire's Pico end moves to GPIO3 first. The Olimex module has a fixed 2.2 k pull-up on
+GPIO3: while the Pico is in reset the wire goes high, which is a rising edge, and the Tang's
+interrupt latch loads whatever is on DBUS. The card keeps the latch outputs off with
+`OE_INT` (GPIO40) until the firmware has written "no interrupt"; the rig has no wire for it.
+Either ball 80 carries `OE_INT`, or the Tang keeps the mask at 0 until the first write.
 - **2–3 GND jumpers** between the boards (mandatory common return).
 - Both sides are **3.3 V** — no level shifters.
 
