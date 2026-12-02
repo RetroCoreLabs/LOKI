@@ -147,6 +147,9 @@ not depend on the loop.
 
 ## What the simulation checked
 
+How the test works (the simulator, the board model, where the checks are, the 23 faults put in on
+purpose, and what it does not prove): `docs/firmware/07-testing.md` §7.7.
+
 Every chip delay is a range (minimum, maximum; see "What the models assume"). A run fixes each
 delay: all minimum, all maximum, the middle, or drawn at random. The synchroniser is run with 2 and
 3 stages, the IRQ flags seen 1 and 2 cycles after they are set. Everything goes through the real

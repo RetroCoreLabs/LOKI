@@ -49,7 +49,7 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (16 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (19 tests, all `TB_RESULT: PASS`)
 
 | Test | Exercises | Firmware source on host |
 |---|---|---|
@@ -61,7 +61,7 @@ ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 | `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, the CAPTURE strobe that fetches the data word of an IOX write (address read first, one strobe, none for a read or a foreign address), IDENT chain block before an interrupt line is asserted, grant chain block before BREQ; the DMA master on the pins against a bus control unit + memory model (read, write, word 0, slow memory, a grant that is not ours at every alignment of BMEM, IOX answered while waiting, BERROR as a level and as a pulse shorter than a poll in the data and in the address phase, a foreign BERROR while waiting, a timeout of a cycle to us, memory that never answers) and the order of BD against the strobes inside a poll | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c`, `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
 | `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
-| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
+| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs. How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
 | `host_media_parse` | the `/ndm.cfg` line parser | `ndm_media_parse.c` |
@@ -120,3 +120,182 @@ in GAP B, chapter 3, is exactly the kind of bug only HIL exposes). On the board:
 The general HIL loop is: flash `build/ndmodule.uf2` (BOOTSEL / `picotool load -fx`),
 drive the console over USB-CDC, and watch `info` (heartbeat, GUARD, WATCHPT, FAULT,
 `BCACHE`). **Never reset a running board without permission** — ask for BOOTSEL.
+
+## 7.7 How the PIO bus engine test works (`host_pio_bus`)
+
+The other host tests call a C function and check what it returns. This one is different: it
+runs the PIO programs themselves, with the real driver on top, against a model of the board and
+of the ND-100 bus, and it keeps time. It is all in `test/host/test_pio_bus.c` (about 2 900
+lines) and `test/host/pio_sim.c`. **It runs on the PC only. It is a simulation.**
+
+### The three parts
+
+```
+   the real driver                the PIO programs               a model of the board
+   src/bus/nd_bus_pio.c           src/bus/nd_bus_engine.pio      and of the ND-100 bus
+   compiled for the PC,           assembled by pioasm into       (test_pio_bus.c),
+   unchanged                      the chip's instruction words   time in picoseconds
+          |                                |                              |
+          |  FIFOs, flags, pins            |  pin levels                  |
+          +------- nd_bus_pio_ll ----------+----------- pads -------------+
+                                    PIO simulator
+                                    (pio_sim.c), one
+                                    clock cycle per step
+```
+
+1. **The PIO programs as machine code.** The build runs `pioasm`, the assembler of the pico-sdk,
+   on `nd_bus_engine.pio`. The test includes the header it writes, so what runs is the same 16-bit
+   instruction words the RP2350 would get, not a re-typed copy.
+2. **A PIO simulator** (`pio_sim.c`) executes those words one system-clock cycle at a time
+   (6.667 ns at 150 MHz). It models three PIO blocks of four state machines, their pin windows
+   (`GPIOBASE` 0 or 16), the FIFOs, the IRQ flags within a block and to the next and previous
+   block, side-set, delays, `out exec` and autopull, and the two-stage input synchroniser. On
+   anything it does not model it stops the test with an error; it never silently does nothing.
+3. **The real driver.** `nd_bus_pio.c` reaches the PIO only through the small interface
+   `nd_bus_pio_ll` (put a word into a FIFO, take one out, restart a state machine, read a flag,
+   read a pin). In the test that interface is nine short functions over the simulator; on the
+   board it is `src/hal/rp2350-card/nd_bus_pio_hw.c`. The driver itself is the same file.
+4. **The board and the bus.** Every chip between a PIO pin and a bus line is a few lines of C
+   with a delay: the 74LVC574A latches, the 74LVT16245B BD drivers, the inverter-and-MOSFET
+   strobe drivers, the two chain gates of U14, the XOR that makes the latch clock, the 74LVC14A
+   receivers. On the other side of the bus sit a bus control unit, a memory, a CPU that runs IOX
+   and IDENT cycles, and a card behind LOKI in both daisy chains.
+
+### How time passes
+
+The PIO moves in clock cycles; the board and the bus move in picoseconds, as a list of events
+("line BAPR goes low at 18 554.4 ns"). One step of the test (`tick()`) is:
+
+1. run every event that is due before the next clock edge;
+2. if it is the driver's turn, call it once (`poll_driver()`): this is one pass of the bus loop;
+3. hand the simulator the level of every pin at that clock edge and run one cycle;
+4. for every pin the PIO changed, add an event: that pin changes one cycle later plus the pad
+   delay, and from there the chip behind it adds its own delay.
+
+"The driver's turn" comes every N cycles, and N is a test parameter: from 8 cycles (0.05 µs
+per pass) to 300 (2 µs), and 600 and 700 for the case where the loop is too slow. On the board
+the driver takes time itself; in the test one pass happens in an instant.
+
+### Delays
+
+Each chip delay is a range, minimum to maximum, from the datasheets
+(`docs/hardware/CHIP-SELECTION.md`), or assumed where the table has no figure; the list is at the
+top of `test_pio_bus.c`. A run fixes each delay once (`world_reset()`): all minimum, all maximum,
+the middle, or each drawn at random from a seed. The phase of the system clock against the bus is
+moved as well. The same holds for the machine side: how long the bus control unit, memory and
+the CPU take is a range too, wide on purpose, because ND gives few figures.
+
+Two facts about the PIO are parameters for the same reason: the input synchroniser is run with 2
+and with 3 stages, and an IRQ flag is seen 1 and 2 cycles after it is set. A program that only
+works for one of them fails.
+
+### What is checked, and where
+
+There are two kinds of check.
+
+**Rules, checked by the model itself, at the moment they are broken.** The model calls
+`violation()` with a sentence and the time; the test fails if the count is not zero at the end of
+a run and prints the first one. There are 35 such rules, for example:
+
+| Kind | Rules |
+|---|---|
+| Two drivers | BD driven by LOKI and somebody else; DBUS driven by the PIO and a latch; two latches on DBUS |
+| Latch timing | DBUS or BD changing less than 2 ns before or after a latch is clocked |
+| What memory needs (DMA) | address 40 ns before and 50 ns after BAPR falls; BINPUT 20 ns before BAPR; write data 40 ns before BDAP and held until BDRY; BDAP not while BAPR is low |
+| What the CPU needs (IOX, IDENT) | answer on BD 40 ns before BDRY; BD not changing while the CPU takes it; BDRY held until the strobe goes high |
+| Nothing out of turn | BDRY only with BIOXE or BINIDENT low; BAPR and BDAP only with a grant; BD drivers only with a grant, a BINACK, or a search stopped at us |
+| The chains | a grant or a search never cut short; never taken and passed on; an interrupt line never low with the IDENT chain open |
+
+**Results, checked by the test** (`CHECK`): memory got the right address, direction and data;
+the CPU got the right word or ident code; the device was read or written exactly once; the
+interrupt lines are what they should be; nothing of ours is left on the bus (`all_idle()`); the
+driver's counters are right and it had nothing to recover from.
+
+### The scenarios
+
+| Function | What it runs |
+|---|---|
+| `test_simulator` | the simulator against itself: small hand-assembled programs whose pin timing is known from the datasheet (delay, synchroniser, IRQ flags to the next and previous block, FIFOs, `out exec`, autopull, `mov status`) |
+| `test_sizes` | each block's programs fit in 32 instructions |
+| `test_words`, `test_burst` | 2 176 single DMA words at every delay corner and at random, then 12 in a row, once back to back and once with CPU memory cycles between them |
+| `test_foreign_rounds` | a DMA round meant for the card behind us, started at 467 moments around our own request, for nine BMEM-to-grant delays |
+| `test_dma_timeout`, `test_dma_stuck` | memory that never answers, with and without the CPU's bus timer; a BERROR before and during our cycle |
+| `test_slave` | one long run of everything a slave does (14 CPU cycles, 3 DMA words), at four loop speeds and 20 sets of delays |
+| `test_interlock` | a cycle for another card that ends just before our grant; and a latch read put into the PIO by hand at every 3 ns around our DMA cycle |
+| `test_ident_race` | the card behind us is flagged and the CPU searches; we raise the same level at 141 moments before, during and after |
+| `test_dma_during_cycle` | a DMA word asked for at every 23 ns through an IOX read, an IOX write and an IDENT to us |
+| `test_cpu_gives_up`, `test_script_abort` | the bus loop far too slow; a CPU that never gives BINACK |
+
+The sweeps are the point. A fault in bus timing usually shows only when two things happen within
+a few nanoseconds of each other, so each scenario is repeated with one event moved in small steps
+across the other.
+
+### Reading a failure
+
+A failed check prints its sentence. A failed sweep also prints the first few runs that went
+wrong, with the moment, the delays' seed, what memory or the CPU saw, and the first rule that was
+broken with its time in ns. To see more, put a `printf` of `W.now` into `set_line()` (every
+change of a bus line goes through it) and run that one case.
+
+### How the test was checked
+
+A test that passes proves little until it has been seen to fail on a known fault. So 23 copies of
+the code were made, each with one fault put in on purpose, and the test was run on each. All 23
+made it fail (last run against commit `1b5ce86`). Nothing in the repo is broken: the copies were
+thrown away.
+
+| # | Where | Fault put in | Check that fails |
+|---|---|---|---|
+| 1 | `ndb_cgate` | `wait 0 irq next 5` replaced by `nop`: C's commands are not held back during our DMA cycle | interlock |
+| 2 | `ndb_dma_cycle` | `wait 0 irq next 6` replaced by `nop`: the cycle does not wait for a running command | interlock |
+| 3 | `ndb_ichain` | `set x, 11` changed to `set x, 0`: no quiet time before the chain block | IDENT race |
+| 4 | `ndb_ichain` | `jmp y-- guard` replaced by `nop`: BAPR is ignored | IDENT race |
+| 5 | `ndb_ichain` | `jmp pin guard` replaced by `nop`: BINIDENT is ignored | IDENT race |
+| 6 | `ndb_dbus` | `irq clear 7` replaced by `nop` | DMA corners |
+| 7 | `ndb_dbus` | the wait before reading U1 cut from `[5]` to `[1]` | DMA corners |
+| 8 | `ndb_dma_cycle` | `irq next set 1` replaced by `nop`: a read never clocks the word in | DMA corners |
+| 9 | `ndb_dma_cycle` | both `[7]` delays of the BAPR pulse removed | DMA corners |
+| 10 | `ndb_grant` | `jmp x-- watch` after the chain block replaced by `nop`: BMEM is not looked at again | foreign round |
+| 11 | read script | the wait for BINACK replaced by a no-op | slave |
+| 12 | IDENT script | the two delays between "BD drivers on" and BDRY removed | slave |
+| 13 | write script | the wait for BIOXE high replaced by a no-op | slave |
+| 14 | `mask_write()` | X of `ndb_dbus` not loaded with a new mask | DMA corners |
+| 15 | `queue_answer()` | with a DMA word queued, the answer is put behind it | slave |
+| 16 | `SL_IOX_ADDR` | the check "BIOXE low through the read and now" switched off | too slow (read) |
+| 17 | `SL_IDENT_ADDR` | the answer started in the same pass as the mask write | slave |
+| 18 | `chain_apply()` | opening the chain does not restart `ndb_ichain` first | IDENT race |
+| 19 | `script_finished()` | `engine_reset()` removed: a hanging answer is never taken back | hung answer |
+| 20 | `iox_look_again()` | the latches are not read again while BIOXE stays low | slave |
+| 21 | `dma_service()` | the BERROR flag ignored | DMA timeout |
+| 22 | `SL_IDENT_ADDR` | the device's dropped request is not taken out of the interrupt mask | slave |
+| 23 | `SL_IOX_DATA` | the check "BIOXE still low" switched off | too slow (write) |
+
+To repeat one: make the change in `src/bus/nd_bus_engine.pio` or `src/bus/nd_bus_pio.c`, run
+`ctest --test-dir build-host -R host_pio_bus --output-on-failure`, expect `TB_RESULT: FAIL`, and
+undo the change with `git checkout`. There is no script for this in the repo. When the programs
+or the driver change, do it again for the lines that changed. It pays: seven faults put in while
+this test was written were NOT caught at first. For five of them the test was missing a case,
+which was added (the forced latch read in `test_interlock`, the slow card in `test_ident_race`,
+the two placed cases in `test_cpu_gives_up`). For the other two the code they removed turned out
+to do nothing, and it was taken out.
+
+### What this test does not prove
+
+- **The PIO simulator is not the chip.** It is written from the RP2350 datasheet. Where the
+  datasheet leaves room (synchroniser, flag timing) both readings are run, but a real difference
+  between the simulator and the chip would not show here.
+- **The bus model is built on assumed figures** wherever ND gives none: how soon the grant follows
+  BMEM, how long memory holds read data, how soon a search follows its BAPR. They are listed in
+  `docs/design/PIO-BUS-ENGINE.md` under "What the models assume" and "Open points".
+- **`nd_bus_pio_hw.c` is compiled, never executed.** It sets up the real pins and state machines.
+  Its pin mappings were written to match `pio_setup()` in the test, by hand; nothing checks that
+  they do.
+- **How long a pass of the bus loop takes on the RP2350 is not known.** The test only shows what
+  happens for a given length.
+- **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
+  reflections from the backplane.
+- **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.
+
+So: it proves the logic and the timing of the programs and the driver against these models. The
+first test that proves more is the firmware on a bare Olimex board with a logic analyser on the
+pins (compare with the waveforms the simulation predicts), then the Tang rig, then a real machine.
