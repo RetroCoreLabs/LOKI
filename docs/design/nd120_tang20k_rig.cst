@@ -13,6 +13,17 @@
 // All banks LVCMOS33 (3.3 V, no level shifters). PULL_MODE=NONE: point-to-point
 // push-pull on the rig; revisit if a control line needs a fail-safe default.
 //
+// POLARITY ON THE WIRES (2026-12-02): a wire carries what the Pico PIN carries on
+// the card, not the ND bus level (src/hal/rp2350-card/nd_bus_pins.h, "POLARITY AT
+// THE GPIO PINS"; docs/design/nd120_tang20k_rig-BUILD.md):
+//   o_*      Tang -> Pico, INVERTED: 1 = line asserted, idle 0. (The card has a
+//            74LVC14A inverter in front of every such pin.) The "/" in the comments
+//            below names the bus line; it does NOT mean the wire is active low.
+//   i_*_out  Pico -> Tang, NOT inverted: 0 = line asserted, idle 1.
+//   i_oe_in*, i_bd_oe_bus   0 = enabled, idle 1.
+//   i_le_out*, i_le_int     rising edge loads, idle 0.
+//   io_dbus  the bus level of BD, not inverted.
+//
 // PIN BUDGET (see TANG-RIG-PIN-BUDGET.md): the Tang 0.1" header exposes 34 signal
 // balls; the full bus is 36. This rig wires only **31** by LATCHING the interrupts:
 // BINT10..13 are not individual pins - the Pico writes the 4-bit interrupt mask onto
@@ -42,6 +53,7 @@ IO_LOC  "io_dbus[6]" 55;          IO_PORT "io_dbus[6]" IO_TYPE=LVCMOS33 PULL_MOD
 IO_LOC  "io_dbus[7]" 49;          IO_PORT "io_dbus[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8; // DBUS7        Pico GPIO19
 
 // ---- Trigger sniffs   (FPGA OUTPUT -> Pico samples: BAPR/BIOXE/BDAP/BDRY) -------------------
+//      Wire level: 1 = line ASSERTED, idle 0 (inverted, see POLARITY above).
 IO_LOC  "o_bapr" 15;              IO_PORT "o_bapr" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // /BAPR_IN     Pico GPIO20
 IO_LOC  "o_bioxe" 16;             IO_PORT "o_bioxe" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;    // /BIOXE_IN    Pico GPIO21
 IO_LOC  "o_bdap" 76;              IO_PORT "o_bdap" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // /BDAP_IN     Pico GPIO22
@@ -55,9 +67,10 @@ IO_LOC  "i_le_out0" 77;           IO_PORT "i_le_out0" IO_TYPE=LVCMOS33 PULL_MODE
 IO_LOC  "i_le_out1" 27;           IO_PORT "i_le_out1" IO_TYPE=LVCMOS33 PULL_MODE=NONE;          // LE_OUT_1     Pico GPIO30
 IO_LOC  "i_le_out2" 28;           IO_PORT "i_le_out2" IO_TYPE=LVCMOS33 PULL_MODE=NONE;          // LE_OUT_2     Pico GPIO31
 IO_LOC  "i_bd_oe_bus" 25;         IO_PORT "i_bd_oe_bus" IO_TYPE=LVCMOS33 PULL_MODE=NONE;        // /BD_OE_BUS   Pico GPIO32
-IO_LOC  "i_le_int" 30;            IO_PORT "i_le_int" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // LE_INT       Pico GPIO39  (4th latch: interrupt/config mask off DBUS)
+IO_LOC  "i_le_int" 30;            IO_PORT "i_le_int" IO_TYPE=LVCMOS33 PULL_MODE=NONE;           // LE_INT       Pico GPIO3   (4th latch: interrupt/config mask off DBUS). Was GPIO39 until 2026-12-01; GPIO39 is BERROR_IN now. The module pulls GPIO3 up with 2.2 k.
 
 // ---- Slow sniffs      (FPGA OUTPUT -> Pico samples: BMEM/BINACK/BMCL/BINPUT/INGRANT/INIDENT) 
+//      Wire level: 1 = line ASSERTED, idle 0 (inverted, see POLARITY above).
 IO_LOC  "o_bmem" 17;              IO_PORT "o_bmem" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // BMEM         Pico GPIO33
 IO_LOC  "o_binack" 18;            IO_PORT "o_binack" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;   // BINACK       Pico GPIO34
 IO_LOC  "o_bmcl" 26;              IO_PORT "o_bmcl" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;     // BMCL         Pico GPIO35
@@ -75,6 +88,7 @@ IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE
 //      cannot exercise it, but 2 of the freed balls could carry it if wanted.
 
 // ---- Control drives   (FPGA INPUT  <- Pico drives: BAPR/BDRY/BINPUT/BDAP/BREQ out) ----------
+//      Wire level: 0 = the Pico ASSERTS the line, idle 1 (not inverted).
 IO_LOC  "i_bapr_out" 31;          IO_PORT "i_bapr_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BAPR_OUT    Pico GPIO41 (moved off ball 79 = onboard WS2812 LED)
 IO_LOC  "i_bdry_out" 72;          IO_PORT "i_bdry_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;         // /BDRY_OUT    Pico GPIO42
 IO_LOC  "i_binput_out" 71;        IO_PORT "i_binput_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE;       // /BINPUT_OUT  Pico GPIO43

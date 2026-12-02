@@ -22,6 +22,24 @@
 //   i_*  = Pico drives  -> FPGA input     o_*  = Tang drives -> Pico samples (FPGA output)
 //   io_* = shared 8-bit latched data bus (INOUT / tri-state)
 //
+// POLARITY ON THE WIRES (2026-12-02) - THIS SKELETON IS WRONG, READ BEFORE USING IT.
+// The wires carry what the Pico's PINS carry on the card, not the ND bus level.
+// On the card there is one inverter between the bus and each control pin
+// (src/hal/rp2350-card/nd_bus_pins.h, "POLARITY AT THE GPIO PINS"):
+//   o_*  (ten sniffs, and BERROR when it is added): the card has a 74LVC14A
+//        INVERTER in front of the pin. The firmware reads 1 = line ASSERTED,
+//        0 = released. So the Tang must drive  o_x = ~(bus line x), IDLE = 0.
+//        The "assign o_x = 1'b1" lines below are the bus level: with them the
+//        firmware sees EVERY line asserted on an idle bus. They, and the
+//        "/BAPR" style port comments, date from before commit 040b748.
+//   i_*_out (BAPR, BDRY, BINPUT, BDAP, BREQ): NOT inverted. Wire 0 = the Pico
+//        asserts the line, 1 = released. Join them to the wired-AND bus as they are.
+//   i_oe_in0..2, i_bd_oe_bus: 0 = enabled, idle 1.   i_le_out0..2, i_le_int:
+//        RISING edge loads, idle 0.
+//   io_dbus: the bus LEVEL of BD, not inverted (the firmware complements).
+//   While the Pico is in reset its pins are NOT at these idle levels (pull-down
+//   on, GPIO3 pulled up on the module): see nd120_tang20k_rig-BUILD.md.
+//
 // Ronny Hansen
 // ============================================================================
 `default_nettype none
@@ -35,12 +53,14 @@ module nd120_tang20k_rig (
     inout  wire [7:0]  io_dbus,      // balls 42 41 56 54 51 48 55 49
 
     // ---- trigger sniffs: FPGA drives, Pico samples -------------------------
+    //      MUST be driven INVERTED: 1 = line asserted, idle 0 (header: POLARITY).
     output wire        o_bapr,       // /BAPR   ball 15
     output wire        o_bioxe,      // /BIOXE  ball 16
     output wire        o_bdap,       // /BDAP   ball 76
     output wire        o_bdry_in,    // /BDRY   ball 86
 
     // ---- slow sniffs: FPGA drives, Pico samples ----------------------------
+    //      MUST be driven INVERTED: 1 = line asserted, idle 0 (header: POLARITY).
     output wire        o_bmem,       // BMEM     ball 17
     output wire        o_binack,     // BINACK   ball 18
     output wire        o_bmcl,       // BMCL     ball 26
@@ -59,6 +79,7 @@ module nd120_tang20k_rig (
     input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30
 
     // ---- control drives: Pico drives, FPGA reads ---------------------------
+    //      NOT inverted: 0 = the Pico asserts the line, 1 = released.
     input  wire        i_bapr_out,   // /BAPR_OUT   (DMA address strobe)  ball 31
     input  wire        i_bdry_out,   // /BDRY_OUT   (slave response)      ball 72
     input  wire        i_binput_out, // /BINPUT_OUT ball 71
@@ -141,6 +162,9 @@ module nd120_tang20k_rig (
     // Sniffs the Pico samples. Wire these to the emulated bus/CPU (TODO(cpu)).
     // Idle levels are the RELEASED (high) state of the active-low ND lines so a
     // not-yet-connected rig reads "bus idle" rather than a false strobe.
+    // WRONG SINCE COMMIT 040b748 (see POLARITY in the header): the firmware reads
+    // these pins as 1 = ASSERTED, so 1'b1 here is "every line asserted". Idle is
+    // 1'b0, and with the CPU wired in each is the INVERSE of its bus line.
     // ------------------------------------------------------------------------
     assign o_bapr    = 1'b1;
     assign o_bioxe   = 1'b1;

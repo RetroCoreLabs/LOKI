@@ -23,6 +23,55 @@
 #ifndef ND_BUS_PINS_H
 #define ND_BUS_PINS_H
 
+/* ======================================================================== *
+ * POLARITY AT THE GPIO PINS - read this before touching any pin
+ *
+ * Every ND-100 bus line is ACTIVE LOW on the backplane: LOW = asserted,
+ * HIGH = released (idle). The board has ONE inverter between the bus and each
+ * control pin, in both directions, so:
+ *
+ *   an INPUT pin has the OPPOSITE level of its bus line,
+ *   an OUTPUT pin has the SAME level as its bus line.
+ *
+ * INPUTS    bus line -> 74LVC14A Schmitt inverter (U10/U11) -> GPIO
+ *           pin 1 = line LOW on the bus = ASSERTED
+ *           pin 0 = line HIGH on the bus = released (the idle bus reads all 0)
+ *           a line FALLING on the bus is a RISING edge at the pin
+ *     GPIO20 BAPR_IN     GPIO21 BIOXE_IN    GPIO22 BDAP_IN     GPIO23 BDRY_IN
+ *     GPIO33 BMEM_IN     GPIO34 BINACK_IN   GPIO35 BMCL_IN     GPIO36 BINPUT_IN
+ *     GPIO37 INGRANT_IN  GPIO38 INIDENT_IN  GPIO39 BERROR_IN
+ *           In code: trig_active(pin) in nd_bus_gpio.c; "wait 1 pin" = wait
+ *           for asserted in nd_bus_engine.pio. Never write !gpio_get() for
+ *           "asserted" on these pins.
+ *
+ * BUS CONTROL OUTPUTS   GPIO -> 74LVC14A (U12) -> N-MOSFET, open drain -> bus
+ *           pin 0 = line pulled LOW = ASSERTED
+ *           pin 1 = released (idle; a 10k pull-up holds it there during boot)
+ *     GPIO41 BAPR_OUT    GPIO42 BDRY_OUT    GPIO43 BINPUT_OUT
+ *     GPIO44 BDAP_OUT    GPIO45 BREQ_OUT
+ *
+ * INTERRUPT LINES BINT10-13   U16 latch bit -> N-MOSFET (Q6-Q9) -> bus
+ *           latch bit 1 = line pulled LOW = ASSERTED, bit 0 = released
+ *
+ * DATA  BD0-23 are NOT inverted anywhere on the board (74LVC574A latches,
+ *           74LVT16245B drivers). A byte on DBUS is the bus LEVEL. The bus is
+ *           active low, so the ND's logic value is the COMPLEMENT: firmware
+ *           inverts on the way in and on the way out (~addr, ~data).
+ *
+ * ENABLES AND STROBES (board-internal, nothing to do with the bus polarity)
+ *     GPIO26-28 OE_IN_0..2    0 = that input latch drives DBUS     idle 1
+ *     GPIO29-31 LE_OUT_0..2   RISING edge loads the output latch   idle 0
+ *     GPIO32    BD_OE_BUS     0 = BD drivers ON                    idle 1
+ *     GPIO3     LE_INT        RISING edge loads U16                idle 0
+ *     GPIO40    OE_INT        0 = U16 outputs on, 1 = all BINT released
+ *     GPIO46/47 OE_DAISY_GRANT/_IDENT   0 = chain PASSES (idle), 1 = BLOCKED
+ *
+ * A rig that stands in for the board (the Tang) has to give the pins these
+ * same levels: it drives every *_IN wire INVERTED (idle 0, 1 = asserted) and
+ * reads every *_OUT wire as the bus level (0 = asserted).
+ * Decided with commit 040b748 ("read control inputs through the inverters").
+ * ======================================================================== */
+
 /* ---- PIO read group: 12 contiguous pins, GPIO12..23 -------------------- */
 #define NDB_PIN_DBUS_BASE     12u   /* GPIO12..19 = DBUS 0..7 (shared latch bus) */
 #define NDB_PIN_DBUS_COUNT     8u
@@ -49,23 +98,28 @@
  * it then cannot touch GPIO32-47. This is why LE_INT and BERROR swapped pins
  * on 2026-12-01 (LE_INT 39 -> 3, BERROR 3 -> 39). */
 
-/* Trigger sniffs (buffered by 74LVC14; active-low on the bus). Bit positions
- * are RELATIVE to the 12-bit read window (bits 8..11). */
-#define NDB_PIN_BAPR_IN       20u   /* window bit 8  - address strobe            */
-#define NDB_PIN_BIOXE_IN      21u   /* window bit 9  - IOX execute (data phase)  */
-#define NDB_PIN_BDAP_IN       22u   /* window bit 10 - data present (mem cycle)  */
-#define NDB_PIN_BDRY_IN       23u   /* window bit 11 - data ready                */
+/* Trigger sniffs. INVERTED by a 74LVC14A: pin 1 = line asserted (low on the
+ * bus), pin 0 = released. See "POLARITY AT THE GPIO PINS" at the top. Bit
+ * positions are RELATIVE to the 12-bit read window (bits 8..11); a window bit
+ * of 1 therefore also means "asserted". */
+#define NDB_PIN_BAPR_IN       20u   /* window bit 8  - address strobe,  1 = BAPR~ asserted  */
+#define NDB_PIN_BIOXE_IN      21u   /* window bit 9  - IOX data phase,  1 = BIOXE~ asserted */
+#define NDB_PIN_BDAP_IN       22u   /* window bit 10 - data present,    1 = BDAP~ asserted  */
+#define NDB_PIN_BDRY_IN       23u   /* window bit 11 - data ready,      1 = BDRY~ asserted  */
 #define NDB_TRIGBIT_BAPR       8u
 #define NDB_TRIGBIT_BIOXE      9u
 #define NDB_TRIGBIT_BDAP      10u
 #define NDB_TRIGBIT_BDRY      11u
 
-/* ---- Input-latch read-enables (3x 74LVC574, /OE active-low) ------------ */
+/* ---- Input-latch read-enables (3x 74LVC574, /OE active-low) ------------ *
+ * Pin 0 = that latch drives DBUS, pin 1 = off (idle). Never two at 0. */
 #define NDB_PIN_OE_IN_0       26u   /* BD 0-7  input latch  */
 #define NDB_PIN_OE_IN_1       27u   /* BD 8-15 input latch  */
 #define NDB_PIN_OE_IN_2       28u   /* BD 16-23 input latch */
 
-/* ---- Output-latch latch-enables (3x 74LVC574) + master drive OE -------- */
+/* ---- Output-latch latch-enables (3x 74LVC574) + master drive OE -------- *
+ * LE_OUT: the RISING edge loads the byte on DBUS; idle 0.
+ * BD_OE_BUS: pin 0 = BD drivers ON (LOKI drives BD0-23), pin 1 = off (idle). */
 #define NDB_PIN_LE_OUT_0      29u   /* BD 0-7  output latch */
 #define NDB_PIN_LE_OUT_1      30u   /* BD 8-15 output latch */
 #define NDB_PIN_LE_OUT_2      31u   /* BD 16-23 output latch */
@@ -74,13 +128,16 @@
                                      * continuous / 64 mA at <= 50 % duty. Never leave the
                                      * BD drivers enabled outside our own bus cycles.     */
 
-/* ---- Non-time-critical input sniffs (read via gpio_get, not PIO) ------- */
-#define NDB_PIN_BMEM_IN       33u
-#define NDB_PIN_BINACK_IN     34u
-#define NDB_PIN_BMCL_IN       35u
-#define NDB_PIN_BINPUT_IN     36u
-#define NDB_PIN_INGRANT_IN    37u
-#define NDB_PIN_INIDENT_IN    38u
+/* ---- The other bus inputs ------------------------------------------------ *
+ * INVERTED by a 74LVC14A like the trigger sniffs: pin 1 = line asserted (low
+ * on the bus), pin 0 = released. (The polled backend reads them with
+ * gpio_get; the PIO bus engine waits on them directly.) */
+#define NDB_PIN_BMEM_IN       33u   /* 1 = BMEM~ asserted    (a memory / DMA round runs) */
+#define NDB_PIN_BINACK_IN     34u   /* 1 = BINACK~ asserted  (CPU is off BD)             */
+#define NDB_PIN_BMCL_IN       35u   /* 1 = BMCL~ asserted    (master clear)              */
+#define NDB_PIN_BINPUT_IN     36u   /* 1 = BINPUT~ asserted                              */
+#define NDB_PIN_INGRANT_IN    37u   /* 1 = INGRANT~ asserted (a grant is at our slot)    */
+#define NDB_PIN_INIDENT_IN    38u   /* 1 = INIDENT~ asserted (a search is at our slot)   */
 
 /* ===================================================================== *
  * WIRED-OR BUS LINES - open-drain discipline (DO NOT VIOLATE)           *
@@ -223,11 +280,11 @@
  * pull-up during boot = released. The MOSFETs release in ~40 ns (typical),
  * slower than the old buffer; ND gives no release-time limit. On an IOX
  * read, have BD valid >= 40 ns before asserting BDRY (ND-120 PAL note). */
-#define NDB_PIN_BAPR_OUT      41u   /* drive BAPR during DMA address phase       */
-#define NDB_PIN_BDRY_OUT      42u   /* drive BDRY when we respond                */
-#define NDB_PIN_BINPUT_OUT    43u   /* IOX-read response / DMA write             */
-#define NDB_PIN_BDAP_OUT      44u   /* drive BDAP during DMA cycles              */
-#define NDB_PIN_BREQ_OUT      45u   /* request DMA (bus master)                  */
+#define NDB_PIN_BAPR_OUT      41u   /* 0 = BAPR~ asserted:   DMA address phase            */
+#define NDB_PIN_BDRY_OUT      42u   /* 0 = BDRY~ asserted:   we answer an IOX or an IDENT */
+#define NDB_PIN_BINPUT_OUT    43u   /* 0 = BINPUT~ asserted: IOX read answer / DMA write  */
+#define NDB_PIN_BDAP_OUT      44u   /* 0 = BDAP~ asserted:   DMA data phase               */
+#define NDB_PIN_BREQ_OUT      45u   /* 0 = BREQ~ asserted:   we ask for the bus           */
 
 /* ---- Daisy-chain pass-through control (74AHCT125 /OE, active-low) ------ *
  * Default LOW = pass-through ENABLED (hardware forwards INGRANT/INIDENT in a
@@ -235,8 +292,8 @@
  * U14 runs on the backplane +5V (5V_BUS), so the chains also pass while the
  * RP2350 is unpowered or booting; its TTL inputs accept our 3.3 V /OE.
  * NOTE (E9/A2): these are the fail-safe pull-DOWN pins - use 4.7k, not 10k. */
-#define NDB_PIN_OE_DAISY_GRANT 46u
-#define NDB_PIN_OE_DAISY_IDENT 47u
+#define NDB_PIN_OE_DAISY_GRANT 46u  /* 0 = INGRANT~ passes to OUTGRANT~, 1 = blocked */
+#define NDB_PIN_OE_DAISY_IDENT 47u  /* 0 = INIDENT~ passes to OUTIDENT~, 1 = blocked */
 
 /* ---- Convenience masks -------------------------------------------------- */
 #define NDB_DBUS_MASK   (0xFFu << NDB_PIN_DBUS_BASE)   /* GPIO12..19 as a gpio mask */
