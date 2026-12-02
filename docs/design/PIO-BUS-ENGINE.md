@@ -148,7 +148,8 @@ not depend on the loop.
 ## What the simulation checked
 
 How the test works (the simulator, the board model, where the checks are, the 23 faults put in on
-purpose, and what it does not prove): `docs/firmware/07-testing.md` §7.7.
+purpose, and what it does not prove): `docs/firmware/07-testing.md` §7.7. The first tests on
+hardware, step by step, with the figures to compare: §7.8 of the same file.
 
 Every chip delay is a range (minimum, maximum; see "What the models assume"). A run fixes each
 delay: all minimum, all maximum, the middle, or drawn at random. The synchroniser is run with 2 and
@@ -234,7 +235,10 @@ never came back, answers taken back.
 ## Open points
 
 1. **Not run on hardware.** A simulation proves the programs and the driver against these models
-   only. The firmware part compiles; no pin has been driven by it.
+   only. The firmware part compiles; no pin has been driven by it. The order of the first tests
+   (module alone, Tang rig, board on the bench, a real machine) and what each needs first is in
+   `docs/firmware/07-testing.md` §7.8. No console command prints the driver's counters or the
+   longest bus-loop pass yet; the first step needs one.
 2. **The length of a bus-loop pass is not known.** It must be under about 2 µs (see above). First
    thing to read on the board: `nd_busloop_pass_max_us()`.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about

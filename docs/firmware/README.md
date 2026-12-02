@@ -19,7 +19,7 @@ separately in `docs/design/` (`CONTROLLER-DESIGN.md`, `SCHEMATIC-CAPTURE.md`,
 | 4 | [Media manager](04-media-manager.md) | `ndm_media`: mapping image files on the SD card to controller units, hot-swap, `/ndm.cfg`, the `floppy` sub-shell, and the block-IO backend the device cores read/write through. |
 | 5 | [Observability](05-observability.md) | The bus debug logger (`debug` stream + `dash` dashboard), the `/log.txt` PSRAM-cached file sink, the `iolog` disk-op trace, the on-board LED activity machine, and on-chip timekeeping. |
 | 6 | [Console reference](06-console-reference.md) | Every console command (root, `dos`, `debug`, `floppy`), the command-table mechanics, and the `advanced` mode that hides diagnostic/dev commands from normal users. |
-| 7 | [Testing](07-testing.md) | Host unit tests (the shim that lets the *same* firmware `.c` run on the host, the full test list, the roadmap) and hardware-in-the-loop (the integrity `soak`, the cache `bench`). |
+| 7 | [Testing](07-testing.md) | Host unit tests (the shim that lets the *same* firmware `.c` run on the host, the full test list, the roadmap), hardware-in-the-loop (the integrity `soak`, the cache `bench`), how the PIO bus engine test works and what it does not prove (§7.7), and the first tests of that engine on hardware (§7.8). |
 
 ## Conventions used across these chapters
 

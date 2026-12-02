@@ -295,7 +295,176 @@ to do nothing, and it was taken out.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.
+- **Only the programs and the driver are in the test.** The bus loop that calls the driver
+  (`nd_busloop.c`), the devices behind it (`nd_devices.c`) and a device's DMA engine are not: the
+  test has a small device of its own and calls the driver itself.
 
-So: it proves the logic and the timing of the programs and the driver against these models. The
-first test that proves more is the firmware on a bare Olimex board with a logic analyser on the
-pins (compare with the waveforms the simulation predicts), then the Tang rig, then a real machine.
+So: it proves the logic and the timing of the programs and the driver against these models, and
+nothing about hardware. What comes after it is in §7.8.
+
+## 7.8 The first tests of the PIO bus engine on hardware
+
+§7.7 is a simulation. This section is the order in which the engine meets hardware: what each
+step needs, what to look at, and what it can and cannot show. **None of it has been done
+(2026-12-02).** Stop at the first thing that is wrong; a later step does not make up for an
+earlier one.
+
+### Where things stand
+
+| Thing | State |
+|---|---|
+| Firmware with the engine | builds without warnings with `-DNDM_BUS_PIO=ON`, and with `-DNDM_DMA_VIA_PINS=ON` on top. Never run. |
+| Olimex RP2350-PICO2-BB48R | on the bench (`docs/BENCH.md`) |
+| Reading the counters | **missing.** `nd_bus_pio_get_stats()` and `nd_busloop_pass_max_us()` exist, but no console command prints them. Step 1 needs one. |
+| Tang Nano 20K rig | planned with 31 wires (nd-120 repo, `Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md`). By that plan's own status the gateware is not written and nothing is wired. `docs/design/nd120_tang20k_rig.v` here is a skeleton without a CPU. |
+| LOKI rev1 board | not made: the PCB still has to be brought in line with the schematic |
+
+### Step 1 - the module alone
+
+**Shows:** that `nd_bus_pio_hw.c` connects each program to the pins the test assumed (`pio_setup()`
+in `test_pio_bus.c`; nothing checks that today), that the chip runs the programs the way
+`pio_sim.c` does, and how long a pass of the bus loop is. **Shows nothing about the bus.**
+
+Set-up:
+
+- The module on USB, nothing else connected.
+- Eleven pins are inputs with no pull resistor, because on the board each is driven by a
+  74LVC14A. Left open they float. Tie each to GND, which means "line not asserted": GPIO20-23
+  and GPIO33-39.
+- A logic analyser or a scope on the output pins. One PIO step is 6.67 ns. To tell single steps
+  apart the instrument has to sample at 500 MS/s or more; at 100 MS/s a time is good to about
+  10 ns. The `LE_INT` pulses (GPIO3) are ONE step wide: a slow analyser does not see them at
+  all, so use a scope for that pin.
+
+| # | Do | Expect |
+|---|---|---|
+| 1 | Reset, and record the output pins until the console prompt | No output pin makes a pulse on the way. At rest: GPIO41-45 high (BAPR, BDRY, BINPUT, BDAP, BREQ released), GPIO32 high (BD drivers off), GPIO26-28 high (input latches off DBUS), GPIO29-31 low, GPIO46 and GPIO47 low (both chains pass), GPIO12-19 not driven. GPIO3 low once the engine runs (before that the module's own 2.2 kΩ pulls it high). GPIO40 (`OE_INT`) high, then low 50 µs after the engine starts. |
+| 2 | In the same recording, the moment the engine starts | One `ndb_dbus` operation, the driver writing "no interrupt" into U16: DBUS is driven for about 5 steps with two `LE_INT` pulses of one step each; then GPIO26 low for 7 steps, GPIO26-28 all high for 2 steps, GPIO27 low for 7 steps. (Counts read from the listing in `nd_bus_engine.pio`.) |
+| 3 | Read `nd_busloop_pass_max_us()` after a minute | Under 2. It counts whole microseconds, so 1 is good and 2 or more means the driver's poll needs a loop of its own (`docs/design/PIO-BUS-ENGINE.md`, "How fast the bus loop must be"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
+
+More than this cannot be started on a module alone. In a build with a real-pins backend the
+bus loop does not serve the console's `iox` and `ident` (it polls the pins instead of the virtual
+harness), so no device can be made to raise an interrupt or to ask for a DMA word. An answer or
+a DMA cycle needs a partner on the pins: step 2.
+
+One thing would be possible with wires and no partner, if a console command asked for one DMA
+word (there is none): every wait in `ndb_grant` and `ndb_dma_cycle` is on a level, so BMEM, the
+grant and BDRY can be given by hand, in that order, by touching GPIO33, GPIO37 and GPIO23 to
+3.3 V. The whole cycle then appears on the output pins at its real speed, for example BD drivers
+on 8 steps (53 ns) before BAPR goes low, and BAPR low for 16 steps (107 ns). A hand is slower
+than the 4 096 passes the driver waits for the end of a cycle, so the word ends as "given up"
+(`dma_stuck` = 1) with everything released, which is itself one of the cases to see.
+
+### Step 2 - the Tang rig
+
+**Shows:** the whole protocol against a CPU and a memory that somebody else wrote (the ND-120
+Verilog), over real wires: IOX read and write, interrupts and IDENT, DMA, and all of them mixed.
+**Does not show:** 5 V, the bus drivers, the termination, the backplane.
+
+What has to exist first:
+
+1. **The rig itself.** The gateware (nd-120 repo) with the ND-120 and a model of LOKI's glue
+   chips, and the wires, checked with the wiring test of the plan named above.
+2. **A model of the board as it is now.** The skeleton and the 31-wire plan are older than the
+   schematic of 2026-11-30. The engine needs: the bus inputs inverted (at the module 1 =
+   asserted, as behind the 74LVC14A); the latch clock as `BAPR_IN xor CAPTURE`, with CAPTURE =
+   bit 5 of U16; `LE_INT` on GPIO3 (the plan has it on GPIO39, which is BERROR now); and wires
+   for BERROR (GPIO39), `OE_INT` (GPIO40) and the two chain enables (GPIO46, GPIO47), with a
+   card modelled behind LOKI if the chains are to be tested. That is four signals more than the
+   plan, and the Tang header has 34 usable pins (`docs/VERIFIED-FACTS.md`): to be decided there.
+3. **The bus at its real speed.** Every time in the programs is a count of 6.67 ns steps. If the
+   ND-120 on the Tang runs slower than the real 39.3216 MHz, a search comes later than 300 ns
+   after its BAPR and `ndb_ichain` cuts it short (open point 4 of PIO-BUS-ENGINE.md). The polled
+   backend (`nd_bus_gpio.c`) is the one for a slow-clocked rig.
+4. **Two things the ND-120 Verilog will do** (read from its sources, 2026-12-02; they are in the
+   FPGA model, whether the real board does the same is not known):
+   - In a DMA read the model takes the word off BD one clock (25 ns) after BDRY falls; the real
+     board is designed to hold it while BDAP is low. LOKI clocks the word in up to 119 ns after
+     BDRY, so on the rig a DMA read returns 0 until one side is changed (nd-120:
+     `Verilog/ND-BUS-DEVICES/DMA/circuit/ND_DMA_MASTER.v`, the comment at `ST_DATA`).
+   - A new request right after the previous DMA cycle is granted but its read is lost; the
+     nd-120 DMA master waits 32 clocks (0.81 µs) after BDRY is high before the next BREQ (same
+     file, `MIN_GAP_TICKS`). LOKI has no fixed wait there, only what the bus loop takes.
+
+Order on the rig, each with the counters read before and after:
+
+| # | Case | Passed when |
+|---|---|---|
+| 1 | The machine runs with LOKI connected and no device in use | it runs as without LOKI; LOKI drives nothing |
+| 2 | IOX read and IOX write to a LOKI register | right data both ways; `iox_answered` counts each one |
+| 3 | An interrupt, then the CPU's IDENT | the line goes low only after `OE_DAISY_IDENT` is high; right ident code; the line is released with the answer; `ident_answered` +1 |
+| 4 | One DMA write, then one DMA read of the same word | the word is in the machine's memory and comes back; `dma_words` +2 |
+| 5 | A whole transfer (a floppy or disk block) | data identical; no counter of the last row moves |
+| 6 | A DMA transfer while the CPU does IOX to LOKI | both right |
+| 7 | An address nobody answers, so the CPU's bus timer fires in our DMA cycle | `dma_berror` +1, everything released, next word clean |
+| - | In all of them | `stale_cycles`, `cmd_timeouts`, `script_aborts` and `dma_stuck` stay 0, and `nd_busloop_pass_max_us()` stays under 2 |
+
+### Step 3 - the LOKI board on the bench, no machine
+
+**Shows:** what neither the simulation nor the Tang can: the chips, at 5 V, into ND's load.
+
+- Each bus driver into the load of a terminated line (control lines 90 Ω to +5 V and 195 Ω to
+  GND, BD 110 Ω and 165 Ω: both ends of the backplane together): low level 0.5 V or less, and
+  the edges. The figures and the reasons are in `docs/design/BUS-DRIVE-REVIEW.md`.
+- The latch clock: U1-U3 take BD on a BAPR edge and on a CAPTURE strobe, and on nothing else.
+- Both chain gates: pass with the enable low, block with it high, and pass while the RP2350 is
+  in reset or has no firmware (U14 runs on the backplane's +5 V, `docs/hardware/CHIP-SELECTION.md`).
+- The rest level of `LE_INT` and of every enable while the RP2350 is in reset: no bus driver on.
+- Then steps 1 and 2 of this section again, now through the real chips.
+
+### Step 4 - a real machine
+
+1. LOKI goes in as the **last card of both chains**, with no card behind it. A grant or a
+   search cut short (open points 3 and 4) then hurts nobody, and a fault in a chain gate cannot
+   take another card's interrupt away.
+2. No LOKI device on an address or ident code that a card in the machine already uses: two
+   cards answering one IOX fight on BD and BDRY.
+3. Logic analyser on J8 (the control lines; BD is not on it, so a BD timing needs a probe on a
+   BD pin of J1).
+4. The same seven cases as on the rig, in the same order. The first one is the important one: the
+   machine must boot and run with LOKI in the slot doing nothing.
+5. ND-100 or ND-120: the bus timer is 8 µs on an ND-100 (ND-06.016.01) and 19.5 to 32.5 µs on an
+   ND-120, so a pass of the bus loop that is good enough for an ND-120 can still be too slow for
+   an ND-100.
+
+### The figures to compare
+
+What LOKI does, from the simulation (`docs/design/PIO-BUS-ENGINE.md`), against what to measure:
+
+| What | Simulation | Has to be |
+|---|---|---|
+| DMA: BMEM falls to BDRY falls | 1.03 µs at most | under the bus timer |
+| DMA: grant at our slot to BDAP falls | 0.53-0.65 µs | - |
+| DMA: address on BD before / after BAPR falls | 50 ns / 146 ns | 40 ns / 50 ns at least |
+| DMA: BAPR low | 83-159 ns | - |
+| DMA: write data on BD before BDAP falls | 50 ns | 40 ns at least |
+| DMA read: word taken after BDRY falls | 119 ns at most | memory must hold it that long |
+| IOX read: BAPR falls to our BDRY falls | 2 passes + 0.6 µs | under the bus timer |
+| IOX write / IDENT: the same | 3 passes + 0.4 µs / 0.5 µs | under the bus timer |
+| Answer on BD before our BDRY falls | 122 ns at least | 40 ns at least |
+| BDRY let go after BIOXE or BINIDENT rises | 107 ns at most | - |
+| IDENT chain blocked after the last BAPR | 320 ns | - |
+
+What an ND-120 CPU does, from its Verilog (nd-120 repo, `Verilog/docs/nd-bus-interface-3202d.md`
+and the recorded cycles in `Verilog/docs/bus-cycles/`). That simulation has no gate delays, so
+every figure is a whole number of 25.43 ns clocks and the real board adds some tens of ns:
+
+| What | ND-120 |
+|---|---|
+| BAPR low in an IOX or IDENT | 51 ns |
+| Address on BD before BAPR falls / after it falls | 51 ns / 76 ns |
+| BAPR falls to BIOXE falls, and to the IDENT search leaving the CPU | 153 ns |
+| BINACK falls after BINPUT | 51-76 ns; the CPU is off BD one clock earlier |
+| BIOXE or the search high again after BDRY falls | 25-51 ns |
+| BMEM falls to the grant leaving the CPU | 76-127 ns |
+| Grant taken back after BDRY falls | 25 ns |
+| Next cycle after BDRY is high | 76 ns at the earliest; 1.6 µs seen between two IOX instructions |
+| Refresh: BMEM low with a BDRY pulse, no BAPR | every 13.02 µs |
+| Bus timer: BERROR and BDRY low together | 19.5-32.5 µs after the cycle began, for 25-76 ns |
+
+### What to write down
+
+For every step: the firmware commit, the counters before and after, the longest pass, and the
+recordings. A figure that differs from the tables goes into "What the models assume" or "Open
+points" of `docs/design/PIO-BUS-ENGINE.md`, and into the model in `test_pio_bus.c`, so that the
+simulation is run again with the real figure.
