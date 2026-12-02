@@ -155,7 +155,10 @@ manager, observability, console reference, testing).
 | [`docs/design/BUS-SCENARIOS.md`](docs/design/) | per-scenario bus-interface behaviour (mermaid sequence + flowchart) |
 | [`docs/olimex/`](docs/olimex/) | BB48 user manual, pinout, schematic, BOM; RP2350 + Pico 2 datasheets |
 | [`docs/design/TANG-LATCH-EMULATION.md`](docs/design/) | Tang Nano 20K bring-up rig: emulated latch layer + simPico plan, and the physical seam |
-| [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and Gowin build notes — generated from the dupont wiring map |
+| [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and build notes. 32 wires: `LE_INT` on Pico GPIO3, BERROR on Tang ball 85. The Tang drives every bus input wire **inverted** (1 = line asserted, idle 0), as the card's 74LVC14A does. Wire list: nd-120 `Verilog/fpga/tang-nano-20k/rig/wiredef.json` |
+| [`src/hal/rp2350-card/nd_bus_pins.h`](src/hal/rp2350-card/nd_bus_pins.h) | the pin map, with the polarity of every pin at the top: inputs 1 = asserted, bus control outputs 0 = asserted, BD not inverted |
+| [`docs/design/PIO-BUS-ENGINE.md`](docs/design/PIO-BUS-ENGINE.md) | the PIO bus engine: IOX, IDENT, DMA and both daisy chains timed in PIO. Simulated on the host, **not run on hardware** |
+| [`docs/firmware/07-testing.md`](docs/firmware/07-testing.md) | the tests: host suite, how the PIO bus engine test works and what it does not prove (§7.7), and the first tests on hardware with the figures to compare (§7.8) |
 | [`hardware/kicad/`](hardware/kicad/README.md) | the card's KiCad projects, one folder per board revision (`rev1/` is current) |
 | [`docs/hardware/`](docs/hardware/README.md) | LOKI rev1 board documents: interactive HTML BOM ([live](https://retrocorelabs.github.io/LOKI/)), and the gerbers, placement file and bill of materials for JLCPCB |
 

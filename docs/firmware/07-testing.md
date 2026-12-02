@@ -316,7 +316,7 @@ earlier one.
 | Firmware with the engine | builds without warnings with `-DNDM_BUS_PIO=ON`, and with `-DNDM_DMA_VIA_PINS=ON` on top. Never run. |
 | Olimex RP2350-PICO2-BB48R | on the bench (`docs/BENCH.md`) |
 | Reading the counters | **missing.** `nd_bus_pio_get_stats()` and `nd_busloop_pass_max_us()` exist, but no console command prints them. Step 1 needs one. |
-| Tang Nano 20K rig | planned with 31 wires (nd-120 repo, `Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md`). By that plan's own status the gateware is not written and nothing is wired. `docs/design/nd120_tang20k_rig.v` here is a skeleton without a CPU. |
+| Tang Nano 20K rig | planned with 32 wires (nd-120 repo, `Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md` and `wiredef.json`, the same pin pairs as `docs/design/nd120_tang20k_rig.cst` here). By that plan's own status the gateware is not written. `docs/design/nd120_tang20k_rig.v` here is a skeleton without a CPU. |
 | LOKI rev1 board | not made: the PCB still has to be brought in line with the schematic |
 
 ### Step 1 - the module alone
@@ -365,14 +365,14 @@ What has to exist first:
 
 1. **The rig itself.** The gateware (nd-120 repo) with the ND-120 and a model of LOKI's glue
    chips, and the wires, checked with the wiring test of the plan named above.
-2. **A model of the board as it is now.** The 31-wire plan in nd-120 is older than the
-   schematic of 2026-11-30. The skeleton here (`nd120_tang20k_rig.v` and `.cst`) has the bus
-   inputs inverted (at the module 1 = asserted, as behind the 74LVC14A) and a wire for BERROR
-   (ball 85 to GPIO39) since 2026-12-02. Still missing for the engine: the latch clock as
-   `BAPR_IN xor CAPTURE`, with CAPTURE = bit 5 of U16; `LE_INT` moved to GPIO3 on the real rig
-   (the plan has it on GPIO39, which is BERROR now); and wires for `OE_INT` (GPIO40) and the
-   two chain enables (GPIO46, GPIO47), with a card modelled behind LOKI if the chains are to
-   be tested. That is three signals for the one spare ball left (80): to be decided.
+2. **A model of the board as it is now.** Since 2026-12-02 the skeleton here
+   (`nd120_tang20k_rig.v` and `.cst`) and the wire list in nd-120 (`wiredef.json`, 32 wires)
+   have the bus inputs inverted (at the module 1 = asserted, as behind the 74LVC14A),
+   `LE_INT` on GPIO3 and a wire for BERROR (ball 85 to GPIO39). Still missing for the engine:
+   the latch clock as `BAPR_IN xor CAPTURE`, with CAPTURE = bit 5 of U16; and wires for
+   `OE_INT` (GPIO40) and the two chain enables (GPIO46, GPIO47), with a card modelled behind
+   LOKI if the chains are to be tested. That is three signals for the one spare ball left
+   (80): to be decided.
 3. **The bus at its real speed.** Every time in the programs is a count of 6.67 ns steps. If the
    ND-120 on the Tang runs slower than the real 39.3216 MHz, a search comes later than 300 ns
    after its BAPR and `ndb_ichain` cuts it short (open point 4 of PIO-BUS-ENGINE.md). The polled

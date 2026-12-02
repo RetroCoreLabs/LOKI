@@ -308,9 +308,9 @@ The PIO uses an **external OR gate** to combine these 4 signals into a single tr
 > (`nd_bus_gpio_set_int()`) keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared
 > **DBUS**, and pulses **LE_INT** (GPIO39 then; **GPIO3 since 2026-12-01**) to capture it into a **4th 74LVC574**, whose outputs
 > drive /BINT 10..13 through the open-drain buffers. This matches `PIO-BUS-ARBITER.md` §2a and
-> the Tang rig (`nd120_tang20k_rig.cst`, `i_le_int` on Pico GPIO39), and **frees GPIO2/3** for
-> other use. Firmware authority: `src/hal/rp2350-card/nd_bus_pins.h` (`NDB_PIN_LE_INT`, now 3; the
-> rig's LE_INT wire has to follow it from Pico GPIO39 to GPIO3);
+> the Tang rig (`nd120_tang20k_rig.cst`, `i_le_int` on Pico GPIO3 since 2026-12-02), and **freed GPIO2/3** at
+> the time. Firmware authority: `src/hal/rp2350-card/nd_bus_pins.h` (`NDB_PIN_LE_INT`, now 3; on a
+> rig that is already wired the LE_INT wire moves from Pico GPIO39 to GPIO3);
 > bus behaviour: `BUS-SCENARIOS.md` §6. **We are still in the design phase — no PCB has been
 > fabricated — so the direct-drive pin entries below are stale and should be read through this
 > banner** (they are being migrated to the LE_INT design; the pin-count freeing of GPIO2/3 is

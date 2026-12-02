@@ -121,20 +121,32 @@ The other direction is NOT inverted: on the five `_OUT` wires (GPIO41-45) pin LO
 asserted, HIGH = released, as on the card (GPIO, 74LVC14, MOSFET). The enables keep their
 sense too: `/OE_IN_0..2` and `/BD_OE_BUS` active low, `LE_OUT_0..2` and `LE_INT` rising edge.
 
-BERROR~ is on the rig files since 2026-12-02: port `o_berror`, Tang ball 85, to Pico GPIO39
+BERROR~ is on the rig since 2026-12-02: port `o_berror`, Tang ball 85, to Pico GPIO39
 (the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3), driven inverted like the
-other `_IN` wires (1 = bus error, idle 0). Ball 85 was the only spare apart from 80. It is
-the SD slot's DAT1, which the CPU top does not use (its SD reader is 1-bit), and it has a
-10 k pull-up on the Tang board. What an inserted SD card does on DAT1 in 1-bit mode is not
-checked: keep the Tang's slot empty on the rig. Still to do outside this repo: the wire
-itself, and its entry in `wiredef.json` and the wiring plan in nd-120.
-GPIO39 is not free on the rig as planned: `nd120_tang20k_rig.cst` and the wire list still
-have `LE_INT` (ball 30) on GPIO39. `LE_INT` is GPIO3 since 2026-12-01 (`NDB_PIN_LE_INT`), so
-that wire's Pico end moves to GPIO3 first. The Olimex module has a fixed 2.2 k pull-up on
-GPIO3: while the Pico is in reset the wire goes high, which is a rising edge, and the Tang's
-interrupt latch loads whatever is on DBUS. The card keeps the latch outputs off with
-`OE_INT` (GPIO40) until the firmware has written "no interrupt"; the rig has no wire for it.
-Either ball 80 carries `OE_INT`, or the Tang keeps the mask at 0 until the first write.
+other `_IN` wires (1 = bus error, idle 0). It is cable 32 in nd-120's `wiredef.json` and
+wiring plan (nd-120 commit `04241377`); all 32 ball/GPIO pairs there were compared with
+`nd120_tang20k_rig.cst` by script and agree.
+
+Ball 85 and the SD card: ball 85 is the microSD slot's DAT1. It is also on the header and
+has a 10 k pull-up on the Tang board (Tang Nano 20K schematic: R53-R57 on the SD lines).
+- The ND-120 top places `sd_dat1` on ball 85 (nd-120 `src/nd120_tang20k.cst`) and never
+  drives it: its SD reader is 1-bit. A rig top with the CPU in it must not ALSO place
+  `sd_dat1` there.
+- An SD memory card keeps DAT1 as an input unless the host switches it to the 4-bit bus
+  (SD Physical Layer Simplified Specification: DAT1-DAT3 are in input mode after power-up;
+  DAT1 is an interrupt output only on SDIO cards). So a memory card in the slot does not
+  drive the BERROR wire; it only adds its pin's load. A card may stay in. Not measured on
+  the board.
+
+`LE_INT` (ball 30) is on Pico GPIO3 in the `.cst`, the top and `wiredef.json` (it was
+GPIO39 until the pin swap of 2026-12-01). **On a rig that is already wired: first move the
+Pico end of cable 12 from GPIO39 to GPIO3, then add cable 32 from ball 85 to GPIO39.**
+
+Still open: the Olimex module has a fixed 2.2 k pull-up on GPIO3. While the Pico is in
+reset the `LE_INT` wire goes high, which is a rising edge, and the Tang's interrupt latch
+loads whatever is on DBUS. The card keeps the latch outputs off with `OE_INT` (GPIO40)
+until the firmware has written "no interrupt"; the rig has no wire for it. Either ball 80
+(the last spare) carries `OE_INT`, or the Tang keeps the mask at 0 until the first write.
 - **2–3 GND jumpers** between the boards (mandatory common return).
 - Both sides are **3.3 V** — no level shifters.
 

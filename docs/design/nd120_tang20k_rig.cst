@@ -82,9 +82,12 @@ IO_LOC  "o_inident" 20;           IO_PORT "o_inident" IO_TYPE=LVCMOS33 PULL_MODE
 
 // ---- BERROR  (FPGA OUTPUT -> Pico samples; added 2026-12-02) -------------------------------
 //      Wire level: 1 = BERROR~ ASSERTED (bus timeout), idle 0 (inverted, see POLARITY above).
-//      Ball 85 is the microSD slot's DAT1 and has a 10 k pull-up on the Tang board: no SD card
-//      in the Tang's slot on the rig (what a card does on DAT1 is not checked).
-//      Pico GPIO39 is free only after the LE_INT wire (ball 30) has moved to GPIO3.
+//      Ball 85 is the microSD slot's DAT1 (also on the header; 10 k pull-up on the Tang board).
+//      An SD MEMORY card keeps DAT1 as an input unless the host selects the 4-bit bus, so a
+//      card in the slot does not drive this wire. The ND-120 top puts sd_dat1 on this ball
+//      (unused: its reader is 1-bit) - a rig top with the CPU in it must not do that as well.
+//      Cable 32 in nd-120 wiredef.json. On a wired rig: cable 12 (LE_INT) moves from Pico
+//      GPIO39 to GPIO3 FIRST, then this wire goes on GPIO39.
 IO_LOC  "o_berror" 85;            IO_PORT "o_berror" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;   // BERROR_IN    Pico GPIO39
 
 // ---- Interrupts: LATCHED via LE_INT - no dedicated pins ------------------------------------

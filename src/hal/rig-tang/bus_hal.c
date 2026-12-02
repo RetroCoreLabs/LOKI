@@ -51,8 +51,14 @@
 **     (PULL_MODE=UP) or as 10k to 3.3 V on the breadboard - not here,   **
 **     because this code runs too late to cover the reset window.        **
 **   - The "32 wires, BINT12/13 trimmed" notes above are older than the  **
-**     LE_INT interrupt latch: the rig is 31 wires (RetroWire            **
-**     wiredef.json) and all four BINT levels go through the latch.      **
+**     LE_INT interrupt latch. Today (2026-12-02) the rig is 32 wires    **
+**     (nd-120 rig/wiredef.json): 31 with all four BINT levels through   **
+**     the latch, plus BERROR on Tang ball 85 (the sd_dat1 pin; an SD    **
+**     memory card leaves it alone in 1-bit mode). LE_INT is GPIO3.      **
+**   - POLARITY: the wires carry what the pins carry on the card. Every  **
+**     *_IN wire is INVERTED by the Tang (1 = line asserted, idle 0),    **
+**     every *_OUT wire is not (0 = asserted). See the block at the top  **
+**     of src/hal/rp2350-card/nd_bus_pins.h.                             **
 **   - ndm_bus_hal_init() has no caller yet (grep, 2026-11-30).          **
 **                                                                       **
 ** STATUS: SKELETON.                                                     **

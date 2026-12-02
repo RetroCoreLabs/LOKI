@@ -1,5 +1,5 @@
 >**⚠ STALE (renamed 13-Sep-2026).** This 34-wire pin-budget analysis is
-> **superseded by the final 31-wire latched-interrupt rig.** In the real design the
+> **superseded by the latched-interrupt rig (31 wires, 32 with BERROR since 2026-12-02).** In the real design the
 > four interrupts are NOT dedicated pins: the Pico writes a 4-bit mask on DBUS and
 > pulses `LE_INT`, so only 31 signal wires are needed and the daisy question below is
 > moot. Kept as the reasoning trail only. Authoritative current wiring:
