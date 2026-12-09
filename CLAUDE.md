@@ -144,7 +144,7 @@ submodule.
 ## Gotchas the README calls out (do not silently "fix")
 
 - **No CPLD, no 100 ns IDENT deadline.** The IDENT decision is bounded by the 8 µs cycle; the
-  "100 ns window" is a soft target. the old controller design text's "Critical Issues / add CPLD" (now inside `docs/HARDWARE.md`) is
+  "100 ns window" is a soft target. the old controller design text's "Critical Issues / add CPLD" (git history; struck in `docs/ARCHITECTURE.md` §1.8) is
   stale and superseded — a trap. See `docs/BUS-INTERFACE-HW.md`, "IDENT: no CPLD".
 - **RP2350-E9 is present (A2 silicon on the bench).** Every pull-**down** must be 4.7 kΩ (not the
   doc's 10 kΩ). Pull-ups are unaffected.
