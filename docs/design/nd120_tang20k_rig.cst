@@ -24,7 +24,7 @@
 //   i_le_out*, i_le_int     rising edge loads, idle 0.
 //   io_dbus  the bus level of BD, not inverted.
 //
-// PIN BUDGET (see TANG-RIG.md (was TANG-RIG-PIN-BUDGET.md)): the Tang 0.1" header exposes 34 signal
+// PIN BUDGET (old analysis, now in git history: docs/design/TANG-RIG-PIN-BUDGET.STALE.md): the Tang 0.1" header exposes 34 signal
 // balls; the full bus is 36. This rig wires **33** (31 + BERROR + /OE_INT) by
 // LATCHING the interrupts: BINT10..13 are not individual pins - the Pico writes the
 // 4-bit interrupt mask onto DBUS and pulses LE_INT (the 4th latch), and the FPGA latch

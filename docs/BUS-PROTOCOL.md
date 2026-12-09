@@ -39,7 +39,7 @@ capture inverts on the way in and every drive inverts on the way out:
 - Idle/release: `BD_23_0_n_IN <= 24'hFFFFFF` [SLAVE:97,183]
 
 > **Firmware gotcha:** a bit-banged capture that does not invert reads every address and
-> data word inverted. See the classifier notes in `docs/TESTING.md (was HOST-TESTABILITY.md)`.
+> data word inverted. See `docs/TESTING.md` §7.4 (the three bugs the old classifier had).
 
 ### 1.1 Signal-name suffix is per-module, not global
 
@@ -405,7 +405,7 @@ IOX/IOXT uses BIOXE/BINACK; DMA uses BMEM/BDAP/BINPUT; IDENT uses OUTIDENT [DMAD
   - DMA master: `src/bus/nd_bus_master.c` ← `ND_DMA_MASTER.v`; test `host_bus_master`
     (co-sim vs a BCU+memory model mirroring `nd_dma_master_tb.v`).
 - Firmware classifier extraction plan (fixing the inversion / direction / IDENT-decode bugs
-  this doc pins down): `docs/TESTING.md (was HOST-TESTABILITY.md)`.
+  this doc pins down): `docs/TESTING.md` §7.4.
 - Connector pinout, buffer parts, timing windows (50 ns BAPR, 100 ns IDENT):
   `docs/BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`.
 - Full DMA figure-by-figure derivation: `nd-120/Verilog/docs/nd100-bus-dma.md`.

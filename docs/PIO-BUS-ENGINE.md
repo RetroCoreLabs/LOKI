@@ -471,7 +471,7 @@ interrupts, and any future latched config.
   drives its identity code (via `SM_LATCH`).
 - **Interrupt setting:** device cores raise `interrupt_bits`; `nd_devices` aggregates;
   C writes the 4-bit mask to the interrupt/config latch (`LE_INT`) — the pin-saving
-  option (see TANG-RIG.md (was TANG-RIG-PIN-BUDGET.STALE.md)). Direct BINT pins remain the alternative.
+  option (see the old pin-budget analysis, removed; in git history as `docs/design/TANG-RIG-PIN-BUDGET.STALE.md`). Direct BINT pins remain the alternative.
 
 #### Safety without a hardware interlock
 
@@ -764,7 +764,7 @@ See also: `PIO-BUS-ENGINE.md (was PHASE-E-PIO-BACKEND.md)` (SM allocation, safet
 
 **Status: SCAFFOLD, UNVALIDATED ON HARDWARE (2026-07-19).** No ND-bus pin is
 wired yet. This document + the code it references are the *starting point* for
-hardware bring-up, written from `HARDWARE.md (was CONTROLLER-DESIGN.md)` and
+hardware bring-up, written from the old controller design and
 `BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`. Every timing/edge/field decision that needs real
 silicon is marked **TODO(hw)** — do not treat any of it as proven.
 
@@ -822,7 +822,7 @@ UART menu that drives these — the same twin that runs on Verilator and silicon
 > from "exerciser drives us" to "Tang = CPU RTL + latch shim." Not editing the rows
 > until that plan is approved.
 
-### PIO state-machine plan (the optimisation, from HARDWARE.md (was CONTROLLER-DESIGN.md))
+### PIO state-machine plan (the optimisation, from the old controller design)
 
 Locked-in allocation (doc §"Suggested PIO state machine allocation" / §"PIO
 Capture: Three State Machines"):

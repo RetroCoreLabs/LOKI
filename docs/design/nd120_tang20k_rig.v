@@ -93,7 +93,7 @@ module nd120_tang20k_rig (
     //      85 now carries BERROR, 79 is the onboard LED, 80 carries /OE_INT.
     // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
     //      a single-card rig has no downstream slot to test the daisy against;
-    //      2 of the freed balls could carry it if wanted. See TANG-RIG.md (was TANG-RIG-PIN-BUDGET.md).
+    //      2 of the freed balls could carry it if wanted. See docs/design/TANG-RIG-PIN-BUDGET.STALE.md in git history.
 );
 
     // ========================================================================

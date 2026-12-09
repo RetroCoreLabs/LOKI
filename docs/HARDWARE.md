@@ -657,7 +657,7 @@ order page.
 
 > **Purpose**: Single-page lookup for drawing the controller card schematic in KiCad. Every IC pin, every connector pin, every net name, every reference designator is fixed here so the schematic can be drawn top-to-bottom without flipping back through `HARDWARE.md (was CONTROLLER-DESIGN.md)`.
 
-> **Companion file**: `HARDWARE.md (was CONTROLLER-DESIGN.md)` is the architecture and reasoning. **This** file is the practical bill-of-pins.
+> **Companion file**: the old controller design (its board sections are below in this file; the rest is in `ARCHITECTURE.md` and `BUS-INTERFACE-HW.md`) is the architecture and reasoning. **This** file is the practical bill-of-pins.
 
 ### Table of Contents
 
@@ -841,7 +841,7 @@ The ND-100 bus is **active LOW**: signals idle HIGH and assert LOW (~0 V). (Idle
 
 #### What about timing diagrams?
 
-ASCII timing diagrams in this document and `HARDWARE.md (was CONTROLLER-DESIGN.md)` show **bus-side** signals (5 V) with the active-LOW convention -- HIGH idle, drop LOW to assert. This matches the ND reference manuals and the physical bus. The BB48R GPIO state is **inverted** from the bus state and should be drawn separately if needed.
+ASCII timing diagrams in this document and the old controller design show **bus-side** signals (5 V) with the active-LOW convention -- HIGH idle, drop LOW to assert. This matches the ND reference manuals and the physical bus. The BB48R GPIO state is **inverted** from the bus state and should be drawn separately if needed.
 
 ---
 
@@ -970,7 +970,7 @@ The BB48R is a daughterboard. It plugs into **two female sockets** on the contro
 > U8/U9). **Current design:** the 4 levels are LATCHED — a 4-bit mask is written onto DBUS and
 > strobed by **LE_INT** (GPIO39 then; GPIO3 since 2026-12-01) into a 4th 74LVC574 that drives /BINT 10..13 through the
 > open-drain buffers, freeing GPIO40/2/3. Firmware authority `src/hal/rp2350-card/nd_bus_pins.h`;
-> behaviour in `BUS-SCENARIOS.md` §6; rationale + pin-map in `HARDWARE.md (was CONTROLLER-DESIGN.md)` (matching
+> behaviour in `BUS-SCENARIOS.md` §6; rationale + pin-map in the old controller design, below (matching
 > DESIGN UPDATE banner). The schematic capture must add the 4th latch + LE_INT strobe.
 
 | J3 Pin | BB48R label | GPIO | Controller use | Net name |
@@ -1383,7 +1383,7 @@ U14 handles the IDENT and GRANT daisy-chain pass-through (2 of 4 channels used; 
 
 > **In CAPTURE mode** (when our card wants to handle the IDENT or take the GRANT), the BB48R drives `OE_DAISY_*_n` HIGH, putting the buffer into high-Z. The next slot then sees its `INIDENT/INGRANT` go HIGH (idle) via the bus pull-up.
 
-> **Polarity is VERY important**: this section overrides any earlier text in `HARDWARE.md (was CONTROLLER-DESIGN.md)` that might suggest the opposite. The BB48R defaults to GPIO inputs at reset, so we need the pull-down to keep the buffers enabled by default.
+> **Polarity is VERY important**: this section overrides any earlier text in the old controller design that might suggest the opposite. The BB48R defaults to GPIO inputs at reset, so we need the pull-down to keep the buffers enabled by default.
 
 > **Decoupling**: 0.1 µF (C20) on U14.
 
@@ -1781,10 +1781,10 @@ Build the schematic in this order to avoid renumbering or shuffling later:
 
 ### Cross-References
 
-- **Architecture**: `HARDWARE.md (was CONTROLLER-DESIGN.md)` -- the why behind every decision
+- **Architecture**: the old controller design (below, and `ARCHITECTURE.md`) -- the why behind every decision
 - **Bus signal reference**: `BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)` -- authoritative ND-100 bus signal documentation
 - **Olimex datasheet**: `Olimex-rp2350/RP2350-PICO2-BB48-user-manual.pdf` -- BB48R hardware reference
-- **Pin allocation**: see "Pin Allocation Summary" section in `HARDWARE.md (was CONTROLLER-DESIGN.md)`
+- **Pin allocation**: see "Pin Allocation Summary" section, below
 
 ## RetroCoreLabs card connector conventions (decision 2026-11-27)
 
@@ -2181,7 +2181,7 @@ laid, and KiCad's own check decided at the end. The tracks were not reviewed one
 
 *(Was `hardware/kicad/rev1/vector-rev1/rev1-vs-spec.md`.)*
 
-Sources: `docs/HARDWARE.md (was CONTROLLER-DESIGN.md)` (architecture, "why"), `docs/HARDWARE.md (was SCHEMATIC-CAPTURE.md)`
+Sources: the old controller design (architecture, "why") and the schematic pin list (both in this file)
 (bill-of-pins), `src/hal/rp2350-card/nd_bus_pins.h` (firmware pin authority), `docs/FACTS-AND-SOURCES.md (was VERIFIED-FACTS.md)`,
 `docs/BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`, README open issues. Compared against the saved rev1 files
 (`LOKI.kicad_sch` hierarchy, `LOKI.kicad_pcb`).
@@ -2761,7 +2761,7 @@ The card must support all four ND-100 bus cycle types from the bus signal refere
 
 See [BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)](BUS-PROTOCOL.md) for the complete bus signal reference and cycle protocols.
 
-> **Drawing the schematic?** Jump straight to **[HARDWARE.md (was SCHEMATIC-CAPTURE.md)](HARDWARE.md)** -- it has every IC pin, every connector pin, every reference designator, every net name, and verified LCSC part numbers in one single-page reference. This document (HARDWARE.md (was CONTROLLER-DESIGN.md)) explains the **why**; HARDWARE.md (was SCHEMATIC-CAPTURE.md) is the practical bill-of-pins.
+> **Drawing the schematic?** Jump straight to **the schematic pin list ("Schematic Capture Quick Reference", earlier in this file)** -- it has every IC pin, every connector pin, every reference designator, every net name, and verified LCSC part numbers in one single-page reference. The old controller design explains the **why**; the schematic pin list is the practical bill-of-pins.
 
 ---
 
@@ -5341,6 +5341,6 @@ Architecture is locked in. Remaining work:
 **The BB48R BOM is not in the Olimex repo.** `PICO2-BB48_Rev_A_BOM.csv` is the
    **base BB48**: `U1 W25Q16` (2 MB) assembled, while `U4 W25Q128` (16 MB flash),
    `U5 APS6404L` (8 MB PSRAM) and `R19-R23` (10 k SD pull-ups) are all `NA` — not
-   assembled. One schematic covers both variants. So `HARDWARE.md (was CONTROLLER-DESIGN.md)`'s claim that
+   assembled. One schematic covers both variants. So the old controller design's claim that
    the BB48R has *"pull-ups already populated (R19-R23)"* is **unverified** — the only
    BOM we have says otherwise. Check the actual board before relying on it for SD.

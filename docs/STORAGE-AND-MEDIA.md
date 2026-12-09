@@ -178,7 +178,7 @@ firmware, the Verilator gate and the host tests.
 
 *(Was `docs/firmware/04-media-manager.md`.)*
 
-*(Folds in the former `STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md)`. Status: the `ndm_media` core, the `floppy`
+*(Contains the former `docs/design/MEDIA-MANAGER.md` (removed; in git history). Status: the `ndm_media` core, the `floppy`
 sub-shell, block read/write and `/ndm.cfg` are IMPLEMENTED; the ESP32 front-end is
 future.)*
 

@@ -28,7 +28,7 @@ then fix whichever one is wrong.
   not four direct GPIOs. Old direct-drive text in the design docs is stale. Authority:
   `src/hal/rp2350-card/nd_bus_pins.h`.
 - The IDENT decision is bounded by the **8 µs cycle**; the "100 ns window" is a soft target.
-  There is **no CPLD** — `HARDWARE.md (was CONTROLLER-DESIGN.md)`'s "add CPLD" text is superseded (README issue #1).
+  There is **no CPLD** — the old controller design's "add CPLD" text is superseded (`BUS-INTERFACE-HW.md`, "IDENT: no CPLD").
 
 ## SMD / ECC disk controller (proven against manuals + nd100x oracle + real diagnostics, 2026-08)
 
