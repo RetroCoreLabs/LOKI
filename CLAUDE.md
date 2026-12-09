@@ -128,7 +128,8 @@ submodule.
 ## Hard rules (each one exists because it was broken once)
 
 - **Never silently drop or change a bus signal, pin assignment, or default** to make something
-  fit (a pin budget, a build, a test). Surface the trade-off and get a decision FIRST.
+  fit (a pin budget, a build, a test). Surface the trade-off and get a decision FIRST. (This rule
+  exists because 4 interrupt signals were once trimmed silently to fit a pin budget.)
 - **"Done" must state its verification level explicitly**: host-test / Verilator / real-board
   (Olimex HIL). Never word a report so it implies hardware verification that didn't happen.
 
