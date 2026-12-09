@@ -160,7 +160,7 @@ void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out)
  * up with undefined contents, so the board holds /OE_INT HIGH (10k pull-up R11)
  * -> outputs Hi-Z -> 10k pull-downs (R17-R20) -> MOSFETs off -> every BINT line
  * released. Init therefore flushes mask 0 FIRST and only then enables the
- * outputs. See docs/HARDWARE.md DESIGN UPDATE banner (2026-11-28).
+ * outputs. See docs/HARDWARE.md "Design changes" (2026-11-28).
  *
  * TWO masks. g_int_want is what the firmware asked for (nd_bus_gpio_set_int).
  * g_int_mask is what is in the latch, i.e. on the bus. The IDENT chain gate
