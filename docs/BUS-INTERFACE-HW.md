@@ -1,33 +1,33 @@
 # Bus interface hardware
 
 The card's bus interface: glue logic, the drive review, DBUS bit order, the IDENT and RP2350-E9
-decisions, and the bus-interface sections of the original controller design.
+decisions, and the pull resistors that keep the card safe at power-up.
 
 
 ## IDENT: no CPLD, BD drive, RP2350-E9 (moved from the README's open issues)
 
 *Moved from the README's "Open issues". "The old controller design" below is
-`docs/design/CONTROLLER-DESIGN.md`, now split by section across this file, `HARDWARE.md`,
-`ARCHITECTURE.md`, `PIO-BUS-ENGINE.md`, `STORAGE-AND-MEDIA.md` and `FACTS-AND-SOURCES.md`
-(history: `git log -- docs/design/CONTROLLER-DESIGN.md`). Each item now starts with its current
+`docs/design/CONTROLLER-DESIGN.md`, deleted in commit `e11eda8`; read it with
+`git show e11eda8^:docs/design/CONTROLLER-DESIGN.md`. What still holds of it is summarised in
+`ARCHITECTURE.md` §1.8 and `HARDWARE.md`. Each item now starts with its current
 state, checked against the files named in it.*
 
 ### The three items — do not silently resolve these
 
 1. **IDENT — RESOLVED 17-JUL-2026. No CPLD. And there is no 100 ns deadline.**
 
-   *Now:* the old controller design's "Critical Issues Summary" table (now in
-   `ARCHITECTURE.md`) carries the CPLD row struck through and marked SUPERSEDED, and its
-   "Updated Architecture Recommendation" strikes "Add a CPLD" the same way.
+   *Now:* the "Critical Issues Summary" in `ARCHITECTURE.md` §1.8 carries the CPLD row struck
+   through and marked superseded. In the old controller design (git history, see above) the
+   table and its "Updated Architecture Recommendation" were struck the same way.
 
    The table used to say *"IDENT 100 ns timing | CRITICAL | Add CPLD comparator"*. **That text
    was a trap** — it was superseded twice before it was marked. `git log -S` on the doc proves the order (all
    2026-04-10): `beddab3` added the CPLD position → `2b5ed6d` added the no-CPLD
    solutions → `47f30d6` **"Reframe IDENT as a normal 8us bus cycle, not a 100ns hard
    deadline"**. The current truth is §"IDENT Cycle Reality Check: It's Just a Bus Cycle"
-   (now in `ARCHITECTURE.md`): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
+   (old controller design): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
    bounded by the 8 us total cycle limit, and the bus is fully asynchronous."* The
-   "Decision Matrix" (now in `ARCHITECTURE.md`) concludes: *"Avoid CPLD unless future flexibility is
+   "Decision Matrix" (old controller design) concludes: *"Avoid CPLD unless future flexibility is
    required."*
 
    **Locked-in design — one PIO SM + a pending-levels mask** (supersedes the doc's
@@ -65,10 +65,9 @@ state, checked against the files named in it.*
 
    *Now:* done in the rev1 schematic. A netlist exported from `hardware/kicad/rev1` with
    `kicad-cli` shows every pull-down on the RP2350's safety lines is 4.7 kΩ to GND:
-   R1 `OE_DAISY_IDENT_n`, R2 `OE_DAISY_GRANT_n`, R4–R6 `LE_OUT_0..2`, R10 `LE_INT`. There is no
-   `BUS_DRIVE_OK` net in rev1; the bus drivers are held off by R3, a 4.7 kΩ pull-UP on
-   `BD_OE_BUS_n`. The pull-down table further down in this file ("Pull Resistor Summary Table")
-   already shows 4.7 kΩ for every pull-down.
+   R1 `OE_DAISY_IDENT_n`, R2 `OE_DAISY_GRANT_n`, R4–R6 `LE_OUT_0..2`, R10 `LE_INT`. Rev1 has no
+   master drive-enable line held by a pull-down; the bus drivers are held off by R3, a 4.7 kΩ
+   pull-UP on `BD_OE_BUS_n`. The full list is "Power-up safe state" at the end of this file.
 
    **The BB48R on this bench reports stepping A2** (`chip` on 17-JUL-2026: board id
    `8C15A713EC7AED4E`, `SYSINFO_CHIP_ID revision = 2`). The board was newly bought, so
@@ -84,7 +83,7 @@ state, checked against the files named in it.*
    | Pin | Intended safe state | On A2 with 10 kΩ |
    |---|---|---|
    | `/OE_DAISY_GRANT` `/OE_DAISY_IDENT` (GPIO46-47) | LOW = pass-through enabled | may latch HIGH → **daisy chain blocked**; downstream cards never see GRANT/IDENT |
-   | `BUS_DRIVE_OK` | LOW = drivers off | may latch HIGH → **bus drivers enabled before firmware boots** |
+   | the old design's master drive-enable line (not in rev1) | LOW = drivers off | may latch HIGH → **bus drivers enabled before firmware boots** |
 
    During reset these pins are high-Z inputs — precisely when the pull-down is
    load-bearing. So the old controller design's claim that *"even a hardware fault that
@@ -535,7 +534,7 @@ The rev1 schematic as reviewed could not meet this: 74LVC07A/06A/245A are rated 
 | 7 | R43, R44, C28 (new) | INIDENT/INGRANT with nothing on them | INIDENT: 1 kΩ to 5V_BUS + 100 pF to GND (as the 3207: R5, C27). INGRANT: 1 kΩ to 5V_BUS only | defined level, as ND's 3207 |
 
 Firmware pin map: GPIO3 changes from `NDB_PIN_DBG_LED` to `NDB_PIN_BERROR_IN` (2026-12-01:
-`NDB_PIN_BERROR_IN` moved to GPIO39 and `NDB_PIN_LE_INT` to GPIO3, see `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "Pin swap"). Nothing else in
+`NDB_PIN_BERROR_IN` moved to GPIO39 and `NDB_PIN_LE_INT` to GPIO3, see `BUS-INTERFACE-HW.md` "Pin swap"). Nothing else in
 the firmware's pin use or polarity changes: GPIO low still asserts BAPR/BDRY/BINPUT/BDAP/BREQ (the
 74LVC14A inverts, the MOSFET inverts again), and a 1 in the BINT mask still asserts the line.
 
@@ -745,629 +744,30 @@ A PIO block only sees a 32-GPIO window: GPIO0–31 (default) or GPIO16–47 (GPI
   three PIO blocks, so this works. A GPIOBASE = 16 block cannot see DBUS0–3 (GPIO12–15).
 - `gpio_get_all()` returns only GPIO0–31; use `gpio_get_all64()` for 32–47.
 
-## Original controller design: bus interface sections
-
-*Carried over from the original controller design document (`docs/design/CONTROLLER-DESIGN.md`) as it stood; not re-checked line by line in the merge. Where it disagrees with the rev1 schematic or `src/hal/rp2350-card/nd_bus_pins.h`, those win.*
-
-### BD 0-23 Bus Interface Architecture (8-bit Latched, PIO-driven)
-
-> **This is the locked-in architecture for the controller card.** Alternative architectures (Direct GPIO, SPI Shift Register, PIO-as-Latch) were evaluated but are not viable on the Olimex BB48R due to GPIO fragmentation. See Appendix A for the rejected alternatives.
-
-A shared 8-bit data bus connects to 6 octal latches: 3 for capturing input from the bus, 3 for driving output to the bus. Chip selects choose which latch the MCU is currently accessing. The MCU reads or writes the 24-bit BD value as **3 sequential 8-bit operations** controlled by a PIO state machine.
-
-#### Block Diagram
-
-```mermaid
-flowchart LR
-    subgraph BUS["ND-100 Bus"]
-        BD["/BD 0-23 (24 lines)"]
-    end
-
-    subgraph IN["Input Latches (BAPR clocked)"]
-        L1["74LVC573 #1<br/>BD 0-7"]
-        L2["74LVC573 #2<br/>BD 8-15"]
-        L3["74LVC573 #3<br/>BD 16-23"]
-    end
-
-    subgraph OUT["Output Drivers"]
-        D1["74LVC245 #1<br/>BD 0-7"]
-        D2["74LVC245 #2<br/>BD 8-15"]
-        D3["74LVC245 #3<br/>BD 16-23"]
-    end
-
-    subgraph MCU["RP2350B"]
-        D8["Shared 8-bit bus<br/>GPIO 12-19"]
-        CS["3x /OE_IN<br/>3x LATCH_OUT"]
-        OE["/BD_OE_BUS"]
-    end
-
-    BD --> L1
-    BD --> L2
-    BD --> L3
-    BD <-- D1
-    BD <-- D2
-    BD <-- D3
-
-    L1 --> D8
-    L2 --> D8
-    L3 --> D8
-    D8 --> D1
-    D8 --> D2
-    D8 --> D3
-
-    CS --> L1
-    CS --> L2
-    CS --> L3
-    CS --> D1
-    CS --> D2
-    CS --> D3
-    OE --> D1
-    OE --> D2
-    OE --> D3
-
-    BAPR["/BAPR (clock)"] --> L1
-    BAPR --> L2
-    BAPR --> L3
-
-    style BUS fill:#FFF3E0,stroke:#E65100,color:#E65100
-    style IN fill:#E0F7FA,stroke:#00838F,color:#00838F
-    style OUT fill:#E0F7FA,stroke:#00838F,color:#00838F
-    style MCU fill:#E3F2FD,stroke:#0D47A1,color:#0D47A1
-```
-
-#### Pin Allocation
-
-DBUS sits on GPIO12-19 (not GPIO0-7) so the on-module SPI0/I2C/UART pins (GPIO0-7) stay free for the optional Pi Zero header. GPIO8-11 are blocked by the BB48R itself (PSRAM CS, SD CS/CLK/CMD), and GPIO24-25 by the on-module SD_DAT0 / User_LED.
-
-| GPIO | Signal | Direction | Function |
-|------|--------|-----------|----------|
-| 12-19 | DBUS 0-7 | Bidirectional | Shared 8-bit MCU↔latch bus (single-bank, single-cycle) |
-| 26 | /OE_IN_0 | Output | Read input latch 0 (BD 0-7) |
-| 27 | /OE_IN_1 | Output | Read input latch 1 (BD 8-15) |
-| 28 | /OE_IN_2 | Output | Read input latch 2 (BD 16-23) |
-| 29 | LE_OUT_0 | Output | Latch output 0 (BD 0-7) |
-| 30 | LE_OUT_1 | Output | Latch output 1 (BD 8-15) |
-| 31 | LE_OUT_2 | Output | Latch output 2 (BD 16-23) |
-| 32 | /BD_OE_BUS | Output | Enable our card to drive the bus (gates all 3 output drivers) |
-
-**BD pins used: 15** (8 data + 6 latch control + 1 master OE)
-
-> All 15 BD pins are LOW-bank-friendly except `/BD_OE_BUS` on GPIO32. The 8 DBUS lines (GPIO12-19) and the 6 latch-control lines (GPIO26-31) are all in the LOW bank, so the PIO state machine can drive them with a single `out pins` / `in pins` instruction. `/BD_OE_BUS` lives in the HIGH bank because it does not need to switch in lockstep with the data — it changes once at the start of a drive cycle and again at the end.
-
-#### Component List
-
-| IC | Qty | Function | Approx Cost |
-|----|-----|----------|-------------|
-| 74LVC573 | 3 | Octal D-latch, captures BD on /BAPR | $1.50 |
-| 74LVC245 | 3 | Octal bus driver, output to bus | $1.50 |
-| 74LVT138 | 1 | 3-to-8 decoder (optional, for CS generation) | $0.40 |
-| Bypass caps (0.1uF) | 6 | One per IC | $0.20 |
-| **Subtotal BD path** | | | **$3.60** |
-
-#### PIO State Machine Operation
-
-```
-Read 24 bits from bus (after /BAPR latched data):
-  PIO SM:
-    Set /OE_IN_0 = 0     (1 cycle)
-    Read DBUS 0-7        (1 cycle)
-    Set /OE_IN_0 = 1     (1 cycle)
-    Set /OE_IN_1 = 0     (1 cycle)
-    Read DBUS 0-7        (1 cycle)
-    Set /OE_IN_1 = 1     (1 cycle)
-    Set /OE_IN_2 = 0     (1 cycle)
-    Read DBUS 0-7        (1 cycle)
-    Set /OE_IN_2 = 1     (1 cycle)
-  Total: ~9 PIO cycles @ 150 MHz = ~60 ns
-
-Write 24 bits to bus:
-  PIO SM:
-    Drive DBUS = byte0   (1 cycle)
-    Pulse LE_OUT_0       (1 cycle)
-    Drive DBUS = byte1   (1 cycle)
-    Pulse LE_OUT_1       (1 cycle)
-    Drive DBUS = byte2   (1 cycle)
-    Pulse LE_OUT_2       (1 cycle)
-    Set /BD_OE_BUS = 0   (1 cycle, enable bus drive)
-  Total: ~7 PIO cycles @ 150 MHz = ~50 ns + level shifter delay
-```
-
-#### Timing Analysis
-
-| Operation | Time | Notes |
-|-----------|------|-------|
-| 24-bit read (3 chunks) | ~60 ns | PIO @ 150 MHz |
-| 24-bit write (3 chunks) | ~50 ns | PIO @ 150 MHz |
-| Latch propagation | 3-5 ns | 74LVC573 |
-| Level shifter delay | 3-6 ns | 74LVC245 |
-| **Total round-trip read** | **~70-80 ns** | Including latch + read chunks |
-| **Total round-trip write** | **~60-70 ns** | Including write chunks + latch |
-
-#### Bus Cycle Performance
-
-| Cycle | Time | Margin (8 us) |
-|-------|------|---------------|
-| IOX response | ~200-400 ns | 20x |
-| IDENT decision | ~70-90 ns | within 100 ns window ✓ |
-| DMA word cycle | ~400-700 ns | 11x |
-| DMA throughput | **~1.5-2 MB/s** | Sufficient for all devices including SMD |
-
-#### Pros
-
-- **Moderate pin count** -- 15 pins for BD interface (vs 26 for Design 1)
-- **Frees ~10 LOW bank pins** for other time-critical signals
-- **Good throughput** -- meets all device requirements
-- **Deterministic** via PIO state machine
-- **Hardware latch** decouples MCU from BAPR timing
-
-#### Cons
-
-- **More external components** -- 6 latch/driver chips + optional decoder
-- **PIO program complexity** higher than Design 1
-- **Three sequential operations** per 24-bit access (vs single op in Design 1)
-- IDENT decision time is tighter (~70-90 ns vs 100 ns window)
-
----
-
-### Common Non-BD Signal Layout
-
-The non-BD signals use the same layout in all three designs:
-
-| Signal | RP2350 GPIO | Direction | Buffer IC |
-|--------|-------------|-----------|-----------|
-| /BAPR | 1 pin | In | 74LVC14 (Schmitt) |
-| /BIOXE | 1 pin | In | 74LVC14 |
-| /BINACK | 1 pin | In | 74LVC14 |
-| /BMEM | 1 pin | In | 74LVC14 |
-| /BMCL | 1 pin | In | 74LVC14 |
-| /BDRY | 1 pin | Bidir | 74LVC07 (open-drain) + 74LVC14 (read-back) |
-| /BINPUT | 1 pin | Bidir | 74LVC07 + 74LVC14 |
-| /BDAP | 1 pin | Bidir | 74LVC07 + 74LVC14 |
-| /BREQ | 1 pin | Out | 74LVC07 (open-drain) |
-| /INGRANT | 1 pin | In | (via daisy-chain chip) |
-| /OUTGRANT | 1 pin | Out | (via daisy-chain chip) |
-| /INIDENT | 1 pin | In | (via daisy-chain chip) |
-| /OUTIDENT | 1 pin | Out | (via daisy-chain chip) |
-| LE_INT (strobes /BINT 10..13) | 1 pin | Out | -- (into 4th 74LVC574) |
-| /BINT 10..13 | *(no GPIO)* | Out | N-MOSFETs Q6-Q9 (open drain; was 74LVC06 U13), gates fed by the latch; latch outputs enabled by /OE_INT = GPIO40 — see DESIGN UPDATE banner |
-
-**Common non-BD pins: 16**
-
-For the bidirectional signals (/BDRY, /BINPUT, /BDAP), one approach uses **two GPIO pins** (1 to drive open-drain output, 1 to read state). The simpler approach uses **1 GPIO** in open-drain mode (RP2350 GPIO supports this) plus a separate input buffer reading the same line.
-
----
-
-### IDENT/GRANT Daisy-Chain Pass-Through Chip (All Designs)
-
-The 100 ns IDENT decision window and the need for fast daisy-chain propagation make a **hardware default pass-through** essential. A single 74LVC125 quad 3-state buffer handles both daisy chains:
-
-#### Operation
-
-```
-Default (idle): PIO drives /OE_PASS = LOW
-  Buffer enabled
-  /INIDENT  --> [LVC125 ch.1] --> /OUTIDENT  (3-5 ns delay)
-  /INGRANT  --> [LVC125 ch.2] --> /OUTGRANT  (3-5 ns delay)
-
-Capture (we want this interrupt or DMA cycle): PIO drives /OE_PASS = HIGH
-  Buffer high-Z
-  /OUTIDENT and /OUTGRANT float HIGH (next slot sees idle)
-  Our card drives BD lines + /BDRY for IDENT response
-  Or starts DMA cycle for GRANT capture
-```
-
-#### IC Selection
-
-| IC | Function | Notes |
-|----|----------|-------|
-| **74LVC125** | Quad 3-state buffer with independent enables | Recommended -- 3-5 ns delay, simple |
-| 74LVC126 | Same with active-high enables | Alternative |
-| ATF22V10 PAL | Programmable | Overkill but allows custom logic |
-| ATF1502 CPLD | Programmable | If complex pass-through logic needed |
-
-The 74LVC125 is the simplest and fastest option. Two channels handle each daisy-chain pair (in + out), leaving 0 spare. If you need spare buffer channels for other use, a 74LVC126 offers 4 channels.
-
-#### Pin Cost
-
-The pass-through chip needs:
-- 1 GPIO for /OE_IDENT_PASS (controls IDENT chain)
-- 1 GPIO for /OE_GRANT_PASS (controls GRANT chain)
-- Or combine both onto 1 GPIO if they're always controlled together
-
-**Pin cost: 1-2 GPIO** (already counted in non-BD signal table above for INGRANT/OUTGRANT and INIDENT/OUTIDENT)
-
----
-
----
-
-### Physical Bus Interface IC Options
-
-The ND-100 bus is **5V TTL**. The RP2350B is **3.3V** with non-5V-tolerant inputs. Level shifters are mandatory for all bus signals.
-
-#### IC Catalog -- Available Options
-
-##### Bidirectional Level Shifters
-
-| IC | Speed | Direction | Best For | Notes |
-|----|-------|-----------|----------|-------|
-| **TXS0108E** | 2.5-10 ns (slower on direction change) | Auto-sensing | Open-drain, low-speed buses | Auto-direction adds variable delay -- problematic on multiplexed buses |
-| **TXB0108** | 1-2 ns | Auto-sensing | Push-pull, high-speed | Fastest, but less robust on long/noisy traces |
-| **74LVC245** | 3-6 ns | Manual DIR pin | Push-pull bus, time-critical, **3.3V to 5V** | **Best for 3.3V MCU to 5V bus** -- 1.65-5.5V supply, **5V tolerant inputs at 3.3V**, deterministic, proven |
-| **74LC245A** | 3-6 ns | Manual DIR pin | Octal bidirectional transceiver | Non-inverting, 3-state, similar to LVC245. Verify 5V tolerance for your variant before using on bus side |
-| **74LVT245** | 3-5 ns | Manual DIR pin | Push-pull, mixed 3.3V/5V | Slightly faster than LVC, higher drive strength, used in ZuluSCSI |
-| **SN74LVC8T245** (KS245) | 3-5 ns | Manual DIR pin | High-speed octal | Advanced version of LVC245 |
-| **SN74LVCH16T245** | 3-5 ns | Manual DIR pin | 16-bit version | Saves PCB space if many signals |
-| **74AS648** | 4-6 ns | Manual DIR pin | 5V TTL only | Advanced Schottky -- 5V system, not for 3.3V interfacing |
-| **74LS240** | 10-14 ns | Inverting output | 5V TTL only | Original ND-100 era part -- too slow for 3.3V level shifting |
-
-##### Latches and Buffers
-
-| IC | Function | Notes |
-|----|----------|-------|
-| **74LVC573** | Octal transparent D-latch with 3-state | Good for input latch (clocked by /BAPR) |
-| **74LVC574** | Octal D flip-flop with 3-state | Edge-triggered version of 573 |
-| **74LVT245** | Octal bus transceiver | Used in ZuluSCSI -- proven for SCSI bus interfacing |
-| **74LVC244** | Octal buffer with 3-state | For non-multiplexed signals only |
-| **74LVC125** | Quad buffer with 3-state | Independent enables per channel |
-| **74LVTH125** | Low-voltage quad buffer 3-state | Lower power version |
-| **74LVC14** | Hex Schmitt-trigger inverter | Clean noisy input signals (good for /BAPR, /BIOXE) |
-
-##### Open-Drain Drivers (for wired-OR signals)
-
-| IC | Function | Notes |
-|----|----------|-------|
-| **74LVC07** | Hex non-inverting open-drain buffer | 5V tolerant, pulls LOW only -- ideal for /BINT, /BREQ |
-| **74LVC1G07** | Single-gate version | When only 1-2 open-drain outputs needed |
-| **74LS641** | Octal open-collector transceiver | Used in RaSCSI -- proven for legacy bus driving |
-| **SN75138** | Quad bus transceiver | Heavier drive for backplane |
-
-##### Multiplexers (for muxing options)
-
-| IC | Function | Notes |
-|----|----------|-------|
-| **74CB3T3257** | 4-bit FET mux/demux with voltage translation | Good for multiplexing 24-bit BD onto 8-bit MCU bus |
-| **74LC257A** | Quad 2-to-1 mux with 3-state | Lighter alternative |
-| **74LVT138** | 3-to-8 line decoder | For chip select generation |
-
-##### Port Expanders (for slow signals)
-
-| IC | Interface | Notes |
-|----|-----------|-------|
-| **MCP23S08** | SPI, 8-bit | For non-time-critical control signals |
-| **74HC595** | SPI shift register | For interrupt latch outputs |
-| **74HC165** | SPI shift register | For interrupt status inputs |
-
-#### Primary Recommendation: 74LVC245
-
-> **For interfacing the RP2350B (3.3V) with the ND-100 5V bus, use the 74LVC245** as the default choice for bidirectional level shifting.
->
-> Key features:
-> - Octal bus transceiver with 3-state outputs
-> - **1.65V - 5.5V** supply range
-> - **5V-tolerant inputs at 3.3V** -- safe to receive 5V bus signals while powered from 3.3V
-> - Deterministic direction control via DIR pin (no auto-sensing surprises)
-> - 3-6 ns propagation delay -- comfortable for the 50 ns BAPR window
-> - Low-voltage CMOS, very fast
-> - Widely available, proven in similar bus interface designs
->
-> The 74LVT245 is an acceptable alternative with slightly higher drive strength (better for heavy backplane loading) and used in ZuluSCSI.
->
-> The 74LC245A is similar but verify the specific variant supports 5V on the bus side before using.
->
-> The TXS0108E is **not recommended** for the BD bus due to auto-direction sensing variability that can cause issues on a multiplexed address/data bus.
-
-#### Propagation Delay Comparison
-
-The 50 ns BAPR address hold window is the tight constraint, but with hardware latches the level shifter delay only matters for:
-1. **The latch capture path** (must complete within 50 ns of /BAPR leading edge)
-2. **The IDENT pass-through chain** (~100 ns budget total across all daisy-chained cards)
-
-```
-  /BAPR window (50 ns):
-
-  74LS240:    10-14 ns -> 36-40 ns left for latch setup    OK
-  74LVC245:   3-6 ns   -> 44-47 ns left                    Good
-  74LVT245:   3-5 ns   -> 45-47 ns left                    Good
-  74AS648:    4-6 ns   -> 44-46 ns left (5V only)          5V system
-  TXB0108:    1-2 ns   -> 48-49 ns left                    Best
-  TXS0108E:   2.5-10 ns -> 40-47.5 ns left                 Marginal on dir change
-
-  IDENT pass-through (100 ns budget, multiple cards in chain):
-
-  74LVC245:   3-6 ns per card -> 16+ cards in chain         Good
-  74LVT245:   3-5 ns per card -> 20+ cards                  Best
-  TXS0108E:   up to 10 ns per card -> 10 cards max         Risky
-  74LS240:    10-14 ns per card -> 7-10 cards max          Tight
-```
-
-#### Recommendations Per Signal Type
-
-##### BD 0-23 (input path -- bus to RP2350)
-
-**Recommended**: **74LVC573** or **74LVC574** (octal latches), 3 chips for 24 bits.
-
-- Clocked directly by /BAPR (inverted via 74LVC14 if needed for clean edge)
-- Captures address/data instantly when /BAPR asserts
-- 3-state outputs allow MCU to read via 8-bit shared bus with chip selects
-- Output enable (/OE) controlled by RP2350 PIO state machine
-
-```
-  /BD 0-7  ──> [74LVC573 #1] ──> 8-bit shared bus ──> RP2350 GPIO 12-19
-  /BD 8-15 ──> [74LVC573 #2] ──>     ↑
-  /BD 16-23 ─> [74LVC573 #3] ──>     ↑
-                    ↑
-  /BAPR ────────────┘ (clock all three latches)
-                                              /OE_0 ──┐
-                                              /OE_1 ──┼─> RP2350 PIO
-                                              /OE_2 ──┘
-```
-
-##### BD 0-23 (output path -- RP2350 to bus)
-
-**Recommended**: **74LVT245** (3 chips for 24 bits), DIR fixed for output.
-
-- Higher drive strength for backplane fan-out
-- Proven in ZuluSCSI for similar use cases
-- 3-5 ns propagation delay
-- Output enable controlled by PIO
-
-```
-  RP2350 GPIO 12-19 ──> [74LVT245 #1] ──> /BD 0-7
-                    ──> [74LVT245 #2] ──> /BD 8-15
-                    ──> [74LVT245 #3] ──> /BD 16-23
-
-  PIO STROBE_0/1/2 controls when each chip drives the bus
-  /OE_BUS controls when our card is allowed to drive at all
-```
-
-##### Wired-OR signals (/BREQ, /BINT 10/11/12/13, /BINPUT, /BDAP)
-
-**Recommended**: **74LVC07** (hex open-drain buffer)
-
-- Bus pull-ups handle the HIGH state. On a real ND-100 these are the **backplane** termination, 180 ohm to +5V / 390 ohm to GND at both ends, idle 3.4 V (ND "ND-100-BUS termination", 30 June 1988; NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) - not the CPU card as this line used to say
-- Each output must sink about **50 mA** to hold the line LOW (49.1 mA at 0.4 V, 47.4 mA at 0.5 V; see `BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`, "Backplane Termination"). **Settled 2026-11-30:** a 74LVC07 at 3.3 V cannot (24 mA at 0.55 V); rev1 uses N-MOSFETs, see `BUS-INTERFACE-HW.md (was BUS-DRIVE-REVIEW.md)`. (Old text: whether a 74LVC07 at a 3.3 V supply can do that at a valid LOW has not been checked against its datasheet
-- Our card pulls LOW to assert
-- 5V tolerant input -- safe with /BAPR sniff
-- Use 74LVC1G07 single-gate version if only 1-2 outputs needed
-
-##### Input-only signals (/BIOXE, /BINACK, /BMEM, /INGRANT, /INIDENT, /BMCL)
-
-**Recommended**: **74LVC14** (hex Schmitt-trigger inverter) or **74LVC125** (quad buffer 3-state)
-
-- Schmitt trigger cleans up noisy edges from the backplane
-- 5V tolerant inputs
-- 3-6 ns delay
-
-##### Daisy-chain outputs (/OUTGRANT, /OUTIDENT)
-
-**Recommended**: **74LVT245** (single channel used) or **74LVC125** (quad buffer)
-
-- Push-pull point-to-point (NOT wired-OR)
-- 3-5 ns delay critical for IDENT chain accumulation
-- Hardware default pass-through preferred (see below)
-
-#### IDENT/GRANT Daisy-Chain Hardware Pass-Through
-
-When the controller does NOT capture INGRANT or INIDENT, it must pass through with **minimal delay**. Software-driven pass-through via PIO would add ~10-20 ns per slot, which accumulates across the chain.
-
-**Recommended hardware bypass approach**:
-
-```
-  /INIDENT ──┬──> [74LVC125] ──> /OUTIDENT  (default: pass through, ~3-5 ns)
-             │
-             └──> RP2350 PIO (sniff)
-                  │
-                  └─> If capture: assert /OE_BD to drive ident code
-                                  assert /BDRY
-                                  PIO blocks the pass-through buffer
-```
-
-This means INIDENT flows through to OUTIDENT automatically with single-buffer delay (~3-5 ns). The PIO state machine intercepts only when capture is needed by:
-1. Disabling the pass-through buffer
-2. Driving the ident code on BD via the output transceivers
-3. Asserting /BDRY
-
-Same approach for INGRANT/OUTGRANT.
-
-#### Final IC Selection (Architecture B - PIO 8-bit chunked)
-
-| Function | IC | Quantity | Notes |
-|----------|----|----------|----|
-| BD 0-23 input latches | 74LVC573 | 3 | Clocked by /BAPR, captures address within hardware timing |
-| BD 0-23 output drivers | **74LVC245** (or 74LVT245) | 3 | DIR fixed to output, OE controlled by PIO. Primary choice 74LVC245 for 3.3V/5V interfacing |
-| Bus phase signals (input) | 74LVC14 | 1 | Schmitt-trigger inverter for /BAPR, /BIOXE, /BINACK, /BMEM, /BMCL |
-| Wired-OR outputs | 74LVC07 | 1 | Open-drain for /BREQ, /BINT 10/11/12, /BINPUT, /BDAP |
-| Daisy-chain bypass | 74LVC125 | 1 | Hardware default pass-through for INGRANT->OUTGRANT, INIDENT->OUTIDENT |
-| Chip select decoder | 74LVT138 | 1 | Optional -- generates /OE_0/1/2 from 2-bit MCU address |
-
-**Total external chips for bus interface**: ~10 ICs (small SOIC-14/16 packages)
-
-> **Note**: The 74LVC245 is the **primary choice** for 3.3V to 5V level shifting in this design. Substitute 74LVT245 only if drive strength is needed for heavy backplane loading. Avoid TXS0108E on the BD bus path due to auto-direction sensing variability.
->
-> **Drive strength is needed (2026-11-30):** the real backplane terminates every BD line with two 220 ohm resistors to +5V (one at each end) and two 330 ohm to GND (ND "ND-100-BUS termination", 30 June 1988). Holding one BD line LOW means sinking about **39.4 mA at 0.4 V** (37.9 mA at 0.5 V, 45.5 mA at 0 V). Any BD driver must be checked against that; it is not settled here which part does it.
-
----
-
-### Interrupt Handling
-
-#### Interrupt assertion (controller -> CPU)
-
-The controller must drive **/BINT 10**, **/BINT 11**, **/BINT 12**, and **/BINT 13** based on which emulated device needs attention. These are **wired-OR** lines with pull-ups on the bus -- the controller drives them LOW via 74LVC07 open-drain buffers and releases (lets the pull-up float HIGH) to deassert. (The pull-ups are the backplane's 180/390 ohm termination at both ends, idle 3.4 V, about 50 mA to pull one line LOW - ND 1988 termination sheet, see `BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`.)
-
-#### Pin Allocation (locked in)
-
-Each /BINT level gets its own dedicated GPIO. There is no shift-register or latch option in the V1 design -- direct drive is simplest, fastest, and the GPIO budget allows it. The chosen GPIOs straddle both banks:
-
-| Signal | GPIO | Bank | Buffer |
-|--------|------|------|--------|
-| LE_INT (strobes /BINT 10..13 mask into 4th 74LVC574) | GPIO3 (was GPIO39 until 2026-12-01) | LOW | -- |
-| /OE_INT (4th latch output enable, active-low, 10K pull-up) | GPIO40 | HIGH | -- |
-| /BINT 10..13 bus drive | *(from latch)* | -- | N-MOSFETs Q6-Q9, open drain (was 74LVC06 U13; gates fed by the 74LVC574 latch, not GPIO) |
-| *(GPIO2 freed by the LE_INT latch; rev1 uses it for ESP_RESET_n)* | GPIO2 | -- | -- |
-
-**Cost**: 4 GPIO pins, 4 channels of one shared 74LVC07 (the same chip drives /BAPR_OUT, /BDRY_OUT, /BINPUT_OUT, /BDAP_OUT, /BREQ_OUT for the bidirectional control signals -- one 74LVC07 has 6 channels, so we use one full chip plus partial of a second).
-
-GPIO2/GPIO3 are also the I2C1_SDA/SCL pins on the BB48R with 2.2 kΩ pull-ups to 3.3 V always present on the module. That is fine for our open-drain interrupt drive -- the pull-up just helps the input side of the 74LVC07.
-
-#### IDENT PLxx response
-
-When /INIDENT arrives via the daisy-chain, the controller must:
-
-1. Check if any of its emulated devices has an interrupt active on the level currently presented on BD 0-5
-2. If **yes**: capture INIDENT (do NOT pass through), place ident code on BD 0-23, assert /BDRY
-3. If **no**: pass INIDENT through to /OUTIDENT with minimal delay
-
-The "minimal delay" requirement makes a **hardware default-pass-through** essential. Software-driven pass-through via PIO would add ~10-20 ns delay per slot, which accumulates across the chain.
-
-**Implemented approach**: A **74LVC125 quad 3-state buffer** sits between /INIDENT and /OUTIDENT (and a second channel between /INGRANT and /OUTGRANT). Default state has the buffer **enabled**, propagating /INIDENT → /OUTIDENT in ~3-5 ns -- well inside the 100 ns IDENT window. When the controller wants to capture the IDENT, it asserts /OE_DAISY_IDENT (GPIO47) which puts the buffer in high-Z, breaking the chain. /OUTIDENT then floats HIGH so the next slot sees the chain idle, and our card drives BD 0-23 + /BDRY for the IDENT response.
-
-See the **IDENT/GRANT Daisy-Chain Pass-Through Chip** section earlier in this document for the full implementation details.
-
----
-
-### Power-Up Safe State and Default Pull Resistors
-
-When the controller card is powered up, the RP2350 takes ~50-200 ms to boot, configure GPIOs, and start the firmware. During this window:
-
-- All RP2350 GPIOs are **inputs (high-Z)** by default
-- The card **must not** drive the bus (would corrupt CPU operation)
-- The IDENT and GRANT daisy chains **must keep working** (otherwise lower-priority cards lose interrupts and DMA grants)
-- All wired-OR outputs **must stay released** (not pulled LOW)
-
-This is achieved by carefully placing **pull-up and pull-down resistors** on the buffer chip enable pins and MCU GPIO lines. The pull resistors ensure the correct default state at power-up before the MCU takes control.
-
-> 🛑 **RP2350-E9 — every "10K" PULL-DOWN in this section must be 4.7 kΩ (not 10 kΩ).**
-> The bench board is **A2 silicon, where erratum E9 IS PRESENT** (measured 17-JUL-2026): a
-> GPIO input with a pull-down can latch at ~2.0–2.2 V instead of 0 V, so the firmware could
-> read a "floating during reset" pin as HIGH and mis-default. There is **no software
-> workaround** (pico-sdk #1914); the fix is an external pull-down **≤ 8.2 kΩ — use 4.7 kΩ**.
-> This applies to ALL pull-DOWN rows below (daisy-chain /OE_*_PASS, LE_OUT_0/1/2, SPI_SCK,
-> LATCH_OUT, BUS_DRIVE_OK). **Pull-UPS are UNAFFECTED — leave them 10 kΩ.** Change this
-> before schematic capture. See the board header `boards/olimex_rp2350_pico2_bb48r.h` and
-> the `chip` console command (decodes E9 status live).
-
-#### Pull Resistor Strategy by Signal Type
-
-##### Daisy-chain pass-through (74LVC125 /OE pins)
-
-The pass-through must be **enabled by default** so the IDENT and GRANT chains work the moment power is applied -- before the MCU boots. The 74LVC125 has active-LOW enable.
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| /OE_IDENT_PASS (74LVC125 ch.1+2 /OE) | **Pull-DOWN to GND** (10K) | Enabled at power-up: INIDENT passes to OUTIDENT |
-| /OE_GRANT_PASS (74LVC125 ch.3+4 /OE) | **Pull-DOWN to GND** (10K) | Enabled at power-up: INGRANT passes to OUTGRANT |
-
-After boot, the MCU drives these pins HIGH only when it wants to capture (block pass-through) for an active IDENT response or DMA cycle. The pull-down keeps them LOW when MCU GPIO floats during reset.
-
-##### BD bus output drivers (74LVC245 /OE in output mode)
-
-The card **must not** drive the bus at power-up. The 74LVC245 has active-LOW output enable.
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| /BD_OE_BUS (74LVC245 /OE for output) | **Pull-UP to 3.3V** (10K) | Disabled at power-up: BD lines high-Z (safe) |
-
-After boot and address decode, the MCU drives this LOW only during the data phase when responding to an IOX cycle directed at us, or during DMA when we're the bus master.
-
-##### Output latch strobes (Design 2: LE_OUT_0/1/2)
-
-The output latches must **not latch garbage data** at power-up. 74LVC573 latch enable is active-HIGH.
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| LE_OUT_0/1/2 (latch enable) | **Pull-DOWN to GND** (10K) | LOW at power-up: latches hold no/old data |
-
-##### Input latch read enables (Design 2: /OE_IN_0/1/2)
-
-The input latches' /OE controls when they drive the shared 8-bit DBUS. Must default to **not driving** to avoid contention.
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| /OE_IN_0/1/2 | **Pull-UP to 3.3V** (10K) | HIGH at power-up: latches are high-Z |
-
-##### Wired-OR open-drain outputs (74LVC07 inputs from MCU)
-
-For signals like /BREQ, /BDRY drive, /BINPUT drive, /BDAP drive, the 74LVC07 input must be HIGH to keep its open-drain output OFF (bus line released). The /BINT levels are now LATCHED (DESIGN UPDATE banner): a 74LVC574 powers up with *undefined* contents, so the fail-safe is its output enable: /OE_INT (GPIO40) has a 10K pull-UP, so the latch outputs are Hi-Z from power-on, the 10K pull-DOWNs on Q0..Q3 hold the 74LVC06 inputs low, and all /BINT lines stay released. LE_INT idles LOW (no capture); firmware init flushes mask 0 and only then drives /OE_INT LOW, so no spurious interrupt is asserted at boot.
-
-| MCU GPIO | Pull | Default State |
-|----------|------|---------------|
-| /BREQ drive | **Pull-UP to 3.3V** (10K) | HIGH = 74LVC07 OFF = bus line released |
-| LE_INT (GPIO3 since 2026-12-01) | R10 4.7K to GND **against the Olimex module's 2.2K pull-up** | 2.25 V = HIGH while not driven. The pull-down no longer holds it low: open item, `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "Pin swap" |
-| /OE_INT (GPIO40) | **Pull-UP to 3.3V** (10K, R11) | HIGH = latch outputs Hi-Z -> Q pull-downs -> 74LVC06 OFF -> all /BINT released |
-| /BDRY drive | **Pull-UP to 3.3V** (10K) | Same -- not asserting BDRY |
-| /BINPUT drive | **Pull-UP to 3.3V** (10K) | Same |
-| /BDAP drive | **Pull-UP to 3.3V** (10K) | Same |
-
-##### SPI shift register strobes (Design 3)
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| /PL_LOAD (74LVC165) | **Pull-UP to 3.3V** (10K) | HIGH = no parallel load |
-| LATCH_OUT (74LVC595) | **Pull-DOWN to GND** (10K) | LOW = no output update |
-| SPI_SCK | **Pull-DOWN to GND** (10K) | LOW = clock idle |
-| /BD_OE_BUS | **Pull-UP to 3.3V** (10K) | Same as Design 1/2 |
-
-##### SD card SPI
-
-| Pin | Pull | Default State |
-|-----|------|---------------|
-| /SD_CS | **Pull-UP to 3.3V** (10K) | HIGH = SD card not selected |
-
-#### Master Bus Drive Enable (Optional Safety Feature)
-
-A single **BUS_DRIVE_OK** signal can gate ALL bus output drivers. This adds belt-and-suspenders safety:
-
-```
-  Pull-down to GND (default LOW = drivers disabled)
-  RP2350 GPIO drives HIGH after firmware completes initialization
-  /BMCL (active LOW) AND'd in to force LOW during bus reset
-
-  BUS_DRIVE_OK = (RP2350_READY) AND (not /BMCL_active)
-```
-
-This signal feeds the /OE pins of:
-- 74LVC245 BD output drivers
-- 74LVC07 wired-OR drivers (via series gate or AND logic)
-
-When `BUS_DRIVE_OK` is LOW, all card outputs are isolated from the bus.
-
-> **Implementation note**: The simplest version is just a pull-down on a single GPIO that enables all output stages. The MCU drives it HIGH only after firmware boot is complete and address decoding is configured. /BMCL can be wire-OR'd via diode to force the line LOW during bus reset.
-
-#### Reset Behavior
-
-When /BMCL is asserted on the bus:
-
-1. The RP2350 should detect /BMCL via a GPIO interrupt
-2. Firmware should:
-   - Disable all bus drivers (drive BUS_DRIVE_OK LOW or rely on pull-up on /BD_OE_BUS)
-   - Release all wired-OR outputs (set GPIO floating, pull-up handles HIGH state)
-   - Reset all device emulation state machines
-   - Re-enable bus drivers when /BMCL releases
-
-The pull resistors automatically achieve safe state during the brief window when GPIOs may be reconfigured. **The pull resistor design means even a hardware fault that crashes the MCU still leaves the card in a safe state** -- the bus pull-ups and our pull-resistor defaults bring everything back to released.
-
-#### Pull Resistor Summary Table
-
-> 🛑 **RP2350-E9: every Pull-DOWN value below is 4.7 kΩ, NOT 10 kΩ** (see the E9 banner at
-> the top of this section). Pull-UPS stay 10 kΩ. "Mixed" SPI strobes: the pull-DOWN member
-> (SPI_SCK, LATCH_OUT) is 4.7 kΩ, the pull-UP member stays 10 kΩ.
-
-| Signal Group | Pull Type | Value | Quantity | Total |
-|--------------|-----------|-------|----------|-------|
-| Daisy-chain enables | Pull-down | **4.7K (E9)** | 2 | 2 |
-| BD output enable | Pull-up | 10K | 1 | 1 |
-| Output latch strobes (D2) | Pull-down | **4.7K (E9)** | 3 | 3 |
-| Input latch /OE (D2) | Pull-up | 10K | 3 | 3 |
-| Wired-OR drivers | Pull-up | 10K | 7 | 7 |
-| SPI strobes (D3 only) | Mixed | 10K / **4.7K (E9)** | 4 | 4 |
-| SD card /CS | Pull-up | 10K | 1 | 1 |
-| BUS_DRIVE_OK (master) | Pull-down | **4.7K (E9)** | 1 | 1 |
-
-**Total pull resistors per design**:
-- Design 1 (Direct GPIO): ~12 resistors
-- Design 2 (8-bit Latched): ~18 resistors
-- Design 3 (SPI Shift): ~16 resistors
-
-> **PCB tip**: Use 4-resistor SMD networks (e.g., 0603 4x10K array) to save board space. A single chip can hold 4 pull-up resistors.
-
----
+## Power-up safe state: the pull resistors (rev1)
+
+From power-on until the firmware has set up its pins (the RP2350 starts in some 50–200 ms; all its
+GPIOs are inputs until then), the card must not drive the bus, must not assert any line, and must
+let the IDENT and GRANT chains pass. The resistors below hold every enable in its safe state while
+the RP2350's pins float. Values read from the rev1 schematic (netlist exported with `kicad-cli`):
+
+| Line (GPIO) | Resistor | Safe state it holds |
+|---|---|---|
+| `OE_DAISY_IDENT_n` (47), `OE_DAISY_GRANT_n` (46) | R1, R2 4.7 k to GND | U14 enabled: INIDENT → OUTIDENT and INGRANT → OUTGRANT pass |
+| `BD_OE_BUS_n` (32) | R3 4.7 k to +3V3 | U4/U5 off: BD0–23 not driven |
+| `LE_OUT_0..2` (29–31) | R4–R6 4.7 k to GND | output latches not clocked |
+| `OE_IN_0..2_n` (26–28) | R7–R9 4.7 k to +3V3 | input latches do not drive DBUS |
+| `LE_INT` (3) | R10 4.7 k to GND, against the module's 2.2 k pull-up | **does not hold**: idles at about 2.25 V. Open item, see "Pin swap" above |
+| `OE_INT_n` (40) | R11 10 k to +3V3 | U16 outputs off; R17–R20 (10 k) hold the gates of Q6–Q9 low: BINT10–13 released |
+| `BAPR/BDRY/BINPUT/BDAP/BREQ_OUT_n` (41–45) | R12–R16 10 k to +3V3 | U12 outputs low: Q1–Q5 off, lines released |
+| `CAP_STROBE` (U16 Q5) | R46 10 k to GND | `LATCH_CLK` follows `BAPR_IN` only |
+
+- Every pull-**down** on an RP2350 pin is 4.7 kΩ because of erratum E9 (item 3 at the top of this
+  file). Pull-ups are not affected by E9.
+- R17–R20 and R46 sit on outputs of U16, not on RP2350 pins, so E9 does not apply to them.
+- **Master clear (BMCL), the rule from the original design:** on BMCL, turn every driver off
+  (`BD_OE_BUS_n` high, GPIO41–45 high, mask 0 into U16), reset the device state, and drive again only
+  after BMCL is released. Not implemented yet: today the firmware only reads `BMCL_IN`
+  (`src/bus/nd_bus_gpio.c`).
+- Because every enable has a resistor holding it off, an RP2350 that has crashed or is held in
+  reset leaves the bus released, as long as `LE_INT` is not strobed (see its row above).
