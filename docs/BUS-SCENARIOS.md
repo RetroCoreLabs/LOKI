@@ -18,7 +18,7 @@ Primary sources (read for this doc):
 - `src/bus/nd_bus_master_hal.c` — virtual BCU+memory co-sim that drives `nd_bus_master`.
 - `src/bus/nd_busloop.c` — the core-1 loop that ties it together.
 - `src/hal/rp2350-card/nd_bus_pins.h` — the GPIO pin map + latch/driver front-end.
-- `docs/design/ND-100-BUS-PROTOCOL.md` — the wire-protocol reference the C ports cite.
+- `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)` — the wire-protocol reference the C ports cite.
 
 ---
 
@@ -136,7 +136,7 @@ flowchart TD
   `nd_busloop.c`, `nd_bus_gpio.c`, or `nd_bus_master_hal.c`. It is a proven golden model of
   the interlock, but the bit-banged gpio backend drives BD directly without consulting it.
   The arbiter section below therefore describes the **designed** interlock (also the PIO
-  plan in `PIO-BUS-ARBITER.md`), not a currently-wired runtime path.
+  plan in `PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)`), not a currently-wired runtime path.
 
 ---
 
@@ -275,7 +275,7 @@ both when the search ends. Source: the `outident_fall` and `outident_rise` handl
 > slave used to assert BINPUT and wait for BINACK before BDRY, as `NDBus.cpp` and
 > `ND_BUS_SLAVE.v` do; on a CPU that sends no BINACK in an IDENT it would never have answered.
 > On the real pins the search only reaches the slave if it is ours: see the IDENT chain gate,
-> `BUS-GLUE-LOGIC.md` "IDENT cycle".
+> `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "IDENT cycle".
 
 > **TWO distinct octal codes ride one IDENT cycle — do not conflate them.**
 >
@@ -351,7 +351,7 @@ The scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge or
 > chain (`OE_DAISY_IDENT`) so the search does not also go on to the next slot. Since 2026-12-01
 > `nd_bus_gpio.c` does this through `nd_bus_ident_gate` (block before the interrupt line is
 > asserted, freeze at BAPR, pass on what is not ours). The timing is still that of the polled
-> bit-bang backend and has not been run on hardware: `BUS-GLUE-LOGIC.md` "IDENT cycle".
+> bit-bang backend and has not been run on hardware: `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "IDENT cycle".
 
 ---
 
@@ -367,7 +367,7 @@ keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared **DBUS**, and
 **LE_INT** (GPIO3 on LOKI rev1; GPIO39 until 2026-12-01) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
 through the open-drain buffers. Each flush drives DBUS then returns it to input so it cannot
 fight a later read / BD-drive. This matches the latched-interrupt design in
-`docs/design/PIO-BUS-ARBITER.md` §2a and the Tang rig (and frees GPIO40/2/3, formerly the
+`docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)` §2a and the Tang rig (and frees GPIO40/2/3, formerly the
 dedicated BINT pins).
 
 Source: `nd_busloop.c:222-235` (`nd_devices_int_bits()`, change detection; the level→sum/level
@@ -678,7 +678,7 @@ cannot be answered (we hold the bus). Rather than driving into a collision, that
 both `!master_active` *and* `!master_want_bus`) so a slave cycle cannot slip in mid-transfer
 between granted words.
 
-In the **PIO realisation** (`docs/design/PIO-BUS-ARBITER.md`) this becomes a hardware
+In the **PIO realisation** (`docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)`) this becomes a hardware
 interlock: the drive state machine stalls on the arbiter SM's IRQ flag, so it *physically*
 cannot enable the 74LVT16245 BD drivers without the grant.
 
