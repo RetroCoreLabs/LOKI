@@ -4,7 +4,7 @@
 ** nd_bus_gpio.c includes <pico/stdlib.h> for busy_wait_us() - the short  **
 ** settle waits between latch chunk ops. On the host there is no wall      **
 ** clock and the model is untimed (sequencing, not timing, is what the     **
-** host tier proves - see docs/design/TANG-LATCH-EMULATION.md sec 7.5     **
+** host tier proves - see docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md) sec 7.5     **
 ** gotcha 4), so busy_wait_us is a no-op. In a future Verilator "simPico"  **
 ** binding this same call becomes the sim/RTL clock-advance point.         **
 **                                                                       **

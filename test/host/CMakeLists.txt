@@ -18,7 +18,7 @@
 #   cmake --build build-host
 #   ctest --test-dir build-host --output-on-failure
 #
-# See docs/design/HOST-TESTABILITY.md for the roadmap of what to lift next.
+# See docs/TESTING.md (was HOST-TESTABILITY.md) for the roadmap of what to lift next.
 
 cmake_minimum_required(VERSION 3.13)
 project(NDModulE_HostTests C)
@@ -88,7 +88,7 @@ ndm_host_test(host_bus_master_hal test_bus_master_hal.c
 # 2c3. The real-pins bus BACKEND (src/bus/nd_bus_gpio.c, NDM_ENABLE_BUSGPIO=1)
 #      over an in-memory 74LVC574 latch model (gpio_model.c) reached through the
 #      gpio_* shim. Proves the 3-chunk LE_OUT/OE_IN sequencing + /BD_OE_BUS
-#      arbitration on the host - Tier 0.5 of docs/design/TANG-LATCH-EMULATION.md.
+#      arbitration on the host - Tier 0.5 of docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md).
 #      Needs nd_bus_pins.h from the card HAL on the include path.
 ndm_host_test(host_bus_gpio test_bus_gpio.c
     ${SRC_BUS}/nd_bus_gpio.c ${SRC_BUS}/nd_bus_slave.c ${SRC_BUS}/nd_bus_arbiter.c
@@ -100,7 +100,7 @@ target_compile_definitions(host_bus_gpio PRIVATE NDM_ENABLE_BUSGPIO=1)
 # 2c4. The bus-ownership ARBITER (anti-collision interlock): drives it through
 #      IOX / IDENT / DMA / interrupt / grant plus two adversarial collision
 #      scenarios, asserting the safety invariant after every step. Pure C, no
-#      shim. Golden model for docs/design/PIO-BUS-ARBITER.md.
+#      shim. Golden model for docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md).
 ndm_host_test(host_bus_arbiter test_bus_arbiter.c ${SRC_BUS}/nd_bus_arbiter.c)
 
 # 2c4b. The IDENT chain GATE: block before asserting an interrupt, freeze at

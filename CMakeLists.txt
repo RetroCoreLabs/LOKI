@@ -159,7 +159,7 @@ set(NDM_DBG_RING_LEN 512 CACHE STRING "debug event queue depth (messages)")
 # Virtual bus harness: a core-0 bus loop over an injected (virtual) transport
 # that drives the REAL NDDeviceCore cores with NO physical pins, so the whole
 # decode->device->response path can be validated from the console. Pin-free, so
-# ON by default (see docs/design/VIRTUAL-BUS-HARNESS.md).
+# ON by default (see docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md)).
 option(NDM_ENABLE_BUSSIM "Virtual bus harness: 'iox'/'ident' inject + device dispatch" ON)
 # Phase E: the REAL-pins gpio bus backend (bit-banged first cut). Default OFF -
 # UNVALIDATED, drives physical ND-bus pins; only enable for hardware bring-up on
@@ -429,7 +429,7 @@ target_link_libraries(ndmodule_core PUBLIC
 # on/off - NOT a ladder of separate executables. The former bring-up rungs
 # (blink / gpio-walk / sniff / full-bus) are compile-time STAGES; the bus stage
 # defaults OFF so a default build drives NO bus pin. Bus contention is rated
-# *Critical* in CONTROLLER-DESIGN.md - this keeps the "prove capture before
+# *Critical* in HARDWARE.md (was CONTROLLER-DESIGN.md) - this keeps the "prove capture before
 # driving" safety as a flag instead of as four separate programs.
 add_executable(ndmodule src/main.c)
 target_link_libraries(ndmodule PRIVATE ndmodule_core)

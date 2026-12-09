@@ -15,7 +15,7 @@
 //
 // POLARITY ON THE WIRES (2026-12-02): a wire carries what the Pico PIN carries on
 // the card, not the ND bus level (src/hal/rp2350-card/nd_bus_pins.h, "POLARITY AT
-// THE GPIO PINS"; docs/design/nd120_tang20k_rig-BUILD.md):
+// THE GPIO PINS"; docs/TANG-RIG.md (was nd120_tang20k_rig-BUILD.md)):
 //   o_*      Tang -> Pico, INVERTED: 1 = line asserted, idle 0. (The card has a
 //            74LVC14A inverter in front of every such pin.) The "/" in the comments
 //            below names the bus line; it does NOT mean the wire is active low.
@@ -24,7 +24,7 @@
 //   i_le_out*, i_le_int     rising edge loads, idle 0.
 //   io_dbus  the bus level of BD, not inverted.
 //
-// PIN BUDGET (see TANG-RIG-PIN-BUDGET.md): the Tang 0.1" header exposes 34 signal
+// PIN BUDGET (see TANG-RIG.md (was TANG-RIG-PIN-BUDGET.md)): the Tang 0.1" header exposes 34 signal
 // balls; the full bus is 36. This rig wires **33** (31 + BERROR + /OE_INT) by
 // LATCHING the interrupts: BINT10..13 are not individual pins - the Pico writes the
 // 4-bit interrupt mask onto DBUS and pulses LE_INT (the 4th latch), and the FPGA latch
@@ -37,7 +37,7 @@
 // left for it. Balls 80/85 (ex-microSD DAT2/DAT1) are usable because in
 // RIG/INTERFACE MODE the Tang's onboard SD is idle (the Pico IS the device set and the
 // Pico's SD streams the data across the bus). UART balls stay default.
-// See PIO-BUS-ARBITER.md 2a for the DBUS time-multiplex / LE_INT latch payload.
+// See PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) 2a for the DBUS time-multiplex / LE_INT latch payload.
 // ============================================================================
 
 // ---- Clock / reset  (needed by the top; not part of the 33 bus wires) ----------------------
@@ -95,7 +95,7 @@ IO_LOC  "o_berror" 85;            IO_PORT "o_berror" IO_TYPE=LVCMOS33 PULL_MODE=
 //      BINT10..13 are NOT wired individually. The Pico writes the 4-bit interrupt mask onto DBUS
 //      and pulses LE_INT (i_le_int, in the latch group above); the FPGA interrupt/config LATCH
 //      holds it and drives the emulated CPU's BINT10..13. Freed balls: 79, 80, 85 (79 = onboard WS2812 LED, 85 = BERROR, 80 = /OE_INT)
-//      (ex-BINT11/12/13). DBUS byte layout: PIO-BUS-ARBITER.md 2a (interrupt/config-latch byte).
+//      (ex-BINT11/12/13). DBUS byte layout: PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) 2a (interrupt/config-latch byte).
 //
 //      Daisy (/OE_DAISY_GRANT/_IDENT, PCB Pico GPIO46/47) still not wired - a single-card rig
 //      cannot exercise it, but 2 of the freed balls could carry it if wanted.

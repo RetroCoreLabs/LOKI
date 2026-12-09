@@ -11,7 +11,7 @@
 ** the PIO simulator (test/host/test_pio_bus.c).                           **
 **                                                                        **
 ** STATUS: simulated only. NOT run on hardware.                            **
-** Design and numbers: docs/design/PIO-BUS-ENGINE.md.                      **
+** Design and numbers: docs/PIO-BUS-ENGINE.md.                      **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

@@ -10,7 +10,7 @@
 ** the host with no #ifdef in the source. It is NEVER on the firmware     **
 ** include path - the real pico-sdk header wins there. See                **
 ** test/host/CMakeLists.txt (the shim/ dir is prepended for host builds   **
-** only) and docs/design/HOST-TESTABILITY.md.                            **
+** only) and docs/TESTING.md (was HOST-TESTABILITY.md).                            **
 ***************************************************************************/
 #ifndef NDM_HOST_SHIM_HARDWARE_SYNC_H
 #define NDM_HOST_SHIM_HARDWARE_SYNC_H

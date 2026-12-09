@@ -5,7 +5,7 @@
 ** list the *.img files in /floppy, see what is attached to floppy 0/1,    **
 ** attach one (by list index or filename), eject, and hexdump a block. All  **
 ** the real work is in ndm_media - this is a thin front-end, so the later   **
-** ESP32-over-SPI swap uses the SAME api. See docs/design/MEDIA-MANAGER.md. **
+** ESP32-over-SPI swap uses the SAME api. See docs/STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md). **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

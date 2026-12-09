@@ -2,7 +2,7 @@
 ** ND BUS GPIO BACKEND - see nd_bus_gpio.h. BIT-BANGED, UNVALIDATED.      **
 **                                                                        **
 ** Mechanical primitives (GPIO init, 3-chunk BD read/write, BINT/daisy/OE **
-** control) are transcribed from CONTROLLER-DESIGN.md "Read Sequence" /    **
+** control) are transcribed from HARDWARE.md (was CONTROLLER-DESIGN.md) "Read Sequence" /    **
 ** "Write Sequence" / "Bus Drive Enable Control" and nd_bus_pins.h. The    **
 ** sample() protocol DECODE and drive() IDENT/DMA paths are staged for     **
 ** hardware bring-up (marked TODO(hw)) - they depend on daisy-chain + phase **
@@ -154,13 +154,13 @@ void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out)
  * 10+n asserted), write it onto DBUS and pulse LE_INT to capture it into the 4th
  * 74LVC574 (U16); that latch drives BINT10..13 through the 74LVC06 inverting
  * open-drain buffers (U13): Qn = 1 -> BINT(10+n) pulled LOW = asserted. See the
- * DBUS interrupt/config-latch byte in docs/design/PIO-BUS-ARBITER.md sec 2a.
+ * DBUS interrupt/config-latch byte in docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) sec 2a.
  *
  * /OE_INT (NDB_PIN_OE_INT, GPIO40) gates the latch OUTPUTS. A 74LVC574 powers
  * up with undefined contents, so the board holds /OE_INT HIGH (10k pull-up R11)
  * -> outputs Hi-Z -> 10k pull-downs (R17-R20) -> 74LVC06 off -> every BINT line
  * released. Init therefore flushes mask 0 FIRST and only then enables the
- * outputs. See CONTROLLER-DESIGN.md DESIGN UPDATE banner (2026-11-28).
+ * outputs. See HARDWARE.md (was CONTROLLER-DESIGN.md) DESIGN UPDATE banner (2026-11-28).
  *
  * TWO masks. g_int_want is what the firmware asked for (nd_bus_gpio_set_int).
  * g_int_mask is what is in the latch, i.e. on the bus. The IDENT chain gate
@@ -797,7 +797,7 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
      * BD and the handshake strobes reach the bus ONLY for the owner the arbiter
      * names: SLAVE while a CPU cycle addressed to us is in progress, MASTER
      * while we hold a grant, nobody otherwise. So an IOX answer and a DMA cycle
-     * can never drive the bus at once (docs/design/PIO-BUS-ARBITER.md).
+     * can never drive the bus at once (docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)).
      *
      * The master is "wanting the bus" for the arbiter only from the moment a
      * grant is OURS - not while BREQ~ is merely out. While we wait for a grant

@@ -14,7 +14,7 @@
 **                                                                       **
 ** STATUS: SKELETON. Nothing here drives a bus pin yet, and it must not  **
 ** until t03_sniff has proven capture with all drivers disabled -        **
-** CONTROLLER-DESIGN.md rates bus contention *Critical*.                 **
+** HARDWARE.md (was CONTROLLER-DESIGN.md) rates bus contention *Critical*.                 **
 **                                                                       **
 ** Blocked on two design questions that are NOT settled (see the repo    **
 ** README "Open issues"):                                                **
@@ -30,7 +30,7 @@
 #include "pico/stdlib.h"
 
 /*
- * Pin map: see CONTROLLER-DESIGN.md "Complete Pin Allocation". The critical
+ * Pin map: see HARDWARE.md (was CONTROLLER-DESIGN.md) "Complete Pin Allocation". The critical
  * constraint, restated because it is easy to destroy by accident:
  *
  *   GPIO12-19 = DBUS 0-7   } ONE contiguous 12-bit block, so a single

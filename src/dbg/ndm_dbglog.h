@@ -1,7 +1,7 @@
 /**************************************************************************
 ** BUS DEBUG LOG FILE SINK - /log.txt on the SD card, PSRAM-cached        **
 **                                                                        **
-** Phase "log sink" of docs/design/BUS-DEBUG-LOGGER.md: an ALWAYS-CAPTURE  **
+** Phase "log sink" of docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md): an ALWAYS-CAPTURE  **
 ** sink that is independent of the interactive `dump`/`dash` views. When    **
 ** on, every rendered event is appended (as a timestamped text line) to     **
 ** /log.txt so activity survives past the scrollback - useful for headless  **

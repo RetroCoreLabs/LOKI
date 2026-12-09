@@ -5,7 +5,7 @@
 ** (NDM_ENABLE_FAT / DOS / DEBUG / ...). There is no ladder of separate   **
 ** t0x programs; the former bring-up rungs are compile-time STAGES, and   **
 ** the bus stage defaults OFF so a default build touches NO bus pin -     **
-** CONTROLLER-DESIGN.md rates bus contention *Critical*, and this keeps   **
+** HARDWARE.md (was CONTROLLER-DESIGN.md) rates bus contention *Critical*, and this keeps   **
 ** the "prove capture before driving" safety as a flag.                  **
 **                                                                       **
 ** The default build boots FreeRTOS on core 0, brings up USB CDC + the    **
@@ -143,7 +143,7 @@ int main(void)
 #if NDM_ENABLE_BUSSIM
     /* Virtual bus harness: device registry + core-0 bus loop over the virtual
      * transport. Injected IOX/IDENT cycles drive the REAL device cores with NO
-     * pins (docs/design/VIRTUAL-BUS-HARNESS.md). Pin-free, so safe by default. */
+     * pins (docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md)). Pin-free, so safe by default. */
     nd_busloop_start();
 #endif
 

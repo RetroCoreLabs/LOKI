@@ -15,7 +15,7 @@
 ** These are the ONLY host substitutes needed to lift the real dispatch    **
 ** path onto the host - everything else (the registry, the NDDeviceCore    **
 ** cores, the terminal backend) is the genuine firmware code. See          **
-** docs/design/HOST-TESTABILITY.md.                                        **
+** docs/TESTING.md (was HOST-TESTABILITY.md).                                        **
 ***************************************************************************/
 #include <stdint.h>
 #include <stddef.h>   /* NULL */

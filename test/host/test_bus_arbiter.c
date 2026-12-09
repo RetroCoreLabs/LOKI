@@ -8,7 +8,7 @@
 ** step, so a single collision anywhere fails the test.                     **
 **                                                                        **
 ** This is the golden-model validation the PIO interlock will mirror:       **
-** docs/design/PIO-BUS-ARBITER.md.                                         **
+** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md).                                         **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>
@@ -51,7 +51,7 @@ static nd_arb_in zero_in(void)
 }
 
 /* =====================================================================
- * CONFORMANCE VECTORS (docs/design/PIO-BUS-ARBITER.md 5a).
+ * CONFORMANCE VECTORS (docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) 5a).
  *
  * A scripted input sequence with FROZEN expected outputs. It is the
  * executable contract the future PIO SM_ARB port must reproduce bit-for-bit.

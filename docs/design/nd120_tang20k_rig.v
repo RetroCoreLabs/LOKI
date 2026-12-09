@@ -4,7 +4,7 @@
 // SKELETON (UNVALIDATED, NOT COMPILED HERE). Port list matches
 // docs/design/nd120_tang20k_rig.cst one-for-one so the physical dupont wiring,
 // the .cst pin lock, and this RTL are one source of truth. See the rig-wiring
-// diagram and docs/design/TANG-LATCH-EMULATION.md.
+// diagram and docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md).
 //
 // What this module IS: the FPGA-side twin of the card's latch glue. The Olimex
 // Pico runs the REAL `card` firmware (nd_bus_gpio.c) and drives the SAME pins it
@@ -37,7 +37,7 @@
 //        RISING edge loads, idle 0.
 //   io_dbus: the bus LEVEL of BD, not inverted (the firmware complements).
 //   While the Pico is in reset its pins are NOT at these idle levels (pull-down
-//   on, GPIO3 pulled up on the module): see nd120_tang20k_rig-BUILD.md.
+//   on, GPIO3 pulled up on the module): see TANG-RIG.md (was nd120_tang20k_rig-BUILD.md).
 //
 // Ronny Hansen
 // ============================================================================
@@ -93,7 +93,7 @@ module nd120_tang20k_rig (
     //      85 now carries BERROR, 79 is the onboard LED, 80 carries /OE_INT.
     // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
     //      a single-card rig has no downstream slot to test the daisy against;
-    //      2 of the freed balls could carry it if wanted. See TANG-RIG-PIN-BUDGET.md.
+    //      2 of the freed balls could carry it if wanted. See TANG-RIG.md (was TANG-RIG-PIN-BUDGET.md).
 );
 
     // ========================================================================
@@ -130,7 +130,7 @@ module nd120_tang20k_rig (
     // that word back onto the emulated ND bus (to CPU / memory).
     //
     // TODO(hw): LE edge polarity is an OPEN hardware question (Phase E Q2 /
-    // TANG-LATCH-EMULATION.md). Modelled here as RISING-edge transparent-to-hold
+    // TANG-RIG.md (was TANG-LATCH-EMULATION.md)). Modelled here as RISING-edge transparent-to-hold
     // like a real '574; confirm against nd_bus_gpio.c's pulse and the datasheet.
     // ------------------------------------------------------------------------
     reg [23:0] emu_bd_out;
@@ -147,7 +147,7 @@ module nd120_tang20k_rig (
     // 4-bit interrupt mask on DBUS[3:0] (bit n = assert level 10+n; logical
     // intent, 1 = assert). Capture it; the emulated CPU's active-low BINT10..13
     // are the inverse. This is how interrupts reach the CPU instead of 4 pins.
-    // DBUS byte layout: PIO-BUS-ARBITER.md 2a (interrupt/config-latch byte).
+    // DBUS byte layout: PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) 2a (interrupt/config-latch byte).
     // ------------------------------------------------------------------------
     reg  [3:0] int_mask;                         // {BINT13,BINT12,BINT11,BINT10}
     always @(posedge i_le_int or negedge rst_n)

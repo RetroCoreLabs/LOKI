@@ -16,7 +16,7 @@
 ** bus loop on the RP2350, slow or fast.                                   **
 **                                                                       **
 ** Every chip has a delay between a minimum and a maximum (datasheet       **
-** values, docs/hardware/CHIP-SELECTION.md; assumed where the table says   **
+** values, docs/HARDWARE.md (was CHIP-SELECTION.md); assumed where the table says   **
 ** so). A run fixes each delay: all minimum, all maximum, the middle, or   **
 ** a random mix. The test then CHECKS, at the bus and at each chip:        **
 **   DMA  - how long the cycle takes from the grant to BDRY~ (the ND-100's **
@@ -34,7 +34,7 @@
 **                                                                       **
 ** This is a SIMULATION. It proves the programs and the driver against     **
 ** these models and these numbers - not against a real ND-100. What the    **
-** models assume is listed in docs/design/PIO-BUS-ENGINE.md.               **
+** models assume is listed in docs/PIO-BUS-ENGINE.md.               **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>
@@ -57,7 +57,7 @@ typedef int64_t ps_t;                       /* time in picoseconds */
  * ====================================================================== */
 typedef struct { double min_ns, max_ns; } span;
 
-/* The board. Maxima from the datasheets (CHIP-SELECTION.md); minima taken
+/* The board. Maxima from the datasheets (HARDWARE.md (was CHIP-SELECTION.md)); minima taken
  * as 1 ns for the logic parts. "assumed" = no datasheet figure in our table. */
 static const span D_PAD      = { 1.0,  4.0 };   /* RP2350 clock edge -> pad (assumed)          */
 static const span D_574_CQ   = { 1.0,  7.0 };   /* 74LVC574A clock -> Q                        */

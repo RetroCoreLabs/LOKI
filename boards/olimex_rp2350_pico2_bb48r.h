@@ -15,7 +15,7 @@
 **   docs/olimex/RP2350-PICO2-BB48-user-manual.pdf                       **
 **   docs/olimex/PICO2-BB48_Rev_A.kicad_sch  (one schematic covers BB48  **
 **                                            and BB48R)                 **
-**   docs/design/CONTROLLER-DESIGN.md  "Pin Reservation Analysis"        **
+**   docs/HARDWARE.md (was CONTROLLER-DESIGN.md)  "Pin Reservation Analysis"        **
 ***************************************************************************/
 
 #ifndef _BOARDS_OLIMEX_RP2350_PICO2_BB48R_H
@@ -80,13 +80,13 @@
 #endif
 
 /* --- microSD (on-board slot, SPI1) --------------------------------------
- * From CONTROLLER-DESIGN.md's verified pin reservation table:
+ * From HARDWARE.md (was CONTROLLER-DESIGN.md)'s verified pin reservation table:
  *   GPIO9  SPI1_CSn   / SD CS
  *   GPIO10 SPI1_SCK   / SD_CLK
  *   GPIO11 SPI1_TX    / SD_CMD  (MOSI)
  *   GPIO24 SPI1_RX    / SD_DAT0 (MISO)
  *
- * CAUTION: CONTROLLER-DESIGN.md claims 10k pull-ups R19-R23 are "already
+ * CAUTION: HARDWARE.md (was CONTROLLER-DESIGN.md) claims 10k pull-ups R19-R23 are "already
  * populated" on the BB48R. The only BOM published says NA (not assembled)
  * - but that BOM is the non-R variant, so this is UNVERIFIED either way.
  * Check the actual board before relying on internal-pull-free SD operation.
@@ -100,7 +100,7 @@
 /* --- Reserved GPIO ------------------------------------------------------
  * 6 of 48 are consumed by the module itself: 8 (PSRAM CS), 9/10/11/24 (SD),
  * 25 (LED). This fragments the LOW bank and is WHY the card cannot have a
- * 24-bit contiguous BD bus - see CONTROLLER-DESIGN.md "Critical Finding".
+ * 24-bit contiguous BD bus - see HARDWARE.md (was CONTROLLER-DESIGN.md) "Critical Finding".
  * USB, RESET, BOOTSEL and the QSPI flash use dedicated pins: zero GPIO cost.
  */
 #define OLIMEX_BB48R_RESERVED_GPIO_MASK \
@@ -132,7 +132,7 @@
  * won't be providing a software workaround in the SDK as it isn't clear what
  * you'd do. The user can use an external resistor." Fixed only in A3/A4.
  * Mitigation: external pull-downs <= 8.2k. The card design currently
- * specifies 10k (CONTROLLER-DESIGN.md line 5117) on the /OE_DAISY_* and
+ * specifies 10k (HARDWARE.md (was CONTROLLER-DESIGN.md) line 5117) on the /OE_DAISY_* and
  * BUS_DRIVE_OK fail-safe defaults - too weak. Change them to 4.7k before
  * schematic capture. Pull-UPS are unaffected; E9 is pull-down only.
  *

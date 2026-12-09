@@ -10,7 +10,7 @@
 ** multicore_launch_core1() and runs the ND bus loop with no kernel on it.**
 ** Both physical cores are used; the scheduler just does not own core 1.  **
 **                                                                        **
-** Why: CONTROLLER-DESIGN.md rates the IDENT decision window at 100 ns    **
+** Why: HARDWARE.md (was CONTROLLER-DESIGN.md) rates the IDENT decision window at 100 ns    **
 ** and the PIO trigger read at ~7 ns. FreeRTOS scheduling latency is      **
 ** microseconds - three orders of magnitude too slow. Even a max-priority **
 ** task pinned with configUSE_CORE_AFFINITY still takes the tick ISR on   **

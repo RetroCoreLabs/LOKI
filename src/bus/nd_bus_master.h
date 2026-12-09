@@ -5,7 +5,7 @@
 ** nd-120/Verilog/ND-BUS-DEVICES/DMA/circuit/ND_DMA_MASTER.v - the engine  **
 ** every DMA controller (floppy DMA, SMD) uses to move single words        **
 ** directly with NORD-100 memory. Protocol per ND-06.016.01 chapter V;     **
-** see docs/design/ND-100-BUS-PROTOCOL.md sec 6 for the phase-by-phase     **
+** see docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md) sec 6 for the phase-by-phase     **
 ** spec (byte-verified against this RTL).                                  **
 **                                                                        **
 ** THE BUS-REQUEST PHASE YOU MUST FOLLOW (the whole point of this module): **
@@ -77,7 +77,7 @@ typedef struct nd_bus_master_cfg
      *  HONESTY: ~1.4 us is a safe, hardware-faithful target (manual cadence; a
      *  zero gap demonstrably loses cycles in the full-RTL gate) - it is NOT a
      *  swept minimum. Run tighter only after measuring on real silicon/memory.
-     *  See docs/design/BUS-SCENARIOS.md sec 8. */
+     *  See docs/BUS-SCENARIOS.md sec 8. */
     uint8_t min_gap_ticks;
 } nd_bus_master_cfg;
 

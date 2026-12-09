@@ -7,7 +7,7 @@
 ** the clock is set, so every future setter - the `settime` console       **
 ** command today, and the ESP32 NTP-over-SPI `MSG_CLOCK_SET` message       **
 ** later - funnels through tk_set_calendar(). See                         **
-** docs/design/BUS-DEBUG-LOGGER.md section 9.                              **
+** docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md) section 9.                              **
 **                                                                        **
 ** RETENTION: POWMAN keeps time while the board is powered; a full         **
 ** power-off loses it unless externally backed. There is no battery domain **

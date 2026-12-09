@@ -9,7 +9,7 @@
 ** plumbing reassembles reads, loads writes, and drives the bus exactly as  **
 ** the verified nd_bus_slave handshake demands.                            **
 **                                                                       **
-** This is Tier 0.5 of docs/design/TANG-LATCH-EMULATION.md: it proves the   **
+** This is Tier 0.5 of docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md): it proves the   **
 ** LE_OUT/OE_IN chunk SEQUENCING + /BD_OE_BUS arbitration + DBUS direction  **
 ** flips on the host, with no Verilog, before any of it meets silicon.      **
 ***************************************************************************/

@@ -6,7 +6,7 @@
 ** byte-position block read/write against it. Reusable CORE - the `floppy`  **
 ** console sub-shell, the later ESP32-over-SPI handler, and the nd_storage  **
 ** backend for the device cores are all thin front-ends over THIS API; none **
-** duplicates attach/list/block logic. See docs/design/MEDIA-MANAGER.md.    **
+** duplicates attach/list/block logic. See docs/STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md).    **
 **                                                                        **
 ** Core 0 only (FatFs + SD are core-0). Holds one ndm_fs reference per open **
 ** image. Byte-position addressing matches the RetroCore C# oracle          **

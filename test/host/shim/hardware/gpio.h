@@ -3,7 +3,7 @@
 **                                                                       **
 ** The real-pins bus backend (src/bus/nd_bus_gpio.c) reaches the pico-sdk **
 ** through EXACTLY the handful of gpio_* calls declared here (see the seam **
-** spec in docs/design/TANG-LATCH-EMULATION.md sec 7.1). On the host these **
+** spec in docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md) sec 7.1). On the host these **
 ** resolve to a small model of the board's 74LVC574 latch front-end       **
 ** (test/host/gpio_model.c) instead of silicon, so the IDENTICAL           **
 ** nd_bus_gpio.c compiles and runs under CTest with no #ifdef - proving    **

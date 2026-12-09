@@ -12,7 +12,7 @@
 ** WHAT IT IS: the classifier + responder. Fed the raw ND-bus signal      **
 ** levels each poll, it decodes the two-phase cycle (address then data),   **
 ** calls the device layer (claims/read/write/ident), and drives the        **
-** response signals. See docs/design/ND-100-BUS-PROTOCOL.md for the        **
+** response signals. See docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md) for the        **
 ** protocol, every claim cited to the RTL/manual.                          **
 **                                                                        **
 ** THREE THINGS THE OLD gpio decode GOT WRONG, FIXED HERE BY CONSTRUCTION: **

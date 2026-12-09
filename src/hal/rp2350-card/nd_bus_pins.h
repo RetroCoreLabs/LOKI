@@ -1,7 +1,7 @@
 /**************************************************************************
 ** ND-100 CONTROLLER CARD - GPIO PIN MAP (RP2350B / Olimex BB48R)         **
 **                                                                        **
-** TRANSCRIBED VERBATIM from docs/design/CONTROLLER-DESIGN.md "Complete   **
+** TRANSCRIBED VERBATIM from docs/HARDWARE.md (was CONTROLLER-DESIGN.md) "Complete   **
 ** Pin Allocation" (the DEFINITIVE pin map, section ~line 191) + "Pin     **
 ** Allocation (locked in)" (~line 4344). Every number here is the doc's;  **
 ** if the doc and this header ever disagree, the DOC wins - fix this file.**
@@ -157,7 +157,7 @@
  *      the bus owner (nd_bus_gpio.c poll gates them on ctrl_drive_enable).*
  * LOKI rev1 only DRIVES BAPR, BDRY, BINPUT, BDAP, BREQ and BINT10-13.    *
  * BMCL and BERROR are received only (BERROR: NDB_PIN_BERROR_IN below).   *
- * See docs/design/BUS-SCENARIOS.md sec 1 (signal legend / wired-OR).     *
+ * See docs/BUS-SCENARIOS.md sec 1 (signal legend / wired-OR).     *
  * ===================================================================== */
 
 /* ---- Interrupts: LATCHED via the 4th latch-enable LE_INT --------------- *
@@ -170,7 +170,7 @@
  * now drives the ESP32-S3 EN/reset (ESP_RESET_n, via R30), GPIO40 is reused as
  * the latch output enable (NDB_PIN_OE_INT below) and GPIO39 reads BERROR
  * (NDB_PIN_BERROR_IN below). DBUS byte layout + rationale:
- * docs/design/PIO-BUS-ARBITER.md sec 2a.
+ * docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) sec 2a.
  *
  * LE_INT is on GPIO3 (Olimex socket J2 pin 7) since 2026-12-01; it was GPIO39.
  * Reason: the PIO window, see "PIO pin windows" above.
@@ -182,7 +182,7 @@
  *    NOT drive the pin (reset, boot) the net therefore sits at
  *    3.3 V x 4.7 / (4.7 + 2.2) = 2.25 V: a HIGH for U16 (VIH 2.0 V), with
  *    little margin. R10 no longer holds the line low. OPEN: remove R10 and
- *    idle LE_INT high - docs/design/BUS-GLUE-LOGIC.md "Pin swap".
+ *    idle LE_INT high - docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "Pin swap".
  *  - Driven by the RP2350 the level is always valid (low: sinks 1.5 mA
  *    through the 2.2 k). */
 #define NDB_PIN_LE_INT         3u   /* 4th latch-enable: strobe the interrupt/config mask */
@@ -194,12 +194,12 @@
  * BINT10..13 released (a latch output HIGH turns its MOSFET on = BINT asserted).
  * Bring-up order: flush mask 0 via LE_INT, THEN drive this pin LOW. Drive HIGH
  * again to release all four BINT lines at once.
- * Documented in docs/design/CONTROLLER-DESIGN.md (DESIGN UPDATE banner, 2026-11-28). */
+ * Documented in docs/HARDWARE.md (was CONTROLLER-DESIGN.md) (DESIGN UPDATE banner, 2026-11-28). */
 #define NDB_PIN_OE_INT        40u   /* /OE of the interrupt latch (active-low)       */
 
 /* Bit layout of that 4th latch (U16) - one byte written over DBUS with LE_INT.
  * Bits 0-3 are the BINT mask above. Bit 5 was added on LOKI rev1 (2026-11-30,
- * docs/design/BUS-GLUE-LOGIC.md); bits 4, 6 and 7 are not connected.
+ * docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)); bits 4, 6 and 7 are not connected.
  * Every write must carry the whole byte: keep one shadow copy and change bits
  * in it, never write a bare mask.
  *
@@ -270,7 +270,7 @@
  *  - The pin must be made an input with gpio_init(): an RP2350 pad that was
  *    never initialised has its input switched off and reads 0 for ever.
  * GPIO39 has no pull resistor on the module or on LOKI; U11 always drives it.
- * See docs/design/BUS-DRIVE-REVIEW.md. */
+ * See docs/BUS-INTERFACE-HW.md (was BUS-DRIVE-REVIEW.md). */
 #define NDB_PIN_BERROR_IN    39u    /* 1 = BERROR~ asserted on the bus (bus timeout)  */
 
 /* ---- Bus control outputs ------------------------------------------------- *
