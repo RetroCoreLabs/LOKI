@@ -226,9 +226,9 @@ RP2350's pins and the module's 3.3 V output.
 | Pin voltage, standard pins (GPIO40–47, the ADC pins) | −0.5 to IOVDD + 0.5 V | LOKI uses them only as outputs into 3.3 V logic: OE_INT_n (U16), BAPR/BDRY/BINPUT/BDAP/BREQ_OUT (U12), the two U14 /OE inputs |
 | VIH / VIL at IOVDD 3.3 V | ≥ 2.0 V / ≤ 0.8 V; hysteresis ≥ 0.2 V with the Schmitt trigger on | inputs come from push-pull LVC outputs (≥ VCC − 0.2 V / ≤ 0.2 V at light load): wide margin |
 | Input leakage | ≤ 1 µA | |
-| Output | VOH ≥ 2.62 V, VOL ≤ 0.5 V at the selected drive (2/4/8/12 mA; default 4 mA) | loads are CMOS inputs plus the 10 k pull-ups on the OE/strobe lines (0.33 mA) |
+| Output | VOH ≥ 2.62 V, VOL ≤ 0.5 V at the selected drive (2/4/8/12 mA; default 4 mA) | loads are CMOS inputs plus the 4.7 k and 10 k pull resistors on the enable and strobe lines (at most 0.7 mA; values in "GPIO map (rev1)") |
 | Total GPIO current | 100 mA sourced and 100 mA sunk, all pins together | far under; the heartbeat LED is the module's own (GPIO25) |
-| Internal pull-up / pull-down | 32–86 kΩ / 36–113 kΩ | too weak to hold power-up states on their own: LOKI uses 10 k external pull-ups on every enable |
+| Internal pull-up / pull-down | 32–86 kΩ / 36–113 kΩ | too weak to hold power-up states on their own: LOKI holds every enable with an external 4.7 k or 10 k resistor ("GPIO map (rev1)") |
 | ESD | HBM 2 kV (FT pins 4 kV), CDM 500 V | handling only; no GPIO goes to a connector directly |
 | Ambient temperature | −40 to 85 °C | |
 | Erratum RP2350-E9 (A2 stepping) | "increased leakage current on Bank 0 GPIO when pad input is enabled"; fixed from A3 | a pin held only by the internal pull-down can float up. LOKI's inputs are driven push-pull; DBUS (GPIO12–19) floats between transfers, so firmware must not rely on internal pull-downs there. Check the stepping printed on the module's chip |
@@ -327,7 +327,7 @@ Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
 ### 4. BD bus drivers — Nexperia 74LVT16245B (U4 BD0–15, U5 BD16–23)
 
 **Does:** drives BD0–23 from the output latches, direction fixed A→B, enabled by BD_OE_BUS_n
-(10 k pull-up = off at power-up).
+(R3, 4.7 k pull-up = off at power-up).
 
 **Why this part** (datasheet, Nexperia Rev. 14)
 - **Strength:** VOL ≤ 0.5 V at 32 mA, ≤ 0.55 V at 64 mA (VCC 3.0 V). A BD line needs 38 mA at
@@ -354,7 +354,7 @@ Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
 | Ground pins | 8 GND, 4 VCC for 16 outputs | U4 with all 16 lines low: 16 × 38 mA = 608 mA, ≈ 76 mA per GND pin |
 | Power | Ptot 500 mW (TSSOP-48) | U4 with all 16 lines low: 16 × 38 mA × 0.51 V ≈ 0.31 W, only for the length of a cycle |
 | Power-off leakage | IOFF ±100 µA (VCC = 0, pins 0–4.5 V) | with LOKI off, at most 0.1 mA per BD line against ND's 0.8 mA per slot |
-| Power-up | outputs 3-state while VCC ramps | plus /OE pulled up (10 k): no glitch onto BD at power-up |
+| Power-up | outputs 3-state while VCC ramps | plus /OE pulled up (R3, 4.7 k): no glitch onto BD at power-up |
 | Bus hold | none on the 74LVT16245B (the LVTH version has it: 75 µA hold, 500 µA overdrive) | the receive side does not load BD |
 | Propagation delay | A→B 1.0–3.3 ns, /OE→B (enable) ≤ 4.5 ns at 3.0–3.6 V | negligible next to the ~40 ns BD set-up ND's CPU needs |
 
