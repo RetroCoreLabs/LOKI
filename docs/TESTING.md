@@ -3,7 +3,7 @@
 The tests (host suite, PIO engine simulation, first hardware tests), the virtual bus harness,
 and how to drive the board and the emulators without asking Ronny.
 
-*(Folds in the former `TESTING.md (was HOST-TESTABILITY.md)` plus the hardware-in-the-loop tools.)*
+*(Contains the former `docs/design/HOST-TESTABILITY.md` (removed; in git history) plus the hardware-in-the-loop tools.)*
 
 Goal: unit-test as much of the firmware as possible **on the host**, not on the
 RP2350, and reserve the board for what only the board can prove.
@@ -89,6 +89,30 @@ line. Done so far: the bus protocol decode (→ `nd_bus_slave.c`, ✅), the SD/M
 FSM (→ `sd_proto.c`, ✅ — confirmed byte-identical on real hardware), the `/ndm.cfg`
 parse (→ `ndm_media_parse.c`, ✅), the debug event format (→ `ndm_dbg_fmt.c`, ✅), the
 interrupt-level pack (→ `nd_intmap.c`, ✅), the block cache (→ `ndm_blockcache.c`, ✅).
+
+Two results from that work, carried over from the removed `HOST-TESTABILITY.md`:
+
+- **The bus protocol decode** (item 1) was moved out of the hand-written `gpio_sample()` in
+  `nd_bus_gpio.c` into `src/bus/nd_bus_slave.c`, a port of the checked `NDBus.cpp` /
+  `ND_BUS_SLAVE.v` handshake (a multi-edge state machine that fetches read data at BINACK, not
+  a single `classify()`). The move fixed three bugs the old `gpio_sample()` had: the bus
+  inversion was missing, the direction came from `/BINPUT` instead of the address LSB, and the
+  IDENT level was taken with `& 0x3F` instead of the 004/011/022/043 table. Tested by
+  `host_bus_slave` and `host_bus_integration`. The input-latch capture timing (address phase vs
+  data phase) is still `TODO(hw)` for the rig.
+- **The SD init state machine** (item 2) was lifted unchanged into `src/fs/sd_proto.c` behind a
+  byte-transport table, tested by `host_sd_proto` against a scripted fake card. On the A2 bench
+  board (2026-07-30) `dos` then reported CARD SDHC/SDXC, CAPACITY 29.72 GB (62333952 sectors),
+  FAT32 mounted with the right label, serial and free/total — the real SPI path works end to
+  end. The board's SD is SPI 1-bit only (see the `sd_spi.h` header).
+
+### The nd-120 seam gate
+
+The C device cores are also run against the real CPU-side bus RTL: in the nd-120 repo,
+`Verilog/ND-BUS-DEVICES/BUS-IF/gate/` drives `ND_BUS_SLAVE.v` from the CPU side and bridges its
+device side to a real `nd_lineprinter` core. Its README states "`make` prints
+`TB_RESULT: PASS` (6/6)" and that the gate is not registered in nd-120's test registry. First
+commit `56512bb` (branch `nd-bus-seam-gate` in the removed July handoff note).
 Remaining: a full virtual-bus loop on the host (the task body is still FreeRTOS-bound;
 its core `sample() → nd_devices_dispatch() → drive()` could run as a plain drain loop
 over a scripted transport, extending `host_dispatch`).
@@ -477,7 +501,7 @@ simulation is run again with the real figure.
 
 *(Was `docs/firmware/02-bus-harness.md`.)*
 
-*(Folds in the former `TESTING.md (was VIRTUAL-BUS-HARNESS.md)`. Status: Phases A–D DONE and
+*(Contains the former `docs/design/VIRTUAL-BUS-HARNESS.md` (removed; in git history). Status: Phases A–D DONE and
 validated on hardware; Phase E gpio backend is the unvalidated real-pins stage.)*
 
 Goal: drive the ND-bus *from the console side* so the whole stack — bus decode →

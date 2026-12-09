@@ -45,7 +45,8 @@ Verilog, in simulation) *before* it touches hardware:
 ```
 
 The C core sits **above** the bus plumbing, where a real ND card's logic sits above its bus driver
-chips. That is what lets the same `.c` run in Verilator and on the card.
+chips and handshake PAL — a Z80 on a real 3106 doesn't wiggle BAPR either. That is what lets the
+same `.c` run in Verilator and on the card.
 
 ## What you can use it for
 
@@ -154,11 +155,19 @@ Then open the board's USB serial port in a terminal and type `help`.
 ## The module — Olimex RP2350-PICO2-BB48R
 
 RP2350B (Cortex-M33), all 48 GPIO exposed, 16 MB flash, 8 MB PSRAM, on-board microSD, USB-C,
-BOOT/RESET buttons. Product page:
+BOOT/RESET buttons, 3.3 V @ 2 A DCDC, 69 × 18 mm, 0.6" row spacing. Product page:
 <https://www.olimex.com/Products/RaspberryPi/PICO/RP2350-PICO2-BB48/open-source-hardware>,
 open-source hardware: <https://github.com/OLIMEX/RP2350-PICO2-BB48>. Datasheets and the module's
 schematic and BOM are in [`docs/olimex/`](docs/olimex/). The bench board is **A2 silicon**, so
-erratum RP2350-E9 applies — see [Bus interface hardware](docs/BUS-INTERFACE-HW.md).
+erratum RP2350-E9 applies — see [Bus interface hardware](docs/BUS-INTERFACE-HW.md). The BB48R's
+own BOM is not published (the Olimex BOM is the base BB48) — see [Hardware](docs/HARDWARE.md).
+
+Raspberry Pi SDK and tools used:
+
+- C SDK documentation: <https://www.raspberrypi.com/documentation/microcontrollers/c_sdk.html>
+- pico-sdk: <https://github.com/raspberrypi/pico-sdk> — **2.3.0** (2026-07-03)
+- picotool: <https://github.com/raspberrypi/picotool> — 2.3.0
+- FreeRTOS-Kernel (Raspberry Pi fork): <https://github.com/raspberrypi/FreeRTOS-Kernel>
 
 ## The board (rev1)
 

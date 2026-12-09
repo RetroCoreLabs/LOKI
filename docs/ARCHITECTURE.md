@@ -67,8 +67,8 @@ Because the bus task is top-priority and pinned, nothing else is scheduled on co
 > attempt to dodge kernel latency on the 8 µs deadline, but it bought no timing
 > benefit it could cash (PIO owns the truly tight windows) and cost the whole
 > cross-core tax — SPSC bridges, a `queue_t` core-1 deadlock, and an unexplained
-> memory-corruption wedge. Moving to a pinned SMP task deleted that tax and closed
-> the wedge. The "core 1 is bare-metal / never calls FreeRTOS" text in older
+> memory-corruption hang. Moving to a pinned SMP task deleted that tax and closed
+> the hang. The "core 1 is bare-metal / never calls FreeRTOS" text in older
 > commits is history; the pinned task simply *avoids* the kernel on the hot path as
 > a latency choice.
 
@@ -81,7 +81,7 @@ over verbatim to the SMP design:
   op) deadlocked core 1 against core 0's spinlocks. Switching to a lock-free SPSC
   ring (`src/bus/nd_spsc.h`, `__dmb()` barriers — a plain volatile ring is not
   enough cross-core on the M33) fixed delivery instantly.
-- **The core-1 wedge was NOT stack-depth overflow.** With a 4 KB stack core 1
+- **The core-1 hang was NOT stack-depth overflow.** With a 4 KB stack core 1
   locked up faulting on a trivial vtable call (`floppy_tick` = `return
   interrupt_bits`) — the signature of a corrupted `.bss`/vtable, i.e. memory
   corruption, not a hang. A stack canary showed only ~208 bytes ever used, so
@@ -144,11 +144,46 @@ which selects whole **source sets** — `#ifdef` is reserved for small tweaks on
 | `NDM_ENABLE_BUSGPIO` | OFF | Phase E real-pins backend, polled — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM). For the slow Tang rig |
 | `NDM_BUS_PIO` | OFF | real-pins backend through the PIO bus engine — **simulated only, UNVALIDATED on hardware** (requires BUSSIM; an alternative to BUSGPIO). See `docs/PIO-BUS-ENGINE.md` |
 | `NDM_ENABLE_NDFS` | ON | embed `norskdata-ndfs`: `ndfs <file>` (requires FAT) |
+| `NDM_DMA_VIA_MASTER` | OFF | device DMA via `nd_bus_master` against a virtual bus controller (requires FAT + BUSSIM) |
+| `NDM_DMA_VIA_PINS` | OFF | device DMA over the real bus pins (requires FAT + BUSGPIO or BUS_PIO) — **UNVALIDATED** |
 | `NDM_DBG_RING_LEN` | 512 | debug event ring depth (power of two) |
 
 The physical bus stage defaults **off** — a default build drives no bus pin (bus
 contention is rated *Critical*). Bring-up "stages" are compile-time flags, not
 separate executables (see chapter 2).
+
+**Why CMake picks source sets instead of `#ifdef`** (moved from the README): two
+implementations of one header is **not** duplication — the interface is shared, the
+implementations differ because the *hardware* differs. With both HALs in one file behind
+`#ifdef`, the unbuilt path never compiles, so it rots silently. Source lists are explicit,
+never `file(GLOB)`: GLOB needs a reconfigure to notice new files (`CMakeLists.txt` says the
+same).
+
+```
+lib ndmodule_core            built once, linked by the firmware
+  src/hal/rig-tang/          }  same bus HAL header
+  src/hal/rp2350-card/       }  CMake picks one:  -DNDM_HAL=rig|card
+  src/bus/                   core-1-pinned bus-loop task (FreeRTOS)
+  src/app/                   core-0 FreeRTOS tasks (console, SD, ...)
+
+src/main.c   ->   ONE firmware:  ndmodule  ->  ndmodule.uf2
+```
+
+**The bring-up stages** (moved from the README). Bus contention is rated *Critical*, so
+nothing drives the bus until capture is proven. The old bring-up programs became stages of
+the one `ndmodule` firmware (Ronny's decision, 2026-07-18). The stage names below are the
+original plan; there is no CMake option called `gpio-walk` or `sniff` — today the stages map
+onto `NDM_ENABLE_BUSSIM` (no pins), `NDM_ENABLE_BUSGPIO` and `NDM_BUS_PIO` (real pins):
+
+| Stage | Proves |
+|---|---|
+| default (bus off) | LED + USB CDC + FreeRTOS boots; prints the RP2350 chip stepping (E9); console, `dos`, `date`, `debug`, `led` |
+| gpio-walk | latch `/OE` `/LE` strobes, on a scope |
+| sniff | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
+| full bus | device cores: IOX + IDENT + interrupt on the real bus |
+
+Both 1- and 2-core builds are supported by the RP2350 SMP port of FreeRTOS; this project
+ships the 2-core (`configNUMBER_OF_CORES 2`) configuration.
 
 ## 1.5 Source layout
 
