@@ -91,7 +91,7 @@ failure). **Never create standalone test programs outside this unit-test setup**
 (`test/host/shim/` stands in for `hardware/sync.h` / `pico/time.h`), so the *same* `src/` `.c`
 compiles on the host with no `#ifdef`. Covers `nd_spsc`, `nd_ndmem`, and the device registry /
 `nd_devices_dispatch()`. To extend, add an `ndm_host_test(...)` line and (for entangled files)
-extract the pure function first. Full plan: `docs/design/HOST-TESTABILITY.md`.
+extract the pure function first. Full description: `docs/TESTING.md`.
 ```powershell
 cmake -S test/host -B build-host; cmake --build build-host
 ctest --test-dir build-host --output-on-failure
@@ -109,7 +109,10 @@ whole **source sets** — `#ifdef` is reserved for small tweaks only. Key option
 | `NDM_ENABLE_DOS` | ON | `dos` shell (requires FAT) |
 | `NDM_ENABLE_DEBUG` | ON | bus debug logger + core1→core0 event queue |
 | `NDM_ENABLE_BUSSIM` | ON | virtual bus harness: `iox`/`ident` inject → real cores, **no pins** |
-| `NDM_ENABLE_BUSGPIO` | OFF | Phase E real-pins backend — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM) |
+| `NDM_ENABLE_BUSGPIO` | OFF | Phase E polled gpio real-pins backend (meant for the slow Tang rig) — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM) |
+| `NDM_BUS_PIO` | OFF | Real pins through the PIO bus engine (the backend meant for a real ND-100) — simulated only, **UNVALIDATED on hardware**; the alternative to BUSGPIO, never both (requires BUSSIM) |
+| `NDM_DMA_VIA_MASTER` | OFF | Device DMA via `nd_bus_master` against a virtual BCU (requires FAT + BUSSIM) |
+| `NDM_DMA_VIA_PINS` | OFF | Device DMA over the real bus pins (requires FAT + BUSGPIO or BUS_PIO) — **UNVALIDATED** |
 | `NDM_ENABLE_NDFS` | ON | embed `norskdata-ndfs`: `ndfs <file>` (requires FAT) |
 
 The physical bus stage defaults **off** — a default build drives no bus pin (bus contention is
@@ -131,22 +134,47 @@ submodule.
 
 ## Ground-truth docs (read before assuming)
 
-- `docs/VERIFIED-FACTS.md` — ND bus / SMD / RP2350 facts, each with its proof source.
-- `docs/BENCH.md` — the physical bench: COM ports, the never-detach Tang FT2232, board rules.
-- `docs/EXTERNAL-SOURCES.md` — where the truth lives outside this repo (RTL, oracles, manuals).
-- `docs/AGENT-BOUNDARIES.md` — which agent owns which repo/files; commit rules.
-- `docs/DRIVING-THE-RIG.md` — how to build/flash/drive the board and emulators yourself.
+- `docs/FACTS-AND-SOURCES.md` — ND bus / SMD / RP2350 facts, each with its proof source; the
+  physical bench (COM ports, the never-detach Tang FT2232, board rules); where the truth lives
+  outside this repo (RTL, oracles, manuals).
+- `docs/TESTING.md` — the tests, and how to build/flash/drive the board and emulators yourself.
+- The full list of the 13 documents is in `README.md` ("Documentation").
 
 ## Gotchas the README calls out (do not silently "fix")
 
 - **No CPLD, no 100 ns IDENT deadline.** The IDENT decision is bounded by the 8 µs cycle; the
-  "100 ns window" is a soft target. `CONTROLLER-DESIGN.md`'s "Critical Issues / add CPLD" text is
-  stale and superseded — a trap. See README open issue #1.
+  "100 ns window" is a soft target. the old controller design text's "Critical Issues / add CPLD" (now inside `docs/HARDWARE.md`) is
+  stale and superseded — a trap. See `docs/BUS-INTERFACE-HW.md`, "IDENT: no CPLD".
 - **RP2350-E9 is present (A2 silicon on the bench).** Every pull-**down** must be 4.7 kΩ (not the
   doc's 10 kΩ). Pull-ups are unaffected.
-- All LOKI design docs are in `docs/design/` (main one: `docs/design/CONTROLLER-DESIGN.md`) and the
+- All LOKI docs are in `docs/` (13 documents, listed in `README.md`; the Tang rig `.cst`/`.v` stay in `docs/design/`) and the
   KiCad projects are in `hardware/kicad/revN/`, one folder per board revision (`rev1/` is current). `NDInsight/SINTRAN/Devices/BusSignals/` keeps only
-  reference material (ND manual PDF, backplane photos, datasheets) — see `docs/EXTERNAL-SOURCES.md`.
+  reference material (ND manual PDF, backplane photos, datasheets) — see `docs/FACTS-AND-SOURCES.md`.
+
+## Agent lanes (several agents work these repos at once)
+
+Moved here from the former `docs/AGENT-BOUNDARIES.md` (written 2026-08; Ronny can re-assign lanes,
+only his say-so changes them).
+
+| Repo / area | Owner | This repo's agents may |
+|---|---|---|
+| LOKI (this repo) + `lib/NDDeviceCore` | This repo's agent | Edit freely (house rules below). |
+| nd-120 (`github.com/RetroCoreLabs/nd-120`) — CPU core, microcode, DELILAH, PAL, MMU, Tang boot | The Verilog agent | READ ONLY. Never edit, never compile any Verilog (ask Ronny or the Verilog agent to run gates). |
+| nd-120 carve-out: `Verilog/ND-BUS-DEVICES/SMD/circuit/ND_SMD.v`, `Verilog/SD-FAT/circuit/nd_storage_smd_adapter.v` (+ their SMD sim testbenches and the `ND120_CORE.v` SMD instance lines) | This repo's agent (handed over 2026-08-02) | Edit, but still never compile. |
+| nd100x (C oracle emulator) | This repo's agent | Edit and build. |
+| RetroCore (C#, private repo on Azure DevOps) | Ronny | Edit + build-verify only. Never commit there. |
+
+Compiling the RP2350 firmware and the host tests is always fine — that is C, not Verilog.
+
+- **Stage only your own hunks.** `src/app/commands.c` and `src/bus/nd_devices.c` regularly carry
+  Ronny's own uncommitted work — never `git add -A`; for a mixed file, `git apply --cached` only
+  your hunks.
+- **Handoffs / session notes never go in git** — they belong in the agent's own memory or scratch
+  space, not under `docs/`.
+- **SMD equivalence-gate rule (C ↔ RTL):** the RTL has TWO flip-flop knobs (`HAS_WC_FLIPFLOP`,
+  `HAS_WCNT_FLIPFLOP`); the C core has ONE (`has_flipflops`). Gates must drive both RTL knobs equal
+  to each other and to the C flag; the hybrid RTL combination has no C counterpart — experiment
+  only, never gated. Full contract: `docs/design/SMD-CONTROLLER-TYPE-SEAM.md`.
 
 ## House rules (from global instructions)
 
