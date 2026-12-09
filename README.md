@@ -6,244 +6,212 @@
   </picture>
 </p>
 
-# LOKI — ND Controller card Emulator
+# LOKI
 
-*(formerly NDModulE)*
+**LOKI is a plug-in controller card that emulates Norsk Data peripherals (tape, floppy, SMD disk)
+for a real ND-100 / ND-110 / ND-120 computer, using an RP2350 microcontroller.**
 
-An **RP2350**-based card that plugs into the Norsk Data **ND-100 / ND-110 / ND-120**
-backplane and emulates peripherals (papertape TAPE-400, floppy DMA, SMD disk).
-KiCad hardware, design documentation, and FreeRTOS firmware.
+*(Formerly NDModulE — the old name is still in code identifiers such as `ndmodule` and `NDM_*`.)*
 
-## The board (rev1)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — the board
-front and back with every part, track and net; click a row in the parts list to light up its parts.
+[Status](#status) · [Quick start](#quick-start) · [Building from source](#building-from-source) ·
+[Repository layout](#repository-layout) · [Documentation](#documentation)
 
-[![Interactive BOM of LOKI rev1](docs/hardware/loki-rev1-ibom.png)](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)
+This repository holds the card's **firmware** (C, FreeRTOS, pico-sdk), its **KiCad hardware**, and
+its design documents.
 
-- Board documents on github.io: <https://retrocorelabs.github.io/LOKI/>
-- Gerbers, placement file and bill of materials for JLCPCB:
-  [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/)
-- What was checked and what to confirm before ordering: [`docs/hardware/README.md`](docs/hardware/README.md)
+## Why it exists
 
-## The idea
+The ND-100 family is a Norwegian 16-bit minicomputer range from the 1970s and 1980s. The machines
+that survive need disc, floppy and tape controllers that are hard to find and harder to keep
+running. LOKI replaces them with one modern card: it sits on the ND bus like a real controller and
+keeps the media as image files on a microSD card.
 
-Device logic is written **once**, in portable C, and proven against the real ND-120 CPU
-RTL in simulation *before* it ever touches hardware:
+The device logic is written **once**, in portable C, and proven against the real ND-120 CPU (in
+Verilog, in simulation) *before* it touches hardware:
 
 ```
         NDDeviceCore  (lib/NDDeviceCore, its own repo)
         nd_tape400.c · nd_floppy_dma.c · nd_smd.c
         no pico-sdk, no FreeRTOS, no stdio
-   ──────────────── nd_bus_if.h  (THE SEAM) ────────────────
+   ──────────────── the bus HAL seam ────────────────
    ┌──────────────┬────────────────────┬────────────────────┐
    ▼              ▼                    ▼
  nd-120 sim    rig HAL (Tang)      card HAL (this board)
  ND_BUS_SLAVE  direct pins,        PIO + 74LVC574 latches
- ND_DMA_MASTER 3.3V, no latches    + 5V level shifters
+ ND_DMA_MASTER 3.3V, no latches    + 5V bus drivers
  real CPU+RAM  Tang Nano 20K       real ND-100 backplane
 ```
 
-The C core sits **above** the bus plumbing — exactly where a real ND card's logic sits
-above its bus driver chips and handshake PAL. A Z80 on a real 3106 doesn't wiggle BAPR
-either. That's what lets the identical `.c` run in Verilator and on the card.
+The C core sits **above** the bus plumbing, where a real ND card's logic sits above its bus driver
+chips. That is what lets the same `.c` run in Verilator and on the card.
 
-## Repos
+## What you can use it for
 
-| Repo | Role |
-|---|---|
-| **LOKI** (this) | the card: firmware, HALs, KiCad PCB, docs |
-| [NDDeviceCore](https://github.com/RetroCoreLabs/NDDeviceCore) | portable device cores + the seam (submodule at `lib/`) |
-| [nd-120](https://github.com/RonnyA/nd-120) | ND-120 CPU in Verilog + the Verilator gates that prove the cores |
+- Emulating a TAPE-400 papertape reader, a floppy controller with DMA, and an SMD disc controller on
+  an ND-100 bus (device cores in `lib/NDDeviceCore`).
+- Keeping disc and floppy images as files on a microSD card, mounting them from a USB console
+  (`floppy`, `dos`, `ndfs` commands — see [the console reference](docs/CONSOLE-REFERENCE.md)).
+- Looking inside ND filesystem images on the card (embedded `norskdata-ndfs`).
+- Watching bus traffic: a debug event stream, a dashboard and a log file on the SD card.
 
-## The board — Olimex RP2350-PICO2-BB48R
+## Status
 
-**Product page:** <https://www.olimex.com/Products/RaspberryPi/PICO/RP2350-PICO2-BB48/open-source-hardware>
-**Open-source hardware repo:** <https://github.com/OLIMEX/RP2350-PICO2-BB48>
+Only what has been checked:
 
-RP2350B (Cortex-M33), all 48 GPIO exposed, 16 MB flash, 8 MB PSRAM, on-board microSD,
-USB-C, BOOT/RESET buttons, 3.3 V @ 2 A DCDC, 69 × 18 mm, 0.6" row spacing.
+- **Firmware runs on the Olimex RP2350-PICO2-BB48R module** on the bench, with no bus attached: USB
+  console, SD card, media manager, NDFS, and the virtual bus harness (devices driven from the
+  console, no pins). See [Testing](docs/TESTING.md) for what was proven where.
+- **Real bus pins: not run on hardware.** Two pin back ends exist, both off by default and marked
+  unvalidated in `CMakeLists.txt`: `NDM_ENABLE_BUSGPIO` (polled gpio, for the slow Tang rig) and
+  `NDM_BUS_PIO` (the PIO bus engine, for a real ND-100; simulated on the host only).
+- **Tang Nano 20K rig:** 33 wires between the Olimex module and an ND-120 in a Tang Nano 20K
+  ([Tang rig](docs/TANG-RIG.md)). Nothing is wired yet.
+- **Board rev1:** routed in KiCad, but the schematic changed after routing (last schematic change
+  2026-12-01, last PCB change 2026-11-28). **Do not order** until the PCB is redone — see
+  [Hardware](docs/HARDWARE.md).
 
-### Raspberry Pi C/C++ SDK
+## Prerequisites
 
-- **C SDK documentation:** <https://www.raspberrypi.com/documentation/microcontrollers/c_sdk.html>
-- **pico-sdk:** <https://github.com/raspberrypi/pico-sdk> — **2.3.0** (2026-07-03)
-- **picotool:** <https://github.com/raspberrypi/picotool> — 2.3.0
-- **FreeRTOS-Kernel (Raspberry Pi fork):** <https://github.com/raspberrypi/FreeRTOS-Kernel>
-- **RP2350 datasheet / Pico 2 datasheet:** see [`docs/olimex/`](docs/olimex/)
+| # | Requirement | Needed for | How to check |
+|---|---|---|---|
+| 1 | pico-sdk **2.3.0** (needs `hardware_psram`; do not downgrade) | firmware | the Raspberry Pi Pico VS Code extension installs it under `~/.pico-sdk/` |
+| 2 | Arm GCC toolchain, CMake ≥ 3.13, Ninja | firmware | `cmake --version`, `ninja --version` |
+| 3 | picotool | flashing | `picotool version` |
+| 4 | Submodules | everything | `git submodule status` |
+| 5 | Host gcc + CMake | host tests | `gcc --version` |
+| 6 | KiCad 9 | hardware | opens `hardware/kicad/rev1/LOKI.kicad_pro` |
 
-> **Use the Raspberry Pi FreeRTOS fork — it is not a preference.** Upstream
-> `FreeRTOS/FreeRTOS-Kernel` (V11.3.0) has **no RP2350 port**. The fork's
-> `portable/ThirdParty/GCC/RP2350_ARM_NTZ` is it. The fork has **no tags** and has not
-> been pushed since 2024-11-13 — **pin it by commit SHA**, never by branch.
+## Quick start
 
-## Firmware architecture
-
-**FreeRTOS SMP on both cores (`configNUMBER_OF_CORES 2`). The bus loop is a FreeRTOS task
-pinned to core 1** — top priority and never-blocking, so it *owns* core 1 in practice, but
-it's a real managed task (heap stack, stack-overflow checking), not bare metal.
-
-The hard constraint is the **8 µs total bus cycle** (the BCU's timeout); the tighter **50 ns
-BAPR hold** and **~100 ns IDENT drive** are PIO/hardware's job, not the core's. Because the
-bus task is top-priority and pinned, nothing else is scheduled on core 1, so it is never
-descheduled and meets 8 µs with margin.
-
-> **Pivoted 2026-07-19 — the bus loop used to be bare-metal on core 1 (`configNUMBER_OF_CORES
-> 1`).** That was an attempt to dodge kernel latency on the 8 µs deadline, but it bought no
-> timing benefit it could cash (PIO owns the truly tight windows) and cost the whole cross-core
-> tax — and it's what carried the corruption/wedge bug (a layout-sensitive stray write). Moving
-> to a pinned SMP task deleted that tax and closed the bug. The "core 1 is bare-metal" text in
-> older docs/commits is history. **Do not cite "the 100 ns IDENT window" as a hard deadline
-> either** — it's a *soft target* (open issue #1); earlier README revisions were wrong by 80×.
-
-| Core | Runs | Rules |
-|---|---|---|
-| 1 | PIO, bus protocol, the `nd_device` cores | FreeRTOS task, pinned + top-priority + never-blocking → owns core 1. Avoids the kernel on the hot path (latency), not because it "can't" |
-| 0 | FreeRTOS: console/menu, SD, USB CDC, config, LEDs, diagnostics | everything with slack |
-| — | lock-free SPSC ring buffer between them | **not** a FreeRTOS queue — a kernel lock on the 8 µs hot path costs latency |
-
-Both 1- and 2-core builds are supported by the RP2350 SMP port; this project ships the
-2-core (`configNUMBER_OF_CORES 2`) configuration.
-
-### Variants: CMake selects sources — `#ifdef` is for tweaks only
-
-Two implementations of one header is **not** duplication — it's the opposite. The
-interface is shared; the implementations differ because the *hardware* differs. Putting
-both HALs in one file behind `#ifdef` means the unbuilt path never compiles, so it rots
-silently.
-
-```
-lib ndmodule_core            built once, linked by the firmware
-  src/hal/rig-tang/          }  same nd_bus_if.h
-  src/hal/rp2350-card/       }  CMake picks one:  -DNDM_HAL=rig|card
-  src/bus/                   core-1-pinned bus-loop task (FreeRTOS)
-  src/app/                   core-0 FreeRTOS tasks (console, SD, ...)
-
-src/main.c   ->   ONE firmware:  ndmodule  ->  ndmodule.uf2
+```sh
+git clone --recursive https://github.com/RetroCoreLabs/LOKI.git
+cd LOKI
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+ninja -C build                     # makes build/ndmodule.uf2
+picotool load -fx build/ndmodule.uf2   # board in BOOTSEL mode
 ```
 
-**One firmware, not a ladder of programs.** The same base is built with compile-time
-features on/off (`NDM_ENABLE_FAT/DOS/DEBUG/…`) — no `file(GLOB)` (it needs a reconfig to
-notice new files).
+Then open the board's USB serial port in a terminal and type `help`.
 
-### Bring-up stages (compile-time, not separate executables)
+## Building from source
 
-Bus contention is rated **Critical** in the design doc, so nothing drives the bus until
-capture is proven. The former bring-up rungs are now **compile-time stages** of the single
-`ndmodule` firmware, and the bus stage defaults **off** — the same safety, as a flag:
+- **Firmware.** One firmware, `ndmodule` (`build/ndmodule.uf2`), from one base (`src/main.c`).
+  CMake options pick features and whole source sets; `#ifdef` is for small tweaks only. The bus
+  HAL is chosen with `-DNDM_HAL=card` (default, the PCB) or `-DNDM_HAL=rig` (the Tang rig). The
+  board is `olimex_rp2350_pico2_bb48r` (local header in `boards/`), platform `rp2350-arm-s`.
 
-| Stage (flag) | Proves |
+  | Option | Default | Effect |
+  |---|---|---|
+  | `NDM_ENABLE_FAT` | ON | FatFs on the microSD |
+  | `NDM_ENABLE_DOS` | ON | `dos` console mode |
+  | `NDM_ENABLE_DEBUG` | ON | bus debug logger |
+  | `NDM_ENABLE_BUSSIM` | ON | virtual bus harness: devices driven from the console, no pins |
+  | `NDM_ENABLE_NDFS` | ON | `ndfs` command (embedded `norskdata-ndfs`) |
+  | `NDM_ENABLE_BUSGPIO` | OFF | real pins, polled gpio back end — unvalidated |
+  | `NDM_BUS_PIO` | OFF | real pins through the PIO bus engine — simulated only |
+  | `NDM_DMA_VIA_MASTER` | OFF | device DMA through the bus master against a virtual bus controller |
+  | `NDM_DMA_VIA_PINS` | OFF | device DMA over the real pins — unvalidated |
+
+  A default build drives **no bus pin**: bus contention is rated critical, so the real-pin stages
+  are opt-in.
+
+- **Host tests, firmware layer** (`test/host/`, host gcc):
+  ```sh
+  cmake -S test/host -B build-host && cmake --build build-host
+  ctest --test-dir build-host --output-on-failure
+  ```
+- **Host tests, device cores** (in NDDeviceCore):
+  ```sh
+  cmake -S lib/NDDeviceCore -B lib/NDDeviceCore/build -DNDDEVICECORE_BUILD_TESTS=ON
+  cmake --build lib/NDDeviceCore/build
+  ctest --test-dir lib/NDDeviceCore/build --output-on-failure
+  ```
+  A test passes only if it prints `TB_RESULT: PASS`.
+
+- **FreeRTOS: use the Raspberry Pi fork — it is not a preference.** Upstream
+  `FreeRTOS/FreeRTOS-Kernel` (V11.3.0) has **no RP2350 port**; the fork's
+  `portable/ThirdParty/GCC/RP2350_ARM_NTZ` is it. The fork has **no tags** and has not been pushed
+  since 2024-11-13 — it is **pinned by commit SHA** (`external/FreeRTOS-Kernel`), never by branch.
+
+## Repository layout
+
+| Path | What is there |
 |---|---|
-| default (bus off) | LED + USB CDC + FreeRTOS boots. **Prints the RP2350 chip stepping** (see E9 below); console/`dos`/`date`/`debug`/`led`. The on-board LED runs a keepalive-vs-disk-I/O-activity machine (`led auto\|keepalive\|io\|on\|off`); `debug`'s `iolog` traces disk block ops to `/log.txt` or the console — see [`docs/firmware/`](docs/firmware/) |
-| gpio-walk | latch `/OE` `/LE` strobes, on a scope |
-| sniff | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
-| full bus | device cores: IOX + IDENT + interrupt on the real bus |
+| `src/main.c` | the one firmware entry point |
+| `src/bus/` | the core-1 bus-loop task, virtual / gpio / PIO transports, device registry, SPSC ring |
+| `src/app/` | core-0 tasks: console, commands, `dos` shell, settings, timekeeping, chip info |
+| `src/fs/`, `src/ndfs/`, `src/dbg/` | SD card and media, embedded NDFS, bus debug logger |
+| `src/hal/rp2350-card/`, `src/hal/rig-tang/` | the two bus HALs; `nd_bus_pins.h` is the pin map |
+| `boards/`, `include/` | board header, FreeRTOS config |
+| `lib/NDDeviceCore`, `lib/norskdata-ndfs` | submodules: device cores, ND filesystem library |
+| `external/` | FreeRTOS kernel (submodule), FatFs (vendored) |
+| `test/host/` | host tests for the firmware layer |
+| `hardware/kicad/` | KiCad projects, one folder per board revision (`rev1/` is current) |
+| `docs/` | the documents below; `docs/design/` keeps the Tang rig `.cst`/`.v`; `docs/hardware/` is the published board site; `docs/olimex/` the module's datasheets |
+
+## The module — Olimex RP2350-PICO2-BB48R
+
+RP2350B (Cortex-M33), all 48 GPIO exposed, 16 MB flash, 8 MB PSRAM, on-board microSD, USB-C,
+BOOT/RESET buttons. Product page:
+<https://www.olimex.com/Products/RaspberryPi/PICO/RP2350-PICO2-BB48/open-source-hardware>,
+open-source hardware: <https://github.com/OLIMEX/RP2350-PICO2-BB48>. Datasheets and the module's
+schematic and BOM are in [`docs/olimex/`](docs/olimex/). The bench board is **A2 silicon**, so
+erratum RP2350-E9 applies — see [Bus interface hardware](docs/BUS-INTERFACE-HW.md).
+
+## The board (rev1)
+
+**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — board
+front and back with every part, track and net.
+
+[![Interactive BOM of LOKI rev1](docs/hardware/loki-rev1-ibom.png)](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)
+
+Gerbers, placement file and BOM for JLCPCB:
+[`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/).
+
+## About the ND-100 bus
+
+The ND-100 bus is asynchronous: a cycle must finish within **8 µs** (the bus controller's
+timeout). The card's firmware runs FreeRTOS on both RP2350 cores; the bus loop is a task pinned to
+core 1 at top priority, and PIO handles the short windows. Interrupts are answered with IDENT cycles
+through a daisy chain; LOKI uses one PIO state machine and a mask of pending levels, with no CPLD.
+Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/ARCHITECTURE.md).
 
 ## Documentation
 
-**Firmware** (the software under `src/`): [**`docs/firmware/`**](docs/firmware/) — a
-chaptered set with its own index (architecture, bus harness, storage/DMA/cache, media
-manager, observability, console reference, testing).
-
-**Hardware** and bus protocol:
-
-| | |
+| Document | What it covers |
 |---|---|
-| [`docs/design/CONTROLLER-DESIGN.md`](docs/design/) | architecture, pin map, PIO, timing, power (5,300 lines) |
-| [`docs/design/ND-100-BUS-C-CONNECTOR.md`](docs/design/) | ND-BUS C connector: 60 signals, protocols, daisy chains |
-| [`docs/design/SCHEMATIC-CAPTURE.md`](docs/design/) | every pin, every net, verified LCSC part numbers |
-| [`docs/design/BUS-SCENARIOS.md`](docs/design/) | per-scenario bus-interface behaviour (mermaid sequence + flowchart) |
-| [`docs/olimex/`](docs/olimex/) | BB48 user manual, pinout, schematic, BOM; RP2350 + Pico 2 datasheets |
-| [`docs/design/TANG-LATCH-EMULATION.md`](docs/design/) | Tang Nano 20K bring-up rig: emulated latch layer + simPico plan, and the physical seam |
-| [`docs/design/nd120_tang20k_rig.cst` / `.v` / `-BUILD.md`](docs/design/) | Tang rig pin-lock (Gowin), top skeleton (emulated 574/245 latches; ND-120 CPU stubbed), and build notes. 32 wires: `LE_INT` on Pico GPIO3, BERROR on Tang ball 85. The Tang drives every bus input wire **inverted** (1 = line asserted, idle 0), as the card's 74LVC14A does. Wire list: nd-120 `Verilog/fpga/tang-nano-20k/rig/wiredef.json` |
-| [`src/hal/rp2350-card/nd_bus_pins.h`](src/hal/rp2350-card/nd_bus_pins.h) | the pin map, with the polarity of every pin at the top: inputs 1 = asserted, bus control outputs 0 = asserted, BD not inverted |
-| [`docs/design/PIO-BUS-ENGINE.md`](docs/design/PIO-BUS-ENGINE.md) | the PIO bus engine: IOX, IDENT, DMA and both daisy chains timed in PIO. Simulated on the host, **not run on hardware** |
-| [`docs/firmware/07-testing.md`](docs/firmware/07-testing.md) | the tests: host suite, how the PIO bus engine test works and what it does not prove (§7.7), and the first tests on hardware with the figures to compare (§7.8) |
-| [`hardware/kicad/`](hardware/kicad/README.md) | the card's KiCad projects, one folder per board revision (`rev1/` is current) |
-| [`docs/hardware/`](docs/hardware/README.md) | LOKI rev1 board documents: interactive HTML BOM ([live](https://retrocorelabs.github.io/LOKI/)), and the gerbers, placement file and bill of materials for JLCPCB |
+| [Firmware architecture](docs/ARCHITECTURE.md) | design idea, cores and tasks, CMake source sets, the bare-metal-to-FreeRTOS change and why |
+| [Bus protocol](docs/BUS-PROTOCOL.md) | ND-100 bus phases, IOX, IDENT, DMA, and the C-connector signal reference |
+| [Bus scenarios](docs/BUS-SCENARIOS.md) | what the card does in every kind of bus cycle |
+| [Bus interface hardware](docs/BUS-INTERFACE-HW.md) | glue logic, latches, drive review, DBUS bit order, IDENT and E9 decisions |
+| [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |
+| [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM, future cards |
+| [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, SMD/ECC target |
+| [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |
+| [Console reference](docs/CONSOLE-REFERENCE.md) | every console command |
+| [Testing](docs/TESTING.md) | host tests, bus harness, hardware tests, driving the board |
+| [Tang rig](docs/TANG-RIG.md) | the Tang Nano 20K bring-up rig |
+| [Facts and sources](docs/FACTS-AND-SOURCES.md) | checked facts with their proof, the bench, where outside sources live |
+| [KiCad projects](hardware/kicad/README.md) | how the KiCad folders are laid out |
 
-> All LOKI design docs and the KiCad project live in this repo. Reference material (ND manuals,
-> backplane photos, datasheets) stays in `NDInsight/SINTRAN/Devices/BusSignals/` — see
-> [`docs/EXTERNAL-SOURCES.md`](docs/EXTERNAL-SOURCES.md).
+Reference material (ND manuals, backplane photos, datasheets) lives in the NDInsight repository —
+see [Facts and sources](docs/FACTS-AND-SOURCES.md).
 
-## Open issues — do not silently resolve these
+### Related repositories
 
-1. **IDENT — RESOLVED 17-JUL-2026. No CPLD. And there is no 100 ns deadline.**
+| Repo | Role |
+|---|---|
+| [NDDeviceCore](https://github.com/RetroCoreLabs/NDDeviceCore) | portable device cores (submodule at `lib/NDDeviceCore`) |
+| [norskdata-ndfs](https://github.com/RetroCoreLabs/norskdata-ndfs) | ND filesystem library (submodule at `lib/norskdata-ndfs`) |
+| [nd-120](https://github.com/RetroCoreLabs/nd-120) | ND-120 CPU in Verilog, the Verilator gates that prove the cores, and the Tang rig gateware |
+| RetroWire | the wiring helper for the Tang rig's 33 wires |
 
-   `CONTROLLER-DESIGN.md`'s "Critical Issues" table still says *"IDENT 100 ns timing |
-   CRITICAL | Add CPLD comparator"*. **That text is stale and it is a trap** — it was
-   superseded twice and never deleted. `git log -S` on the doc proves the order (all
-   2026-04-10): `beddab3` added the CPLD position → `2b5ed6d` added the no-CPLD
-   solutions → `47f30d6` **"Reframe IDENT as a normal 8us bus cycle, not a 100ns hard
-   deadline"**. The current truth is §"IDENT Cycle Reality Check: It's Just a Bus Cycle"
-   (line 3235): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
-   bounded by the 8 us total cycle limit, and the bus is fully asynchronous."* The
-   Decision Matrix (line 3649) concludes: *"Avoid CPLD unless future flexibility is
-   required."*
+## Contributing
 
-   **Locked-in design — one PIO SM + a pending-levels mask** (supersedes the doc's
-   Solutions A/B/C/D):
-
-   ```
-   firmware updates a 4-bit mask only when pending-interrupt state changes (rare)
-   PIO SM:  mask == 0        -> pass-through enabled, never blocks, zero latency
-            /BAPR + match    -> block chain, IRQ firmware, decide within 8 µs
-            /BAPR + no match -> forward (few ns)
-   ```
-
-   A card with no interrupt pending cannot be the IDENT target, so the common case needs
-   no analysis at all. That reframes the question from "which level is it" (the doc's
-   Solution C burned 4 PIO SMs, one per level) to "do I have anything pending" — a 4-bit
-   mask and **one** SM. No CPLD, no comparator, no last-slot constraint.
-
-   It is also *more correct*, not merely faster: the apparent race between the mask
-   update and BAPR is the bus's own specified behaviour. Per
-   `nd-120/Verilog/ND-BUS-DEVICES/README.md`, *"interrupt status for IDENT freezes at
-   BAPR… A request/interrupt raised after the freeze edge waits for the next round."*
-   The mask **is** the frozen status. `ND_TAPE_400.v` samples pending identically, so
-   `make test-tape-core` will enforce the match.
-
-   Residual risk: firmware dying with a stale non-zero mask leaves the chain blocked →
-   pull-down default + watchdog. Note that pull-down is an **E9** pull-down — 4.7 kΩ,
-   see issue #3.
-2. **BD drive abstraction.** The doc drives a full 24-bit value in one `pio_sm_put`, but
-   the hardware is 8-bit latched (3 chunks via `LE_OUT_0/1/2` + `/BD_OE_BUS`). Whether
-   `BD_DRIVE_CMD` hides the chunking inside the PIO SM is **not stated**.
-3. **RP2350-E9 — CONFIRMED PRESENT. Not a risk; a measured fact.**
-
-   **The BB48R on this bench reports stepping A2** (`chip` on 17-JUL-2026: board id
-   `8C15A713EC7AED4E`, `SYSINFO_CHIP_ID revision = 2`). The board was newly bought, so
-   **"new" does not imply A3/A4 — Olimex is shipping A2 stock. Design for A2.**
-
-   E9: an RP2350 GPIO as input with a pull-down can latch at **~2.0-2.2 V** instead of 0.
-   There is **no software mitigation** — pico-sdk maintainer, closing issue #1914:
-   *"We won't be providing a software workaround… The user can use an external
-   resistor."* Fixed only in A3/A4 silicon. Documented mitigation: external pull-down
-   **≤ 8.2 kΩ**. `CONTROLLER-DESIGN.md` specifies **10 kΩ** (line 5117, "0603 4x10K
-   array") on exactly the safety-critical defaults:
-
-   | Pin | Intended safe state | On A2 with 10 kΩ |
-   |---|---|---|
-   | `/OE_DAISY_GRANT` `/OE_DAISY_IDENT` (GPIO46-47) | LOW = pass-through enabled | may latch HIGH → **daisy chain blocked**; downstream cards never see GRANT/IDENT |
-   | `BUS_DRIVE_OK` | LOW = drivers off | may latch HIGH → **bus drivers enabled before firmware boots** |
-
-   During reset these pins are high-Z inputs — precisely when the pull-down is
-   load-bearing. So `CONTROLLER-DESIGN.md`'s claim that *"even a hardware fault that
-   crashes the MCU still leaves the card in a safe state"* is **FALSE on A2 with 10 kΩ**,
-   and the second row is the bus-contention scenario the same doc rates *Critical*.
-
-   **ACTION (before schematic capture): change every pull-DOWN to 4.7 kΩ.** Pull-ups are
-   unaffected — E9 is pull-down only. Do this regardless of stepping: the BOM must not
-   depend on which silicon happened to be in stock.
-
-   (`PICO_RP2350_A2_SUPPORTED` is *not* an E9 mitigation — that's erratum E3, the
-   activity LED. A common and expensive misreading.)
-4. **The BB48R BOM is not in the Olimex repo.** `PICO2-BB48_Rev_A_BOM.csv` is the
-   **base BB48**: `U1 W25Q16` (2 MB) assembled, while `U4 W25Q128` (16 MB flash),
-   `U5 APS6404L` (8 MB PSRAM) and `R19-R23` (10 k SD pull-ups) are all `NA` — not
-   assembled. One schematic covers both variants. So `CONTROLLER-DESIGN.md`'s claim that
-   the BB48R has *"pull-ups already populated (R19-R23)"* is **unverified** — the only
-   BOM we have says otherwise. Check the actual board before relying on it for SD.
+Issues and pull requests are welcome. Rules for work in this repository are in `CLAUDE.md`
+(device cores stay free of pico-sdk and FreeRTOS; no bus pin or default is changed without saying so).
 
 ## Licence
 
