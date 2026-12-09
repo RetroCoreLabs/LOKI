@@ -1,4 +1,4 @@
-# 6. Console reference
+# Console reference
 
 The console is a polled USB-CDC line editor (`src/app/console.c`, a core-0 FreeRTOS
 task). Commands are dispatched against the **active table**; sub-shells (`dos`,
