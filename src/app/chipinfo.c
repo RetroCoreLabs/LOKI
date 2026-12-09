@@ -5,13 +5,14 @@
 ** decodes the RP2350-E9 erratum status from the stepping.               **
 **                                                                       **
 ** WHY THIS EXISTS: the card's fail-safe defaults are pull-DOWN          **
-** resistors (the /OE_DAISY_* pass-through and the master BUS_DRIVE_OK   **
-** enable - old controller design, now docs/BUS-INTERFACE-HW.md).        **
+** resistors (the /OE_DAISY_* pass-through and the output latch strobes  **
+** - docs/BUS-INTERFACE-HW.md).                                          **
 ** RP2350-E9 makes                                                       **
 ** a GPIO input with a pull-down latch at ~2.0-2.2 V instead of 0 V, so  **
 ** on affected silicon those defaults may NOT hold - the daisy chain     **
-** could stay blocked, or bus drivers could enable before firmware is    **
-** ready. There is no software mitigation (pico-sdk issue #1914, closed:  **
+** could stay blocked, or a latch could load before firmware is ready.   **
+** LOKI rev1 uses 4.7k for every such pull-down, which E9 needs.         **
+** There is no software mitigation (pico-sdk issue #1914, closed:        **
 ** "We won't be providing a software workaround in the SDK as it isn't   **
 ** clear what you'd do. The user can use an external resistor.").        **
 ** Fixed in A3/A4 silicon. So: read the stepping and SAY SO, rather than **
@@ -84,9 +85,9 @@ static const char *stepping_name(uint8_t rev)
 /*
  * E9 is fixed in silicon from A3 onward (A3 carried the hardware fix; A4
  * added bootrom refinements on top of the same fix). Anything at or below A2
- * is affected and needs external pull-downs <= 8.2 kohm - note the card's
- * design currently specified 10 kohm (old controller design,
- * "0603 4x10K array"), which is TOO WEAK to mitigate it.
+ * is affected and needs external pull-downs <= 8.2 kohm. The old controller
+ * design had 10 kohm ("0603 4x10K array"), which is TOO WEAK; LOKI rev1 uses
+ * 4.7 kohm (checked in the rev1 netlist).
  */
 static bool e9_affected(uint8_t rev)
 {
@@ -117,7 +118,7 @@ void chipinfo_print(void)
                stepping_name(rev));
         printf("         pull-down can latch at ~2.0-2.2V instead of 0V.\r\n");
         printf("         No software fix exists. The card's fail-safe\r\n");
-        printf("         pull-downs MUST be <= 8.2k (design says 10k = too weak).\r\n");
+        printf("         pull-downs MUST be <= 8.2k (LOKI rev1 uses 4.7k).\r\n");
     }
     else
     {

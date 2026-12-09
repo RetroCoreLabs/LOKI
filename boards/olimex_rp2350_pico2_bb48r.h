@@ -86,8 +86,8 @@
  *   GPIO11 SPI1_TX    / SD_CMD  (MOSI)
  *   GPIO24 SPI1_RX    / SD_DAT0 (MISO)
  *
- * CAUTION: docs/STORAGE-AND-MEDIA.md ("SD Card Support") claims 10k pull-ups R19-R23 are "already
- * populated" on the BB48R. The only BOM published says NA (not assembled)
+ * CAUTION: docs/STORAGE-AND-MEDIA.md ("SD Card Support") claims 10k pull-ups
+ * R19-R23 are "already populated" on the BB48R. The only BOM published says NA (not assembled)
  * - but that BOM is the non-R variant, so this is UNVERIFIED either way.
  * Check the actual board before relying on internal-pull-free SD operation.
  */
@@ -131,10 +131,11 @@
  * No software workaround exists - pico-sdk issue #1914 was closed with "We
  * won't be providing a software workaround in the SDK as it isn't clear what
  * you'd do. The user can use an external resistor." Fixed only in A3/A4.
- * Mitigation: external pull-downs <= 8.2k. The card design currently
- * specified 10k (old controller design, "0603 4x10K array") on the /OE_DAISY_* and
- * BUS_DRIVE_OK fail-safe defaults - too weak. Change them to 4.7k before
- * schematic capture. Pull-UPS are unaffected; E9 is pull-down only.
+ * Mitigation: external pull-downs <= 8.2k. The old controller design had 10k
+ * on the fail-safe pull-downs - too weak. DONE in LOKI rev1: every pull-down on
+ * an RP2350 safety line is 4.7k (R1/R2 /OE_DAISY_*, R4-R6 LE_OUT_0..2, R10
+ * LE_INT; checked in the rev1 netlist). Pull-UPS are unaffected; E9 is
+ * pull-down only.
  *
  * PICO_RP2350_A2_SUPPORTED below is NOT the E9 mitigation - it gates the
  * bootrom workaround for erratum E3 (the activity-LED bug in

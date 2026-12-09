@@ -102,7 +102,7 @@ uint32_t nd_busloop_core1_stack_free_words(void)
 static volatile uint32_t g_core1_hb = 0;
 static volatile uint32_t g_core1_sampled = 0;   /* cycles core 1 pulled from inject queue */
 
-/* WEDGE LOCATOR. Core 1 writes a stage code at each point in its loop; core 0
+/* HANG LOCATOR. Core 1 writes a stage code at each point in its loop; core 0
  * reads it (info) when the heartbeat freezes to see WHERE core 1 died. Coarse
  * stages here; nd_devices_tick() has its own finer sub-stage (dev index). */
 static volatile uint32_t g_core1_stage = 0;
@@ -116,7 +116,7 @@ static volatile uint32_t g_guard_trip_stage = 0;
 
 /* Runtime toggle (default ON). The per-iteration nd_devices_check_integrity()
  * call below is what historically MASKED the task-#4 race: its slowdown made the
- * corruption not manifest as a wedge. With the DWT write-watchpoint now doing
+ * corruption not manifest as a hang. With the DWT write-watchpoint now doing
  * the real detection (nd_watchpoint.c), turn this OFF ("guard off") to restore
  * the fast timing so the race reappears and the watchpoint can catch the WRITE.
  *
@@ -124,7 +124,7 @@ static volatile uint32_t g_guard_trip_stage = 0;
  * millions of on-board `stress` iterations - believed resolved by the SMP-task
  * pivot (see the CORRUPTION GUARD note in nd_devices.c). This stays as a cheap
  * regression tripwire; it is not an active hunt.
- * Turning it off also stops core 1 parking on a trip, so core 1 may wedge on the
+ * Turning it off also stops core 1 parking on a trip, so core 1 may hang on the
  * corrupt pointer AFTER the watchpoint has already latched the culprit PC - by
  * which point core 0 can still print it via `info`. */
 static volatile int g_guard_enabled = 1;
@@ -218,7 +218,7 @@ static void busloop_task(void *pv)
         GUARD_AT(10);
         if (g_guard_trip_stage != 0)
         {
-            C1_STAGE(99);            /* corruption detected - parked, not wedged */
+            C1_STAGE(99);            /* corruption detected - parked, not hung */
             g_core1_hb++;
             tight_loop_contents();
             continue;

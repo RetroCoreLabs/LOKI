@@ -1,10 +1,11 @@
 /**************************************************************************
 ** ND-100 CONTROLLER CARD - GPIO PIN MAP (RP2350B / Olimex BB48R)         **
 **                                                                        **
-** TRANSCRIBED VERBATIM from docs/HARDWARE.md "Complete                  **
-** Pin Allocation" (the DEFINITIVE pin map, section ~line 191) + "Pin     **
-** Allocation (locked in)" (~line 4344). Every number here is the doc's;  **
-** if the doc and this header ever disagree, the DOC wins - fix this file.**
+** First transcribed from the old controller design's "Complete Pin      **
+** Allocation" and "Pin Allocation Summary" (now in docs/HARDWARE.md),   **
+** then kept in step with the LOKI rev1 schematic. This header is the    **
+** firmware's pin authority; where an old doc disagrees, check the rev1  **
+** schematic and fix whichever is wrong.                                 **
 **                                                                        **
 ** STATUS: UNVALIDATED ON HARDWARE. No pin is wired yet (Phase E). These  **
 ** are the intended assignments for the PCB / Tang-20K rig, captured so    **
@@ -276,7 +277,7 @@
 /* ---- Bus control outputs ------------------------------------------------- *
  * GPIO -> 74LVC14 (U12, inverting) -> gate of an N-MOSFET (Q1-Q5, DMG1012T,
  * open drain onto the bus, ~0.5 ohm). Polarity is unchanged from the old
- * 74LVC07 path: GPIO LOW = line asserted (pulled low), GPIO HIGH / 10k
+ * 74LVC07 buffer design: GPIO LOW = line asserted (pulled low), GPIO HIGH / 10k
  * pull-up during boot = released. The MOSFETs release in ~40 ns (typical),
  * slower than the old buffer; ND gives no release-time limit. On an IOX
  * read, have BD valid >= 40 ns before asserting BDRY (ND-120 PAL note). */

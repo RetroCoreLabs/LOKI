@@ -76,7 +76,7 @@ typedef struct
 static dev_entry g_devs[ND_MAX_DEVICES];
 static int       g_dev_count = 0;
 
-/* WEDGE LOCATOR sub-stage for nd_devices_tick(): which step core 1 is in.
+/* HANG LOCATOR sub-stage for nd_devices_tick(): which step core 1 is in.
  * Read via nd_devices_tick_stage() when the heartbeat freezes. Encoded:
  *   1000+i = ticking device i's vtable       1100 = paper char queue tick
  *   1200   = terminal char queue tick        1300 = DMA drain loop
@@ -103,7 +103,7 @@ uint32_t nd_devices_tick_stage(void)
  * watchpoint below costs nothing and latches a future writer's PC for free) -
  * it is no longer an active hunt. Do not "clean it up" without re-reading that.
  *
- * The bus loop wedged faulting on a corrupted g_devs[].dev->vt (bare-metal)
+ * The bus loop hung, faulting on a corrupted g_devs[].dev->vt (bare-metal)
  * and a corrupted g_dma_engine (SMP). Those pointers are INVARIANT after init,
  * so we snapshot them and re-verify every loop stage. On the FIRST mismatch we
  * LATCH what/expected/got and stop - the loop then skips dispatch/tick so the
@@ -257,7 +257,7 @@ static void guard_capture(void)
  *   2000+i = g_devs[i].dev->vt pointer changed
  *   3000   = g_dma_engine.hal changed
  *   4000   = a sentinel word changed
- * Latches the first failure (expect/got/idx) so it survives the wedge. */
+ * Latches the first failure (expect/got/idx) so it survives the hang. */
 uint32_t nd_devices_check_integrity(void)
 {
     int i;
@@ -408,7 +408,7 @@ void nd_devices_init(void)
     /* Snapshot invariants for the corruption guard - AFTER all devices exist. */
     guard_capture();
 
-    /* Task #4: self-hosted DWT write-watchpoints. The wedge is a bad vtable CALL
+    /* Task #4: self-hosted DWT write-watchpoints. The hang is a bad vtable CALL
      * while ticking device 0 (dev-substage 1000), so watch BOTH words that make
      * that call fault: comp0 = the vtable pointer field (g_devs[0].dev->vt), and
      * comp1 = the device-pointer array slot (g_devs[0].dev). Self-test FIRST so a
@@ -424,7 +424,7 @@ void nd_devices_init(void)
  *
  * RE-TARGETED 2026-07-19: the earlier targets (device 0's vtable field + array
  * slot) proved SILENT under the repeated-floppytest race and the guard confirms
- * those pointers stay intact - so the wedge is NOT a device-pointer clobber. The
+ * those pointers stay intact - so the hang is NOT a device-pointer clobber. The
  * race is in the FLOPPY DMA path (core 0's dbg_floppytest builds a command block
  * in nd_ndmem while core 1's DMA engine walks it). A hang there most plausibly
  * comes from a corrupt DMA-FIFO linkage, so watch the engine's private FIFO

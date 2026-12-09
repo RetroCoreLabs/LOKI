@@ -3,7 +3,7 @@
 **                                                                        **
 ** Implements the SAME sample()/drive() seam as nd_bus_virtual, but over   **
 ** the physical ND-100 bus via the RP2350 GPIO + the 74LVC574 latch /      **
-** 74LVT245 driver front-end (see docs/BUS-INTERFACE-HW.md and           **
+** 74LVT16245B driver front-end (see docs/BUS-INTERFACE-HW.md and        **
 ** nd_bus_pins.h). Nothing ABOVE the seam (nd_devices dispatch, the device  **
 ** cores) changes - only which transport the bus loop is handed.           **
 **                                                                        **
@@ -61,8 +61,8 @@ void nd_bus_gpio_poll(const nd_bus_slave_dev *dev);
 /* ---- interrupt lines (called from the bus loop when int state changes) ---- *
  * LATCHED, not per-GPIO: the backend keeps a 4-bit mask (bit n = level 10+n),
  * writes it onto DBUS and pulses LE_INT into the 4th 74LVC574; the latch drives
- * BINT10..13 through 74LVC06 inverting open-drain buffers (assert = bus line
- * pulled low; release = buffer floats, bus pull-up wins). Levels outside 10..13
+ * BINT10..13 through the N-MOSFETs Q6-Q9, open drain (assert = bus line
+ * pulled low; release = MOSFET off, bus pull-up wins). Levels outside 10..13
  * are ignored.
  *
  * This only RECORDS the wish; nd_bus_gpio_poll() puts it on the bus:

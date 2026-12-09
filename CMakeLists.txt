@@ -68,7 +68,8 @@ pico_sdk_init()
 # --- HAL selection ----------------------------------------------------------
 # CMake picks the HAL SOURCE; there is no #ifdef choosing between them.
 #
-# Two .c files implementing ONE header (nd_bus_if.h) is not duplication - it is
+# Two .c files implementing ONE interface (ndm_bus_hal_init; the shared header,
+# planned as nd_bus_if.h, does not exist yet) is not duplication - it is
 # the opposite. The interface is shared; the implementations differ because the
 # HARDWARE differs. #ifdef'ing both into one file means the unbuilt path is
 # never compiled, so it rots silently and nobody notices until they need it.
@@ -410,7 +411,7 @@ target_compile_definitions(ndmodule_core PUBLIC
 target_link_libraries(ndmodule_core PUBLIC
     pico_stdlib
     pico_stdio_usb        # iolog console echo: tud_cdc_* CDC-ready gate + stdio_usb_connected
-    pico_multicore        # core 1 runs the bus loop bare-metal
+    pico_multicore        # multicore support (core 1 runs the pinned bus-loop task)
     pico_unique_id        # board id in `chip`
     pico_aon_timer        # wall clock (POWMAN AON timer) for log timestamps
     hardware_clocks
@@ -443,7 +444,7 @@ pico_enable_stdio_uart(ndmodule 0)
 # reading (a burst reader, or a human scrolling), each printf stalls up to that
 # long before discarding - and while the console task is stalled in printf it
 # stops servicing USB input, which deadlocks the CDC (a big `dump`/`mem` output
-# could wedge the console). 100 ms is ample for any real terminal to drain, but
+# could hang the console). 100 ms is ample for any real terminal to drain, but
 # short enough that an absent reader can never hang the console.
 target_compile_definitions(ndmodule PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=100000)
 

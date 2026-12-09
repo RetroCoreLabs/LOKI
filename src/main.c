@@ -119,8 +119,8 @@ int main(void)
     watchdog_hw->scratch[0] = 0;
 
     /* Core 1 is deliberately NOT started here. It belongs to the core-1 bus
-     * task (nd_busloop_start, called later) from t03_sniff onward; rung 1 leaves
-     * it parked so there is no chance of a half-initialised HAL touching a bus
+     * task (nd_busloop_start, called later), started only when a bus stage is
+     * built in; until then it stays parked so there is no chance of a half-initialised HAL touching a bus
      * pin. */
 
     initialize_console_task();

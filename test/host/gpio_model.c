@@ -335,7 +335,7 @@ int gm_int_outputs_enabled(void)
 
 uint8_t gm_int_bus(void)
 {
-    /* /OE_INT HIGH -> latch Hi-Z -> 10k pull-downs -> 74LVC06 off -> released. */
+    /* /OE_INT HIGH -> latch Hi-Z -> 10k pull-downs -> MOSFETs Q6-Q9 off -> released. */
     return int_oe_active() ? (uint8_t)(int_latch_ & 0x0F) : 0u;
 }
 

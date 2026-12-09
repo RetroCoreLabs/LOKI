@@ -5,19 +5,16 @@
 ** Armv8-M block near the bottom is NEW and REQUIRED - RC422Dev has none  **
 ** of it because M0+ does not need it.                                    **
 **                                                                       **
-** THE LOAD-BEARING SETTING IS configNUMBER_OF_CORES = 1.                 **
-** FreeRTOS owns core 0 ONLY. Core 1 is launched bare-metal via           **
-** multicore_launch_core1() and runs the ND bus loop with no kernel on it.**
-** Both physical cores are used; the scheduler just does not own core 1.  **
-**                                                                        **
-** Why: the old controller design rates the IDENT decision window at 100 **
-** ns                                                                    **
-** and the PIO trigger read at ~7 ns. FreeRTOS scheduling latency is      **
-** microseconds - three orders of magnitude too slow. Even a max-priority **
-** task pinned with configUSE_CORE_AFFINITY still takes the tick ISR on   **
-** its core, so IDENT would be lost intermittently to a timer interrupt.  **
-** configNUMBER_OF_CORES=1 is officially supported and shipped as         **
-** pico-examples/freertos/hello_freertos_one_core.                        **
+** THE LOAD-BEARING SETTING IS configNUMBER_OF_CORES = 2 (SMP).          **
+** The ND bus loop is a FreeRTOS task PINNED to core 1 at top priority   **
+** (xTaskCreateAffinitySet in nd_busloop.c); everything else runs on     **
+** core 0. See the SMP block below for why this is safe.                 **
+**                                                                       **
+** History: until the 2026-07-19 pivot this was configNUMBER_OF_CORES =  **
+** 1 with core 1 launched bare-metal via multicore_launch_core1(). That  **
+** was chosen because the 100 ns IDENT window and the ~7 ns PIO trigger  **
+** read looked like CPU deadlines. They are not: PIO owns those windows, **
+** the CPU only meets the ~8 us bus cycle, and a pinned task does that.  **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -62,7 +59,7 @@
 #define configSUPPORT_STATIC_ALLOCATION         0
 #define configTOTAL_HEAP_SIZE                   (64 * 1024)
 
-/* Hooks + debug. Keep the stack check on: this board has a bare-metal core 1
+/* Hooks + debug. Keep the stack check on: this board has a core-1 bus task
  * and a console task, and a silent stack overflow here looks like a bus bug. */
 #define configUSE_IDLE_HOOK                     0
 /* SMP (cores>1) REQUIRES this: the passive idle hook runs on the idle task of

@@ -152,13 +152,13 @@ void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out)
 /* --- interrupt lines: LATCHED via LE_INT, gated by /OE_INT -------------- *
  * The 4 BINT levels are not dedicated GPIO. We keep the mask here (bit n = level
  * 10+n asserted), write it onto DBUS and pulse LE_INT to capture it into the 4th
- * 74LVC574 (U16); that latch drives BINT10..13 through the 74LVC06 inverting
- * open-drain buffers (U13): Qn = 1 -> BINT(10+n) pulled LOW = asserted. See the
+ * 74LVC574 (U16); that latch drives BINT10..13 through the N-MOSFETs Q6-Q9
+ * (DMG1012T, open drain): Qn = 1 -> BINT(10+n) pulled LOW = asserted. See the
  * DBUS interrupt/config-latch byte in docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md) sec 2a.
  *
  * /OE_INT (NDB_PIN_OE_INT, GPIO40) gates the latch OUTPUTS. A 74LVC574 powers
  * up with undefined contents, so the board holds /OE_INT HIGH (10k pull-up R11)
- * -> outputs Hi-Z -> 10k pull-downs (R17-R20) -> 74LVC06 off -> every BINT line
+ * -> outputs Hi-Z -> 10k pull-downs (R17-R20) -> MOSFETs off -> every BINT line
  * released. Init therefore flushes mask 0 FIRST and only then enables the
  * outputs. See docs/HARDWARE.md DESIGN UPDATE banner (2026-11-28).
  *
@@ -379,7 +379,8 @@ static void __not_in_flash_func(grant_chain_apply)(bool want_block)
 }
 
 /* Drive an active-low control line: level==true releases (HIGH), false asserts
- * (LOW). The bus outputs are open-drain via 74LVC07, so HIGH = float = released.
+ * (LOW). The bus outputs are open drain (74LVC14A U12 -> N-MOSFETs Q1-Q5), so
+ * HIGH = float = released.
  * These are WIRED-OR lines (BAPR/BDRY/BINPUT/BDAP/BREQ) - we may NEVER actively
  * drive them HIGH, only release; see the wired-OR banner in nd_bus_pins.h. The
  * poll below only calls this while the arbiter says we own the bus. */

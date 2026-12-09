@@ -29,7 +29,7 @@ uint32_t nd_busloop_core1_heartbeat(void);
 /** Count of cycles core 1 has pulled from the inject queue (diagnostic). */
 uint32_t nd_busloop_core1_sampled(void);
 
-/** Coarse stage code of the core-1 loop (wedge locator). See nd_busloop.c. */
+/** Coarse stage code of the core-1 loop (hang locator). See nd_busloop.c. */
 uint32_t nd_busloop_core1_stage(void);
 
 /** Longest time between two polls of the real bus so far, in microseconds

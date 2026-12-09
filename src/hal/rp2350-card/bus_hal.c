@@ -1,9 +1,12 @@
 /**************************************************************************
 ** BUS HAL - the real PCB                                                **
 **                                                                       **
-** Implements the seam (NDDeviceCore's nd_bus_if.h) on the actual        **
-** controller card: PIO + 74LVC574 latches + 74LVC245/07/14/125 level    **
-** shifters + the DIN 41612 C connector into a real ND-100 backplane.    **
+** The board-init half of the bus HAL for the real controller card       **
+** (LOKI rev1): PIO + 74LVC574A latches + 74LVT16245B BD drivers +       **
+** 74LVC14A receivers/gate drivers + DMG1012T open-drain MOSFETs +       **
+** 74AHCT125 daisy pass-through + the C connector into an ND-100         **
+** backplane. The real-pin bus work lives in src/bus/nd_bus_gpio.c and   **
+** src/bus/nd_bus_pio.c (CMake options NDM_ENABLE_BUSGPIO/NDM_BUS_PIO).  **
 **                                                                       **
 ** This file is selected by CMake (-DNDM_HAL=card). Its sibling          **
 ** src/hal/rig-tang/bus_hal.c implements the SAME header for the Tang    **
@@ -12,17 +15,14 @@
 ** behind #ifdef in one file would mean the unbuilt path never compiles, **
 ** so it would rot unnoticed.                                            **
 **                                                                       **
-** STATUS: SKELETON. Nothing here drives a bus pin yet, and it must not  **
-** until t03_sniff has proven capture with all drivers disabled -        **
-** docs/ARCHITECTURE.md rates bus contention *Critical*.                 **
+** STATUS: SKELETON. ndm_bus_hal_init() is empty and has no caller.      **
+** Nothing may drive a bus pin until capture is proven with all drivers  **
+** disabled - docs/ARCHITECTURE.md rates bus contention *Critical*.      **
 **                                                                       **
-** Blocked on two design questions that are NOT settled (see the repo    **
-** README "Open issues"):                                                **
-**   1. IDENT 100 ns window - CPLD (ATF1502) vs last-card-in-chain. The  **
-**      design doc argues both; which is current is unknown.             **
-**   2. BD drive abstraction - whether BD_DRIVE_CMD hides the 3-chunk    **
-**      latch sequencing inside the PIO SM is not stated anywhere.       **
-** Do not guess either one into existence here.                          **
+** The two design questions this file used to wait on are settled (see   **
+** docs/BUS-INTERFACE-HW.md): IDENT needs no CPLD (one PIO state machine **
+** plus a pending-levels mask), and the 3-chunk BD latch sequencing is   **
+** done inside the PIO program (src/bus/nd_bus_engine.pio).              **
 **                                                                       **
 ** Ronny Hansen                                                          **
 ***************************************************************************/

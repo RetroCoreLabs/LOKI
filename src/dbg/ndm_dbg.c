@@ -1854,7 +1854,7 @@ static void dbg_floppytest(const char *args)
  * overlap the race needs, which console-spaced commands (ms apart) cannot hit
  * because an SRAM DMA drains in us. Run `guard off` first so the DWT watchpoint
  * on g_dma_engine._head/_tail can latch the writer's PC; check `info` after for a
- * GUARD trip, a WATCHPT hit, or a frozen CORE1 heartbeat (a wedge). Default 1e5
+ * GUARD trip, a WATCHPT hit, or a frozen CORE1 heartbeat (a hang). Default 1e5
  * iterations (seconds); repeat for a longer soak. */
 static void dbg_stress(const char *args)
 {
@@ -1899,7 +1899,7 @@ static void dbg_stress(const char *args)
     }
 
     printf("stress: done (%lu iterations). Now run 'exit' then 'info' - check\r\n"
-           "  GUARD / WATCHPT / CORE1 heartbeat for a trip or wedge.\r\n",
+           "  GUARD / WATCHPT / CORE1 heartbeat for a trip or hang.\r\n",
            (unsigned long)iters);
 }
 

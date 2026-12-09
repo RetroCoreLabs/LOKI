@@ -3,7 +3,8 @@
 **                                                                          **
 ** Task #4: something writes a corrupt value into a device pointer          **
 ** (g_devs[i].dev / g_devs[i].dev->vt) or g_dma_engine.hal under DMA bursts, **
-** and core 1 wedges when it next dereferences it. With NO SWD probe wired   **
+** and core 1 hangs when it next dereferences it. With NO SWD probe      **
+** wired                                                                 **
 ** we use the Cortex-M33's own Data Watchpoint & Trace (DWT) unit: a         **
 ** comparator matches a STORE to a watched word and, via DEMCR.MON_EN (which **
 ** routes the watchpoint debug event to the DebugMonitor exception when no   **
@@ -12,7 +13,8 @@
 **                                                                          **
 ** We drive up to ND_WP_MAX comparators so both candidate targets can be     **
 ** watched at once (the array slot g_devs[0].dev AND the vtable field        **
-** g_devs[0].dev->vt) - the wedge is a bad vtable CALL, which faults whether **
+** g_devs[0].dev->vt) - the hang is a bad vtable CALL, which faults      **
+** whether                                                               **
 ** the dev pointer or the vt pointer was clobbered.                          **
 **                                                                          **
 ** Register spec VERIFIED against the ARMv8-M ARM (DDI0553A.l):             **
