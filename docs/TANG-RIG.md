@@ -31,7 +31,7 @@ read from the tree are cited.
 
 The `card` firmware (the real product) never drives the ND bus directly. It drives
 the **board glue** — three 74LVC574 input latches, three 74LVC574 output latches,
-the 74LVT245 drivers, 74LVC125 daisy buffers, 74LVC07 open-drain gates — over an
+the two 74LVT16245B BD drivers, the 74AHCT125 daisy buffer, the MOSFET open-drain drivers — over an
 **8-bit shared DBUS** plus latch/enable control lines. The 24-bit ND bus only
 exists on the *far* side of that glue. See the definitive pin map
 [`src/hal/rp2350-card/nd_bus_pins.h`](../src/hal/rp2350-card/nd_bus_pins.h) and
@@ -109,11 +109,11 @@ that is **electrically the PCB glue**. Two faces:
 | `DBUS[7:0]` (GPIO12-19) | shared 8-bit latch bus | bidirectional; source depends on OE/LE below |
 | `/OE_IN_0..2` (GPIO26-28) | 3× 74LVC574 input latch /OE | gate one 8-bit slice of the *captured* 24-bit bus onto DBUS |
 | `LE_OUT_0..2` (GPIO29-31) | 3× 74LVC574 output latch LE | latch DBUS into one 8-bit slice of the outbound 24-bit word (edge polarity is **TODO(hw)** — see Phase E open Q2) |
-| `/BD_OE_BUS` (GPIO32) | 74LVT245 master OE | when asserted, drive the latched 24-bit word onto the ND bus |
+| `/BD_OE_BUS` (GPIO32) | 74LVT16245B (U4, U5) OE | when asserted, drive the latched 24-bit word onto the ND bus |
 | trigger sniffs `/BAPR /BIOXE /BDAP /BDRY` (GPIO20-23) | 74LVC14 buffers | present the (active-low) bus triggers to the Pico's atomic 12-bit read window |
 | slow sniffs `BMEM/BINACK/BMCL/BINPUT/INGRANT/INIDENT` (GPIO33-38) | direct buffers | mirror the corresponding ND bus lines |
-| INT drives `BINT10-13`, control `BAPR/BDRY/BINPUT/BDAP/BREQ_OUT` | 74LVC07 open-drain | drive-low-to-assert onto the ND bus |
-| daisy `/OE_DAISY_GRANT//IDENT` (GPIO46-47) | 74LVC125 | pass-through when LOW; break the chain when HIGH |
+| INT drives `BINT10-13`, control `BAPR/BDRY/BINPUT/BDAP/BREQ_OUT` | MOSFETs Q1–Q9 (control through the U12 inverter, BINT from the U16 latch) | drive-low-to-assert onto the ND bus |
+| daisy `/OE_DAISY_GRANT//IDENT` (GPIO46-47) | 74AHCT125 (U14) | pass-through when LOW; break the chain when HIGH |
 
 **ND-bus face** — the 24-bit `BD[23:0]` + the ND-100 control lines, wired to the
 existing CPU/bus RTL exactly where the real card's connector would attach.
@@ -316,7 +316,7 @@ it if one binary must switch backends at runtime — it must not.
    `(gpio_get_all() >> 12) & 0xFF`. The model's `get_all` must place each pin at its
    real bit position, not return a packed byte.
 3. **Open-drain INT/control.** `gpio_put(pin,1)` = released/high-Z, `0` = asserted.
-   The model treats HIGH as float (pull-up), not a driven 1 — matches 74LVC07.
+   The model treats HIGH as float (pull-up), not a driven 1 — matches the card's open-drain MOSFET drivers.
 4. **`busy_wait_us` is the only time source.** In sim it advances the RTL clock; in
    the host model it is a no-op. The bit-bang settle waits therefore double as the
    sim's clock-step points — the DPI/clock-ratio question (§8 open item 2) lives here.

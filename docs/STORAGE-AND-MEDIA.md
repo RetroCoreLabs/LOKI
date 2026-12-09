@@ -1005,7 +1005,7 @@ For SMD disk and HDLC emulation, the controller acts as a DMA master, performing
 
 The controller's PIO state machine (SM3) drives the bus for DMA:
 
-1. Assert /BREQ (open-drain via 74LVC07)
+1. Assert /BREQ (open drain: GPIO45 → U12 → MOSFET Q5)
 2. Wait for /INGRANT to arrive (with own BREQ active at /BMEM leading edge)
 3. Capture INGRANT (do not pass to OUTGRANT)
 4. Drive memory address on BD 0-23 + /BAPR

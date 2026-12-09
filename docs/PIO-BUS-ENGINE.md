@@ -869,9 +869,10 @@ race is the specified behaviour, by construction.
 
 ### Safety (E9 / A2 silicon — already in the skill)
 
-- Fail-safe pull-**downs** (`/OE_DAISY_*`, `BUS_DRIVE_OK`) must be **4.7 kΩ, not
-  10 kΩ**, or A2's E9 latch-up leaves the bus drivers/daisy in the wrong state
-  at reset. `nd_bus_gpio_init()` sets safe states in firmware, but firmware runs
+- Fail-safe pull-**downs** (`OE_DAISY_*_n`, `LE_OUT_0..2`, `LE_INT`) must be **4.7 kΩ, not
+  10 kΩ**, or A2's E9 latch-up leaves the daisy chain or the latches in the wrong state
+  at reset; rev1 has them all at 4.7 kΩ. The BD drivers are held off by a pull-**up** (R3 on
+  `BD_OE_BUS_n`), which E9 does not affect. `nd_bus_gpio_init()` sets safe states in firmware, but firmware runs
   *after* reset — the resistors are the reset-time guarantee.
 - `nd_bus_gpio_init()` powers up with all drivers OFF (`/BD_OE_BUS` HIGH), all
   interrupts released, daisy pass-through ENABLED, latches inactive.

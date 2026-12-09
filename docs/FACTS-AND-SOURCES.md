@@ -188,6 +188,6 @@ handoff addressed to this repo before re-deriving anything.
 - [NDInsight `Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md`](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md) - NORD-100 I/O System reference manual (PDF copy in this repo: [`design/ND-100-IO-ND-06.016.01_NORD-100_Input_Output_System_1980.pdf`](design/ND-100-IO-ND-06.016.01_NORD-100_Input_Output_System_1980.pdf))
 - [olimex/RP2350-PICO2-BB48-user-manual.pdf](olimex/RP2350-PICO2-BB48-user-manual.pdf) - Olimex BB48R user manual
 - [olimex/RP-008373-DS-2-rp2350-datasheet.pdf](olimex/RP-008373-DS-2-rp2350-datasheet.pdf) - RP2350 datasheet
-- 74LVC574, 74LVT245, 74LVC07, 74LVC14, 74LVC125 datasheets
+- Datasheets of the rev1 parts (74LVC574A, 74LVT16245B, 74LVC14A, DMG1012T, 74AHCT125, USBLC6-2SC6, SS34, SMBJ5.0A, 74LVC1G86), each named with its revision in [HARDWARE.md](HARDWARE.md), chips §1–11
 
 ---
