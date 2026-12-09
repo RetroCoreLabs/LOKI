@@ -3,7 +3,7 @@
 **                                                                        **
 ** The bus loop talks to the outside world through THIS, never through    **
 ** GPIO directly. Two backends implement it (see docs/design/             **
-** TESTING.md (was VIRTUAL-BUS-HARNESS.md)):                                               **
+** TESTING.md (was VIRTUAL-BUS-HARNESS.md)):                             **
 **                                                                        **
 **   virtual (nd_bus_virtual.c) - sample() pops an injected cycle from the **
 **       console reverse channel; drive() folds the response into the      **
@@ -60,7 +60,7 @@ typedef struct
 
 /** The transport a bus loop drives.
  *
- * TIMING [core-1 requirement, see docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md) §6a]: the
+ * TIMING [core-1 requirement, see docs/ARCHITECTURE.md, SRAM placement]: the
  * gpio backend's sample()/drive() run every bus cycle on the core-1 bus task
  * (pinned, high-priority, never blocks), so they MUST be placed in SRAM - define them with
  * `__time_critical_func(name)` (or `__not_in_flash_func`) so they never stall on

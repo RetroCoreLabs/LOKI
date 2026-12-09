@@ -5,7 +5,8 @@
 ** signals. This test proves the composition: it derives the arbiter's      **
 ** inputs from the actual nd_bus_slave / nd_bus_master state (the same       **
 ** derivation the core-1 loop will use - increment 2 of                     **
-** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)) and checks the safety invariant across   **
+** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)) and checks the       **
+** safety invariant across                                               **
 ** a real IOX read with a DMA pending, a real granted DMA word, and a slave **
 ** cycle intruding mid-DMA.                                                 **
 ***************************************************************************/

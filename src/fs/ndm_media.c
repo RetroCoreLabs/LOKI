@@ -1,6 +1,6 @@
 /**************************************************************************
 ** MEDIA / IMAGE MANAGER - see ndm_media.h and                           **
-** docs/STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md).                                          **
+** docs/STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md).                     **
 **                                                                        **
 ** State is a [controller][unit] table; each open image keeps its FIL open **
 ** (block IO is a seek + read, not an open per request) and holds one       **

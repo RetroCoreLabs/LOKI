@@ -1,7 +1,7 @@
 /**************************************************************************
 ** SD CARD over SPI1 - Olimex RP2350-PICO2-BB48R                          **
 **                                                                        **
-** Pins from HARDWARE.md (was CONTROLLER-DESIGN.md)'s verified pin-reservation table, and    **
+** Pins from the verified pin-reservation table (docs/HARDWARE.md), and  **
 ** cross-checked against Olimex's schematic:                              **
 **   GPIO9  SPI1_CSn  SD CS                                               **
 **   GPIO10 SPI1_SCK  SD_CLK                                              **

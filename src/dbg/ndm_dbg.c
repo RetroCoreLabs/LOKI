@@ -1,6 +1,6 @@
 /**************************************************************************
 ** BUS DEBUG LOGGER - implementation. See ndm_dbg.h and                    **
-** docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md).                                        **
+** docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md).                      **
 **                                                                        **
 ** This whole TU is compiled only when NDM_ENABLE_DEBUG (CMake gates the   **
 ** source). The header still defines NDM_DBG_EMIT as a no-op when the      **
@@ -222,7 +222,7 @@ static const char *MSG_NAMES[] = {
  * CONTRACT the future bus loop fills (NDM_MSG_PIN_CHANGE payload: state in the
  * low 16 bits, changed-mask in the high 16). A set bit = signal ASSERTED,
  * abstracting the real active-low electrical level. Names are the ND-100 bus
- * signal names (ND-06.026 bus spec / HARDWARE.md (was CONTROLLER-DESIGN.md)). Keep PIN_NAMES in
+ * signal names (ND-06.026 bus spec / docs/HARDWARE.md). Keep PIN_NAMES in
  * lockstep with this enum. */
 enum
 {

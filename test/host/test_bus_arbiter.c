@@ -8,7 +8,7 @@
 ** step, so a single collision anywhere fails the test.                     **
 **                                                                        **
 ** This is the golden-model validation the PIO interlock will mirror:       **
-** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md).                                         **
+** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md).                      **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>

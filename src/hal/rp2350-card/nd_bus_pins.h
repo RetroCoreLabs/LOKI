@@ -1,7 +1,7 @@
 /**************************************************************************
 ** ND-100 CONTROLLER CARD - GPIO PIN MAP (RP2350B / Olimex BB48R)         **
 **                                                                        **
-** TRANSCRIBED VERBATIM from docs/HARDWARE.md (was CONTROLLER-DESIGN.md) "Complete   **
+** TRANSCRIBED VERBATIM from docs/HARDWARE.md "Complete                  **
 ** Pin Allocation" (the DEFINITIVE pin map, section ~line 191) + "Pin     **
 ** Allocation (locked in)" (~line 4344). Every number here is the doc's;  **
 ** if the doc and this header ever disagree, the DOC wins - fix this file.**
@@ -194,7 +194,7 @@
  * BINT10..13 released (a latch output HIGH turns its MOSFET on = BINT asserted).
  * Bring-up order: flush mask 0 via LE_INT, THEN drive this pin LOW. Drive HIGH
  * again to release all four BINT lines at once.
- * Documented in docs/HARDWARE.md (was CONTROLLER-DESIGN.md) (DESIGN UPDATE banner, 2026-11-28). */
+ * Documented in docs/HARDWARE.md (DESIGN UPDATE banner, 2026-11-28). */
 #define NDB_PIN_OE_INT        40u   /* /OE of the interrupt latch (active-low)       */
 
 /* Bit layout of that 4th latch (U16) - one byte written over DBUS with LE_INT.

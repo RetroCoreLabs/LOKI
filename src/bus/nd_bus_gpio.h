@@ -3,7 +3,7 @@
 **                                                                        **
 ** Implements the SAME sample()/drive() seam as nd_bus_virtual, but over   **
 ** the physical ND-100 bus via the RP2350 GPIO + the 74LVC574 latch /      **
-** 74LVT245 driver front-end (see docs/HARDWARE.md (was CONTROLLER-DESIGN.md) and     **
+** 74LVT245 driver front-end (see docs/BUS-INTERFACE-HW.md and           **
 ** nd_bus_pins.h). Nothing ABOVE the seam (nd_devices dispatch, the device  **
 ** cores) changes - only which transport the bus loop is handed.           **
 **                                                                        **

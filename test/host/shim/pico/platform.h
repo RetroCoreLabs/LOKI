@@ -3,7 +3,8 @@
 **                                                                       **
 ** The firmware wraps its hot bus-loop functions in __not_in_flash_func / **
 ** __time_critical_func so the linker copies them into SRAM (no flash-XIP  **
-** stall on the 8 us bus cycle - see docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md)    **
+** stall on the 8 us bus cycle - see docs/ARCHITECTURE.md (SRAM          **
+** placement)                                                            **
 ** sec 6a). Off-target that placement is meaningless, so the macros        **
 ** collapse to identity: the function keeps its name and body, nothing is  **
 ** relocated. This lets nd_bus_gpio.c's __not_in_flash_func(bd_read24) etc. **

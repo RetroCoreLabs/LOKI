@@ -10,7 +10,7 @@
 ** first), so it is always the sole writer. Core 0 only, single handle      **
 ** (the ndfs page cache mutates even on reads - never share it).           **
 **                                                                        **
-** See docs/STORAGE-AND-MEDIA.md (was NDFS-MODULE.md).                                        **
+** See docs/STORAGE-AND-MEDIA.md (was NDFS-MODULE.md).                   **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

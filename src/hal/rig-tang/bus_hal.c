@@ -40,7 +40,7 @@
 **     firmware BELIEVES is happening next to what the wires are doing.  **
 **                                                                       **
 ** Pull-ups / idle levels (checked 2026-11-30, details in                **
-** docs/TANG-RIG.md (was nd120_tang20k_rig-BUILD.md)):                              **
+** docs/TANG-RIG.md (was nd120_tang20k_rig-BUILD.md)):                   **
 **   - No bus line is shared on a wire: each wired-OR line is two one-   **
 **     way wires (/X_IN Tang->Pico, /X_OUT Pico->Tang), one push-pull    **
 **     driver each. The wired-OR happens inside the Tang.                **

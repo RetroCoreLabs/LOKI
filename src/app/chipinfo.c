@@ -6,7 +6,8 @@
 **                                                                       **
 ** WHY THIS EXISTS: the card's fail-safe defaults are pull-DOWN          **
 ** resistors (the /OE_DAISY_* pass-through and the master BUS_DRIVE_OK   **
-** enable - HARDWARE.md (was CONTROLLER-DESIGN.md) lines 3657/5009/5084). RP2350-E9 makes  **
+** enable - old controller design, now docs/BUS-INTERFACE-HW.md).        **
+** RP2350-E9 makes                                                       **
 ** a GPIO input with a pull-down latch at ~2.0-2.2 V instead of 0 V, so  **
 ** on affected silicon those defaults may NOT hold - the daisy chain     **
 ** could stay blocked, or bus drivers could enable before firmware is    **
@@ -84,7 +85,7 @@ static const char *stepping_name(uint8_t rev)
  * E9 is fixed in silicon from A3 onward (A3 carried the hardware fix; A4
  * added bootrom refinements on top of the same fix). Anything at or below A2
  * is affected and needs external pull-downs <= 8.2 kohm - note the card's
- * design currently specifies 10 kohm (HARDWARE.md (was CONTROLLER-DESIGN.md) line 5117,
+ * design currently specified 10 kohm (old controller design,
  * "0603 4x10K array"), which is TOO WEAK to mitigate it.
  */
 static bool e9_affected(uint8_t rev)

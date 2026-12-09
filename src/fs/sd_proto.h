@@ -5,7 +5,7 @@
 ** command sequences, lifted OUT of sd_spi.c so they can run on the host    **
 ** with a scripted fake transport (test/host/test_sd_proto.c) - the same   **
 ** "extract the pure logic behind a thin seam" discipline as sd_csd.c and   **
-** ndm_media_parse.c (docs/TESTING.md (was HOST-TESTABILITY.md) item 2).             **
+** ndm_media_parse.c (docs/TESTING.md 7.4, item 2).                      **
 **                                                                        **
 ** DEPENDENCY-FREE: stdint/stdbool/stddef + sd_spi.h (for sd_type_t) +      **
 ** sd_csd.h (capacity decode). NO pico-sdk, NO spi_ / gpio_ / time - every  **

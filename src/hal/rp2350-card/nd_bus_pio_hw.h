@@ -9,7 +9,7 @@
 ** Built with the CMake option NDM_BUS_PIO (default OFF).                  **
 ** STATUS: compiles; the state-machine configuration is the one the host   **
 ** test runs in simulation (test/host/test_pio_bus.c, pio_setup). NOT run  **
-** on hardware. See docs/PIO-BUS-ENGINE.md.                         **
+** on hardware. See docs/PIO-BUS-ENGINE.md.                              **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

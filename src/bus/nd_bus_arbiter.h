@@ -22,7 +22,7 @@
 **   without an owner. In the PIO realisation this becomes a hardware       **
 **   interlock: the drive SM stalls on the arbiter SM's IRQ flag, so it     **
 **   physically cannot enable the 74LVT245 without the grant (see           **
-**   docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)).                                      **
+** docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)).                     **
 **                                                                        **
 ** Dependency-free (stdint/stdbool only) so it is host-unit-tested as the   **
 ** golden model AND compiles into the core-1 bus loop unchanged.           **

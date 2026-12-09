@@ -15,7 +15,8 @@
 **     somebody else's (hidden from it and passed on).                     **
 **                                                                        **
 ** THE RULES (ND-06.016.01 sec V.3/V.4, Fig. V.3.1, V.4.1, V.4.2; the 3207 **
-** readings; docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "DMA grant chain"):             **
+** readings; docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "DMA grant **
+** chain"):                                                              **
 **   1. Block BEFORE requesting. BREQ~ is asserted only after the chain    **
 **      block has been seen in place with no grant in flight.              **
 **   2. Freeze at BMEM~. The bus control unit's BMEM~ leading edge freezes **

@@ -1,7 +1,8 @@
 /**************************************************************************
 ** BUS DEBUG LOGGER - core1→core0 event pipe + shared live state          **
 **                                                                        **
-** Phase 2 of docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md): the transport and the       **
+** Phase 2 of docs/OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md): the       **
+** transport and the                                                     **
 ** consumer, exercised by a self-test source so the whole pipe runs on the **
 ** current image with NO bus pins. The real bus loop will call the SAME    **
 ** NDM_DBG_EMIT() macro when it lands.                                     **

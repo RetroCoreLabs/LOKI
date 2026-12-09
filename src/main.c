@@ -5,7 +5,7 @@
 ** (NDM_ENABLE_FAT / DOS / DEBUG / ...). There is no ladder of separate   **
 ** t0x programs; the former bring-up rungs are compile-time STAGES, and   **
 ** the bus stage defaults OFF so a default build touches NO bus pin -     **
-** HARDWARE.md (was CONTROLLER-DESIGN.md) rates bus contention *Critical*, and this keeps   **
+** docs/ARCHITECTURE.md rates bus contention *Critical*, and this keeps  **
 ** the "prove capture before driving" safety as a flag.                  **
 **                                                                       **
 ** The default build boots FreeRTOS on core 0, brings up USB CDC + the    **

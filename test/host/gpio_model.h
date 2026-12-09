@@ -7,7 +7,7 @@
 ** cycle-level, not timing-level: it honours WHO drives the shared 8-bit    **
 ** DBUS and WHEN a 74LVC574 captures/presents a byte (the things a chunk-   **
 ** sequencing bug would trip on), not propagation delay. See                **
-** docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md) sec 7.3-7.5.                        **
+** docs/TANG-RIG.md (was TANG-LATCH-EMULATION.md) sec 7.3-7.5.           **
 **                                                                       **
 ** Modelled parts (Pico face <-> ND-bus face):                            **
 **   - 3x 74LVC574 INPUT latches : hold the 24-bit value the CPU drove;    **

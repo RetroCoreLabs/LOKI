@@ -14,7 +14,7 @@
 **     somebody else's (hidden from it and passed on).                     **
 **                                                                        **
 ** THE RULES (ND-06.016.01 Fig. IV.2.3 and IV.2.5, text p129; see          **
-** docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "IDENT cycle"):                           **
+** docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "IDENT cycle"):      **
 **   1. Block BEFORE asserting. A BINT line is asserted only after the     **
 **      chain block has been seen in place with the bus quiet.             **
 **   2. Freeze at BAPR~. A search is ours only if, at the BAPR~ falling    **

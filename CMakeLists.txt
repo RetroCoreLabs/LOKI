@@ -429,7 +429,7 @@ target_link_libraries(ndmodule_core PUBLIC
 # on/off - NOT a ladder of separate executables. The former bring-up rungs
 # (blink / gpio-walk / sniff / full-bus) are compile-time STAGES; the bus stage
 # defaults OFF so a default build drives NO bus pin. Bus contention is rated
-# *Critical* in HARDWARE.md (was CONTROLLER-DESIGN.md) - this keeps the "prove capture before
+# *Critical* in the old controller design (docs/ARCHITECTURE.md, "Critical Issues Summary") - this keeps the "prove capture before
 # driving" safety as a flag instead of as four separate programs.
 add_executable(ndmodule src/main.c)
 target_link_libraries(ndmodule PRIVATE ndmodule_core)

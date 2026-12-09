@@ -5,7 +5,8 @@
 ** nd-120/Verilog/ND-BUS-DEVICES/DMA/circuit/ND_DMA_MASTER.v - the engine  **
 ** every DMA controller (floppy DMA, SMD) uses to move single words        **
 ** directly with NORD-100 memory. Protocol per ND-06.016.01 chapter V;     **
-** see docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md) sec 6 for the phase-by-phase     **
+** see docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md) sec 6 for the   **
+** phase-by-phase                                                        **
 ** spec (byte-verified against this RTL).                                  **
 **                                                                        **
 ** THE BUS-REQUEST PHASE YOU MUST FOLLOW (the whole point of this module): **

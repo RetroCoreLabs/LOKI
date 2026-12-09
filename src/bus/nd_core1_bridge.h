@@ -1,7 +1,8 @@
 /**************************************************************************
 ** CORE-1 <-> CORE-0 BRIDGE - the two seams the bus loop cannot cross     **
 **                                                                        **
-** Phase D of docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md): the bus loop runs on      **
+** Phase D of docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md): the bus loop **
+** runs on                                                               **
 ** core 1 (now an SMP FreeRTOS task pinned there - see nd_busloop.c), which  **
 ** must NEVER call FatFs/SD (ndm_media_read/write) or printf/newlib. Those   **
 ** two are bridged to core 0 over the lock-free nd_spsc ring (__dmb         **

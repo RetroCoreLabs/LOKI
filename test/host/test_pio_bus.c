@@ -16,7 +16,8 @@
 ** bus loop on the RP2350, slow or fast.                                   **
 **                                                                       **
 ** Every chip has a delay between a minimum and a maximum (datasheet       **
-** values, docs/HARDWARE.md (was CHIP-SELECTION.md); assumed where the table says   **
+** values, docs/HARDWARE.md (was CHIP-SELECTION.md); assumed where the   **
+** table says                                                            **
 ** so). A run fixes each delay: all minimum, all maximum, the middle, or   **
 ** a random mix. The test then CHECKS, at the bus and at each chip:        **
 **   DMA  - how long the cycle takes from the grant to BDRY~ (the ND-100's **
@@ -34,7 +35,7 @@
 **                                                                       **
 ** This is a SIMULATION. It proves the programs and the driver against     **
 ** these models and these numbers - not against a real ND-100. What the    **
-** models assume is listed in docs/PIO-BUS-ENGINE.md.               **
+** models assume is listed in docs/PIO-BUS-ENGINE.md.                    **
 ***************************************************************************/
 #include <stdint.h>
 #include <stdbool.h>

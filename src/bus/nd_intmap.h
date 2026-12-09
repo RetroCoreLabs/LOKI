@@ -2,7 +2,8 @@
 ** ND INTERRUPT-LEVEL MAP - portable, host-testable                       **
 **                                                                        **
 ** Two tiny pure conversions lifted OUT of nd_busloop.c so they can run on **
-** the host with no FreeRTOS / pico-sdk (docs/TESTING.md (was HOST-TESTABILITY.md)   **
+** the host with no FreeRTOS / pico-sdk (docs/TESTING.md (was            **
+** HOST-TESTABILITY.md)                                                  **
 ** roadmap item 5 - the busloop task itself is FreeRTOS-bound, but this bit **
 ** of it is pure logic behind the same "extract the pure function" seam as  **
 ** sd_proto.c / ndm_media_parse.c).                                        **
