@@ -77,6 +77,7 @@ module nd120_tang20k_rig (
     input  wire        i_le_out2,    // LE_OUT_2  ball 28
     input  wire        i_bd_oe_bus,  // /BD_OE_BUS (245 master OE onto the ND bus) ball 25
     input  wire        i_le_int,     // LE_INT  (4th latch: strobe the interrupt/config mask)  ball 30, Pico GPIO3
+    input  wire        i_oe_int,     // /OE_INT (latch output enable: 1 = all BINT released)   ball 80, Pico GPIO40
 
     // ---- control drives: Pico drives, FPGA reads ---------------------------
     //      NOT inverted: 0 = the Pico asserts the line, 1 = released.
@@ -89,7 +90,7 @@ module nd120_tang20k_rig (
     // ---- INTERRUPTS are LATCHED, not individual pins -----------------------
     //      BINT10..13 come from the interrupt/config latch below (loaded from DBUS
     //      on LE_INT), NOT from 4 dedicated ports. That freed balls 79, 80 and 85:
-    //      85 now carries BERROR, 79 is the onboard LED, 80 is the last spare.
+    //      85 now carries BERROR, 79 is the onboard LED, 80 carries /OE_INT.
     // ---- Daisy-chain OE (/OE_DAISY_GRANT/_IDENT, PCB GPIO46/47): NOT wired ---
     //      a single-card rig has no downstream slot to test the daisy against;
     //      2 of the freed balls could carry it if wanted. See TANG-RIG-PIN-BUDGET.md.
@@ -151,7 +152,9 @@ module nd120_tang20k_rig (
     reg  [3:0] int_mask;                         // {BINT13,BINT12,BINT11,BINT10}
     always @(posedge i_le_int or negedge rst_n)
         if (!rst_n) int_mask <= 4'b0000; else int_mask <= io_dbus[3:0];
-    wire [3:0] emu_bint_n = ~int_mask;           // active-low to the CPU
+    // /OE_INT high (Pico in reset, R11 pull-up on the card): outputs off, all
+    // released - covers the LE_INT edge the GPIO3 2.2 k pull-up makes at reset.
+    wire [3:0] emu_bint_n = i_oe_int ? 4'b1111 : ~int_mask;   // active-low to the CPU
     // TODO(cpu): wire emu_bint_n to the ND-120 core's interrupt inputs (10..13).
 
     // ========================================================================
@@ -205,7 +208,7 @@ module nd120_tang20k_rig (
     // the emulated bus.
     // ------------------------------------------------------------------------
     // (intentionally unused in the skeleton; keeps the ports/regs live)
-    wire _unused_ctrl = &{ emu_bint_n, i_le_int,
+    wire _unused_ctrl = &{ emu_bint_n, i_le_int, i_oe_int,
                            i_bapr_out, i_bdry_out, i_binput_out, i_bdap_out,
                            i_breq_out, i_bd_oe_bus, clk, 1'b0 };
 

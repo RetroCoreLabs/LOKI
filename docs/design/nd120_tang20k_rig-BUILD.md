@@ -34,7 +34,7 @@ change a pin assignment, change it in all three.
 1. **New project** → pick the device above.
 2. **Add sources**: `nd120_tang20k_rig.v` (set as top), `nd120_tang20k_rig.cst`.
 3. **Synthesize** → **Place & Route**. Expect P&R to succeed with only the 34 constrained
-   pins used (32 bus + clk + rst_n); everything else is default.
+   pins used (33 bus + clk + rst_n); everything else is default.
 4. **Program**:
    - **SRAM** (volatile, fast iterate) for bring-up, or
    - **Flash** (embedded) once stable.
@@ -142,11 +142,12 @@ has a 10 k pull-up on the Tang board (Tang Nano 20K schematic: R53-R57 on the SD
 GPIO39 until the pin swap of 2026-12-01). **On a rig that is already wired: first move the
 Pico end of cable 12 from GPIO39 to GPIO3, then add cable 32 from ball 85 to GPIO39.**
 
-Still open: the Olimex module has a fixed 2.2 k pull-up on GPIO3. While the Pico is in
-reset the `LE_INT` wire goes high, which is a rising edge, and the Tang's interrupt latch
-loads whatever is on DBUS. The card keeps the latch outputs off with `OE_INT` (GPIO40)
-until the firmware has written "no interrupt"; the rig has no wire for it. Either ball 80
-(the last spare) carries `OE_INT`, or the Tang keeps the mask at 0 until the first write.
+The Olimex module has a fixed 2.2 k pull-up on GPIO3. While the Pico is in reset the
+`LE_INT` wire goes high, which is a rising edge, and the Tang's interrupt latch loads
+whatever is on DBUS. Handled as on the card: **cable 33 carries `/OE_INT` from Pico GPIO40
+to ball 80** (pull-up, idle 1). While it is high every BINT is released (and, in nd-120's
+card model, CAP_STROBE is held low); `nd_bus_gpio.c` drives it low only after it has
+flushed a cleared mask. nd-120 `rig/nd120_rig_card.v` models it and its unit test checks it.
 - **2–3 GND jumpers** between the boards (mandatory common return).
 - Both sides are **3.3 V** — no level shifters.
 
