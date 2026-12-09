@@ -1,10 +1,426 @@
-# ND-100 System Bus - C Connector Signal Reference
+# The ND-100 bus protocol — phases, IOX, IDENT, DMA
 
-## Overview
+**Status: reference, verified against RTL (2026-07-23).** This document describes the
+NORD-100 (ND-100/110/120) I/O bus exactly as the emulation implements and proves it: the
+IOX/IDENT slave handshake, the DMA bus-master request/grant/transfer sequence, and every
+signal — each claim cited to a real source. Where a fact is a build-time parameter or an
+open question in the source, it is marked as such. **Nothing here is assumed.**
+
+This doc: `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)`
+
+## Sources (all primary)
+
+| Ref in this doc | File |
+|---|---|
+| **[SLAVE]** | `nd-120/Verilog/ND-BUS-DEVICES/BUS-IF/circuit/ND_BUS_SLAVE.v` — the device/slave adapter (IOX + IDENT), byte-verified against the real ND-120 CPU RTL in the equivalence gate |
+| **[NDBus]** | `nd-120/Verilog/simDevices/NDBus.cpp` — `proccess_bif_signal()`, the C reference model [SLAVE] was ported from; runSim boots it today |
+| **[MASTER]** | `nd-120/Verilog/ND-BUS-DEVICES/DMA/circuit/ND_DMA_MASTER.v` — the DMA bus-master engine (request/grant + one-word memory reference) |
+| **[DMADOC]** | `nd-120/Verilog/docs/nd100-bus-dma.md` — the DMA protocol spec derived from the manual figures, section/figure cited per claim |
+| **[MANUAL]** | `NDInsight/Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md` — the Norsk Data I/O System manual (human spec). PDF: `NDInsight/SINTRAN/Devices/BusSignals/ND-100-IO-ND-06.016.01_NORD-100_Input_Output_System_1980.pdf` |
+| **[CONN]** | `docs/BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)` (this repo) — signal/connector reference |
+
+> **The RTL is the authority.** [MANUAL] is the human specification; [SLAVE]/[MASTER] are
+> what the emulation actually runs and what the ND-120 CPU RTL was verified against. Where
+> this doc states a bit-level fact, it cites the RTL/C line; the manual reference gives the
+> "why".
+
+---
+
+## 1. Electrical ground truth: the bus is active-low and inverted
+
+Every BD (Bus Data) line and every control strobe is **active low**. A released bus reads
+all ones (`0xFFFFFF`); an agent asserts a signal by pulling it **low**.
+
+Consequence for data: the logical value is the **bitwise inverse** of the wire. Every
+capture inverts on the way in and every drive inverts on the way out:
+
+- Capture: `bus_address = ~BD_23_0_n_OUT & 0xFFFFFF` [NDBus:59]; `iox_addr <= ~BD_23_0_n_OUT[15:0]` [SLAVE:116]
+- Drive:  `BD_23_0_n_IN <= ~{8'h00, iox_rdata}` [SLAVE:148]; `BD_23_0_n_IN = (~idcode) & 0xFFFFFF` [NDBus:140]
+- Idle/release: `BD_23_0_n_IN <= 24'hFFFFFF` [SLAVE:97,183]
+
+> **Firmware gotcha:** a bit-banged capture that does not invert reads every address and
+> data word inverted. See the classifier notes in `docs/TESTING.md (was HOST-TESTABILITY.md)`.
+
+### 1.1 Signal-name suffix is per-module, not global
+
+The `BD_23_0_n__OUT` / `_IN` suffix is named relative to **each module's own port list**,
+because both connect to `ND120_TOP` from opposite roles:
+
+- In **[SLAVE]** (CPU is master): `BD_23_0_n_OUT` = *input*, "driven BY the CPU"; `BD_23_0_n_IN`
+  = *output*, "driven TO the CPU" [SLAVE:27-28].
+- In **[MASTER]** (we are master): `BD_23_0_n_OUT` = *output*, "we drive the bus";
+  `BD_23_0_n_IN` = *input*, "read data from memory" [MASTER:84-85].
+
+Read the suffix from the port comment of the module you are in — do not assume a global
+direction.
+
+---
+
+## 2. The two-phase bus cycle
+
+A NORD-100 bus cycle is **always** an address phase followed by a data phase on the shared
+BD lines, preceded by allocation and terminated by release [MANUAL:2969, 3285-3309].
+
+1. **Address phase.** The controlling unit (CPU for IOX/IDENT, DMA master for DMA) drives an
+   address on BD and strobes **BAPR** (Bus Address PResent). All modules latch the address on
+   the **leading edge** of BAPR [MANUAL:3301; DMADOC:217-219]. BAPR is a pulse inside the
+   address window; the address is held ~50 ns after the BAPR leading edge for the CPU's own
+   cycles [MANUAL III.2.4; DMADOC:220-230]. No handshake in this phase.
+2. **Data phase.** An **asynchronous handshake**: the granted master issues a "start of data
+   cycle" strobe and the accessed device answers "transfer completed" = **BDRY** (Bus Data
+   ReadY) [MANUAL:3307-3309]. Which strobe opens the data phase depends on the cycle type
+   (BIOXE for IOX, BDAP for DMA, OUTIDENT for IDENT) — see below.
+
+The whole cycle must complete within **8 µs**, monitored by the BCU's timer, reset by BDRY
+[MANUAL:3168].
+
+---
+
+## 3. Signal reference (against the Verilog ports)
+
+Direction is **relative to a card that is acting as a bus SLAVE** (the RP2350 device case),
+unless noted. "Master-driven" = driven by whoever is the granted bus master (CPU or DMA
+controller).
+
+| Signal | Full name | Active | Who drives | Role | Verilog port |
+|---|---|---|---|---|---|
+| **BD 0-23** | Bus Data/address | low (inverted) | master in addr phase; responder in data phase | multiplexed address + data | `BD_23_0_n_OUT`/`_IN` [SLAVE:27-28][MASTER:84-85] |
+| **BAPR** | Bus Address PResent | low | master | address strobe; latch address on leading edge | `BAPR_n` [SLAVE:29][MASTER:86] |
+| **BIOXE** | Bus I/O eXecute Enable | low | CPU | opens the **IOX** data phase | `BIOXE_n` [SLAVE:30] |
+| **BINACK** | Bus INput ACKnowledge | low | CPU | CPU ready to receive slave's data | `BINACK_n` [SLAVE:31] |
+| **BINPUT** | Bus INPUT | low | **slave** (IOX/IDENT) or **DMA master** (DMA) | *role depends on cycle — see §3.1* | `BINPUT_n` [SLAVE:33][MASTER:87] |
+| **BDAP** | Bus Data Present | low | master (DMA); slave (IOX read answer) | "data present" / "BD free" strobe | `BDAP_n` [SLAVE:34][MASTER:88] |
+| **BDRY** | Bus Data ReadY | low | the **responder** (slave for IOX; memory for DMA) | "transfer completed / accepted" | `BDRY_n` [SLAVE:35][MASTER:89] |
+| **BMEM** | Bus MEMory cycle | low | BCU | memory-cycle enable; **leading edge freezes DMA requests** | `BMEM_n` [MASTER:83] |
+| **BREQ** | Bus REQuest | low (wired-OR) | DMA controller | request bus allocation | `BREQ_n` [MASTER:80] |
+| **INGRANT/OUTGRANT** | grant daisy-chain | low | BCU → cards | DMA grant token, priority by slot | `INGRANT_n`/`OUTGRANT_n` [MASTER:81-82] |
+| **INIDENT/OUTIDENT** | ident daisy-chain | low | CPU → cards | IDENT poll token, priority by slot | `OUTIDENT_n` [SLAVE:32] |
+| **BINT10-13** | Bus INTerrupt | low (wired-OR) | I/O device | interrupt request per level | `BINT10_n..BINT13_n` [SLAVE:36-39] |
+
+### 3.1 BINPUT has two different meanings — do not conflate
+
+BINPUT is **not** a CPU output you sample to learn direction. It is always driven by the
+non-CPU agent, and its meaning depends on the cycle:
+
+- **IOX read (slave role):** the slave asserts BINPUT to tell the CPU *"I have data to put
+  on the bus — wait for me"*, then waits for BINACK [SLAVE:33 "we have input data for the CPU";
+  NDBus:138,215 "Tell cpu this address is READ ... then wait for the BINACK"; MANUAL:445].
+  **Not in an IDENT cycle** — see §5.2. (The emulator sources cited here use BINPUT/BINACK for
+  IDENT as well; ND's figures and the 3207 do not, and since 2026-12-01 neither does
+  `nd_bus_slave.c`.)
+- **DMA (master role):** the DMA master drives BINPUT in the **address phase** to tell memory
+  the transfer direction — **low = memory write, high = memory read** [MASTER:87,206]. It
+  carries no meaning once BAPR goes inactive [MASTER:42-44, confirmed against Figure V.4.2].
+
+> **Firmware gotcha:** `nd_bus_gpio.c` currently reads `/BINPUT` as an input to classify CPU
+> read-vs-write. That is wrong for the slave role: IOX direction comes from the **address LSB**
+> (§4), not BINPUT.
+
+---
+
+## 4. IOX / IOXT cycle (CPU is master, our card is slave)
+
+IOX/IOXT is the CPU accessing an I/O device register. **The CPU microprogram and bus
+handshake are direction-agnostic — the interface decides read vs write from the register
+address** [MANUAL:891, CONN:1264]. Concretely, **direction = address bit 0** [NDBus:78,
+SLAVE:117]:
+
+- **bit 0 = 0 → READ** (device → CPU). Even register.
+- **bit 0 = 1 → WRITE** (CPU → device). Odd register.
+
+(This is why a device's register map pairs read at `base+0/+2` and write at `base+1/+3`, e.g.
+the line printer's `REG_READ_DATA=0 / REG_WRITE_DATA=1`.)
+
+### 4.1 Address phase (both directions)
+
+On the **falling edge of BAPR** [NDBus:55, SLAVE:114]:
+1. Capture `bus_address = ~BD & 0xFFFFFF` [NDBus:59, SLAVE:115-116].
+2. Decide direction from bit 0; set state READ or WRITE [NDBus:78-87, SLAVE:117].
+3. Claim-check: respond only to addresses this device owns — checking **both parities**
+   `Claims(addr & ~1) || Claims(addr | 1)` [NDBus:75-76], because bit 0 is the R/W flag.
+4. Clear BINPUT [NDBus:90, SLAVE:118].
+
+> Unclaimed reads are deliberately **not** answered. A C model answering 0 + instant BDRY
+> would race and beat the real Verilog device, feeding the CPU zeros [NDBus:71-74].
+
+### 4.2 Data phase — WRITE (CPU → device)
+
+On the **falling edge of BIOXE** [NDBus:194, SLAVE:122], the write data is on BD:
+1. Capture `bus_data = ~BD & 0xFFFF` [NDBus:200, SLAVE:124].
+2. If state==WRITE and claimed: `Write(address, data)` and assert **BDRY** = accepted
+   [NDBus:203-209, SLAVE:123-127]. No BINPUT — the CPU already has the data.
+
+### 4.3 Data phase — READ (device → CPU)
+
+Reads are a two-strobe handshake because the device must ask permission to drive the bus:
+1. On **BIOXE falling**, state==READ and claimed → assert **BINPUT** ("I have data, wait for
+   BINACK") [NDBus:212-216, SLAVE:128-130].
+2. On **BINACK falling** (CPU ready to receive) → drive `~Read(address)` onto BD, assert
+   **BDAP** (data present) and **BDRY** (data ready) [NDBus:220-228, SLAVE:137-151].
+
+### 4.4 Release
+
+On the **rising edge of BIOXE** → release everything: BDRY, BDAP, BINPUT deasserted, BD back
+to `0xFFFFFF`, state → IDLE [NDBus:239-248, SLAVE:179-185].
+
+```
+IOX READ:   BAPR↓ (capture addr, bit0=0)
+            BIOXE↓ → assert BINPUT
+            BINACK↓ → drive ~data + BDAP + BDRY
+            BIOXE↑ → release all
+IOX WRITE:  BAPR↓ (capture addr, bit0=1)
+            BIOXE↓ → capture ~data, Write(), assert BDRY
+            BIOXE↑ → release all
+```
+
+---
+
+## 5. IDENT PLxx cycle (interrupt identification, our card is slave)
+
+`IDENT PL xx` (xx = 10/11/12/13) asks "which device raised an interrupt on this level?" Only
+one device answers per instruction; the daisy chain picks the one nearest the CPU
+[MANUAL:3rd IDENT section; CONN:1483-1518].
+
+### 5.1 The level is an ENCODED address, not the number
+
+At BAPR the CPU places an encoded level code on BD. It is decoded by an **explicit table**,
+**not** `addr & 0x3F` [NDBus:99-116, SLAVE:82-85]:
+
+| BD address (octal) | IDENT level |
+|---|---|
+| `004` | 10 |
+| `011` | 11 |
+| `022` | 12 |
+| `043` | 13 |
+
+> `addr & 0x3F` would yield 4/9/18/35 — wrong. The [SLAVE] comment warns these codes'
+> LSB is meaningless as an IOX direction, which is exactly why IDENT is a separate path
+> [SLAVE:134-136].
+
+### 5.2 The poll is keyed on OUTIDENT, not BIOXE
+
+The IDENT poll fires on the **falling edge of OUTIDENT** (the ident daisy-chain token), not
+BIOXE [NDBus:94, SLAVE:155]:
+1. Decode the level from the address captured at BAPR [NDBus:99-116, SLAVE:156].
+2. `idcode = IDENT(level)` — ask the device(s) whether they own a pending interrupt on that
+   level [NDBus:122, SLAVE:160-163 via `ident_hit`/`ident_code`].
+3. **If a device answers (idcode > 0):** drive `~idcode` on BD and assert **BDRY**. No BINPUT,
+   no wait for BINACK, no BDAP [ND-06.016.01 Fig. IV.2.3 and IV.2.5; ND 3207 drawings].
+4. **If nobody answers (idcode == 0):** stay off the bus (BD released) [NDBus:143-156].
+5. On **OUTIDENT rising** → clear idcode, release BDRY and BD [NDBus:159-173, SLAVE:168-176].
+
+> **Where this differs from the emulator sources.** `NDBus.cpp:135-142,229-235` and
+> `ND_BUS_SLAVE.v:160-166` assert BINPUT in step 3 and only drive BDRY (with BDAP) on BINACK
+> falling, as for an IOX read. `nd_bus_slave.c` did the same until 2026-12-01. A real ND-100 CPU
+> takes the code at BDRY ("AT THE RECEPTION OF BDRY": BD → DBR → A); whether it would answer
+> BINACK to a BINPUT in an IDENT cycle is not known, so the slave no longer depends on it.
+
+### 5.3 Daisy chain and side effects
+
+- A card that owns the identified interrupt **captures** INIDENT (stops the chain); otherwise it
+  passes INIDENT through to OUTIDENT with minimal delay [CONN:708-715, MANUAL].
+- After a successful IDENT the interface's **interrupt enable is auto-reset**; the driver must
+  re-enable it after servicing [CONN:1516-1518].
+
+```
+IDENT:  BAPR↓ (capture encoded level 004/011/022/043)
+        OUTIDENT↓ → decode level, IDENT(level)
+                    hit  → drive ~idcode + BINPUT
+                    miss → release BD, no BINPUT (CPU reads 0)
+        BINACK↓ → (if hit) drive ~idcode + BDAP + BDRY
+        OUTIDENT↑ → clear, release BD
+```
+
+---
+
+## 6. DMA cycle (our card is the bus MASTER)
+
+When the card is a DMA controller (floppy DMA, SMD), **it** is the bus master and drives the
+whole cycle; memory is the responder. This is `ND_DMA_MASTER.v` [MASTER]. The protocol is
+per [MANUAL] chapter V and [DMADOC].
+
+> **Terminology (from the manual, easy to get backwards):**
+> - **DMA output (to device) = memory READ cycle** — data flows memory → controller.
+>   V.4 Case 1, Figure V.4.1 [DMADOC:232].
+> - **DMA input (from device) = memory WRITE cycle** — data flows controller → memory.
+>   V.4 Case 2, Figure V.4.2 [DMADOC:252].
+>
+> The direction word on the bus is **BINPUT: low = memory write, high = memory read**
+> [MASTER:206], latched by memory at BAPR.
+
+### 6.1 The bus-request phase you MUST follow before any DMA transfer
+
+A DMA controller may **not** touch BD until it has been granted. The request/grant sequence
+[MASTER:9-20 header, 196-210; DMADOC:151-190; MANUAL:3056-3268]:
+
+1. **Assert BREQ** (wired-OR bus request) and wait [MASTER:198-200; MANUAL:3064].
+2. **BCU asserts BMEM.** Its **leading edge FREEZES the DMA request status** on all
+   controllers: only a controller whose BREQ was active *before that edge* takes part in this
+   grant round [MASTER:115-124,167-171; DMADOC:156-161; MANUAL Figure V.4.1 "DMA REQ. STATUS
+   IS FROZEN"]. This is the `s_req_frozen` / `s_frozen_eff` latch in the RTL.
+3. **BCU issues the grant** ~100 ns after the BMEM leading edge, entering the daisy chain as
+   INGRANT [DMADOC:162-167]. Each card either **consumes** the token (if it had a frozen
+   request) or **passes it through** to the next lower-priority slot
+   [MASTER:126-135 `OUTGRANT_n = INGRANT_n | s_claiming`; MANUAL:3066].
+4. **Granted:** the winning controller **releases BREQ** (the request is dropped *at grant*,
+   not held through the transfer), then begins the address cycle [MASTER:201-209;
+   DMADOC:168-178].
+5. **BDRY leading edge terminates the grant**; its **trailing edge releases the bus** for the
+   next allocation. **One word per allocation — block transfers re-request** per word
+   [MASTER:19-20,248-281; DMADOC:179-186].
+
+> Priority: nearest card to the CPU wins; empty slots must strap INGRANT→OUTGRANT to keep the
+> chain intact [DMADOC:188-190]. A request raised *after* the BMEM edge waits for the next
+> round [MASTER:193-195].
+
+### 6.2 Address cycle (common to read and write)
+
+Once granted [MASTER:201-209]:
+- Drive the 24-bit physical address: `BD_23_0_n_OUT <= ~s_addr` [MASTER:204].
+- Assert **BAPR** [MASTER:205]. Memory latches the address on its leading edge.
+- Drive **BINPUT** = direction: `s_wr ? 0 : 1` (low = write) [MASTER:206].
+- Hold the address for the strobe window, then deassert BAPR and (unless `BINPUT_HOLD`)
+  release BINPUT — direction was already latched at BAPR [MASTER:213-222].
+
+### 6.3 Data cycle — memory READ (DMA output to device) — Figure V.4.1
+
+[MASTER:223-260 read path; DMADOC:232-250]:
+1. Master removes the address, leaving BD free: `BD_23_0_n_OUT <= 24'hFFFFFF` [MASTER:228].
+2. Master asserts **BDAP** meaning *"BD is free — memory may drive data"* [MASTER:230;
+   DMADOC:234-236].
+3. Memory drives read data on BD and asserts **BDRY** when valid [DMADOC:237-238].
+4. Master strobes the data at the BDRY leading edge: `dma_rdata <= ~BD_23_0_n_IN[15:0]`
+   [MASTER:243-252], then releases BDAP and BD → ST_END [MASTER:255-258].
+
+### 6.4 Data cycle — memory WRITE (DMA input from device) — Figure V.4.2
+
+[MASTER:223-260 write path; DMADOC:252-270]:
+1. Master drives the write data on BD **combined with BDAP** = *"data present/valid"*:
+   `BD_23_0_n_OUT <= ~{8'd0, s_wdata}` then `BDAP_n <= 0` [MASTER:223-230].
+2. Memory strobes the data on BDAP and asserts **BDRY** = *"data accepted"* [DMADOC:260-261].
+3. Master holds the write data until it releases BDAP at the BDRY leading edge [MASTER:255-256;
+   DMADOC:266-268].
+
+Memory only ever returns **BDRY** — no other control signal [DMADOC:272-276].
+
+### 6.5 Completion and release
+
+- BDRY **leading** edge → master releases its strobes/data → ST_END [MASTER:248-259].
+- BDRY **trailing** edge → `dma_ack` pulse to the client, start the recovery gap, back to
+  IDLE (or the buffered next request under `EARLY_REREQ`) [MASTER:263-281].
+
+```
+DMA (master):  BREQ↓  →  wait BMEM↓ (freezes requests) + INGRANT
+               grant  →  release BREQ, drive ~addr + BAPR + BINPUT(dir)
+               addr done → BAPR↑
+               READ:  BD free + BDAP → memory drives data + BDRY → strobe ~data
+               WRITE: drive ~data + BDAP → memory strobes + BDRY(accepted)
+               BDRY↓ release strobes → BDRY↑ release bus, dma_ack (one word)
+```
+
+### 6.6 Build-time parameters and one open question (not assumptions — from the RTL)
+
+`ND_DMA_MASTER.v` exposes these, with the correct default marked in the source:
+
+- `BINPUT_HOLD` (default 0): release BINPUT with BAPR (correct — direction is latched at
+  BAPR); 1 = hold to BDRY (conservative validation variant) [MASTER:42-48].
+- `EARLY_REREQ` (default 0): whether a request arriving mid-transfer is buffered and BREQ
+  re-asserted in the cycle tail. **Open question, both variants unit-tested** [MASTER:49-54].
+- `MIN_GAP_TICKS` (default 32): recovery gap between granted cycles — **measured** on the
+  full-RTL gate; a back-to-back re-request wins the grant but the RAM cycle never happens
+  [MASTER:55-64].
+- `TIMEOUT_TICKS`: local sim hang-guard only; the real guard is the BCU's 8 µs timer →
+  MOR/PES bit 14 on a DMA memory-out-of-range [MASTER:38-41; DMADOC:192-199].
+
+### 6.7 Implementation — the `nd_bus_master` FSM (verified against the RTL)
+
+The master is a 5-state synchronous machine; the portable C twin
+`src/bus/nd_bus_master.c` is a line-for-line port of `ND_DMA_MASTER.v`, host-tested by
+`test/host/test_bus_master.c` against a BCU+memory model mirroring `nd_dma_master_tb.v`.
+The states and their exact edges:
+
+| State | Waits for | On entry / transition |
+|---|---|---|
+| **IDLE** | `dma_req` | latch wr/addr/wdata → REQ |
+| **REQ** | BMEM + INGRANT + our request **frozen** | assert BREQ (only after the recovery gap); on grant: release BREQ, drive `~addr`+BAPR, BINPUT=dir → ADDR |
+| **ADDR** | a 2-clock strobe (`phase_cnt`) | after the hold: BAPR↑; release BINPUT (unless `BINPUT_HOLD`); write → drive `~wdata`, read → free BD; assert BDAP → DATA |
+| **DATA** | BDRY | read: capture data; then release BDAP/BD/BINPUT → END |
+| **END** | BDRY **trailing** edge | `dma_ack`, start recovery gap; `EARLY_REREQ`? → REQ with buffered word, else IDLE |
+
+Three details worth stating precisely (they go beyond §6.1–6.5):
+
+- **The request-freeze is a two-part test.** `req_frozen` latches our BREQ status at the BMEM
+  leading edge; `frozen_eff = req_frozen || (bmem_fall && state==REQ && BREQ asserted)` also
+  covers the edge cycle itself (the register updates one clock later). Only `frozen_eff` gates
+  the grant — a request raised *after* the BMEM edge is not frozen in and waits for the next
+  round [MASTER:117-124, 196-210].
+- **Read capture prefers the LAST DRIVEN value of the data window, not the value at the BDRY
+  edge.** On the real backplane the data holds through BDRY, but the board's internal
+  BDRY25/BDRY50 delay chains can release the data drivers *before* the externally visible BDRY
+  edge. So the master latches BD whenever it is driven during DATA (`rd_capture`) and uses that
+  in preference to `~BD_IN` sampled at the BDRY edge [MASTER:236-252]. (§6.3 said "strobe at
+  the BDRY leading edge" — true as the *timing reference*, but the value taken is the
+  last-driven one; this note supersedes that simplification.)
+- **The granted master holds the daisy-chain token for the whole transfer.**
+  `OUTGRANT = INGRANT | claiming`, where `claiming = (REQ && frozen) || ADDR || DATA || END`.
+  If the token leaked past a granted master mid-cycle, a downstream requester would start its
+  own cycle on the occupied bus [MASTER:126-135]. An un-frozen requester in REQ passes the
+  token straight through.
+
+---
+
+## 7. Interrupts (BINT10-13)
+
+A device requests an interrupt by pulling its level's **BINT** line (wired-OR, active low).
+In [SLAVE] the lines are `BINT1x_n = ~int_pending[x]` — the OR of all cores' pending flags on
+that level [SLAVE:68-72]. In [NDBus] `deviceManager.Tick()` returns the interrupt bitmask and
+`BINT1x_n = (bits & (1<<1x)) ? 0 : 1` [NDBus:292-302]. The CPU services the request by later
+issuing `IDENT PL xx` (§5) to find which device, which auto-clears that device's enable.
+
+Standard level usage [CONN:562-565]: **10** = PIO output channels, **11** = DMA controllers,
+**12** = PIO input channels, **13** = real-time clock / special.
+
+---
+
+## 8. Which module does the card use?
+
+| The card is… | Uses | Drives | Responds with |
+|---|---|---|---|
+| a PIO/DMA **slave** answering the CPU (IOX/IDENT) | `ND_BUS_SLAVE.v` semantics | BINPUT, BDAP, BDRY, BD, BINT | on CPU's BAPR/BIOXE/BINACK/OUTIDENT |
+| a **DMA bus master** moving words to/from memory | `ND_DMA_MASTER.v` semantics | BREQ, BAPR, BINPUT(dir), BDAP, BD | on BCU's BMEM/INGRANT and memory's BDRY |
+
+A real controller is often both: it answers IOX to be programmed (slave) *and* runs DMA
+(master) to move the data. The two roles use disjoint signal sets and never overlap in time —
+IOX/IOXT uses BIOXE/BINACK; DMA uses BMEM/BDAP/BINPUT; IDENT uses OUTIDENT [DMADOC; MANUAL:
+"the two bus cycle types use different signal sets"].
+
+---
+
+## 9. Cross-reference
+
+- **Portable C twins of the two RTL modules (host-tested against the same stimuli as the
+  RTL testbenches):**
+  - Slave (IOX/IDENT): `src/bus/nd_bus_slave.c` ← `ND_BUS_SLAVE.v`/`NDBus.cpp`;
+    tests `host_bus_slave` (fake device) + `host_bus_integration` (real registry).
+  - DMA master: `src/bus/nd_bus_master.c` ← `ND_DMA_MASTER.v`; test `host_bus_master`
+    (co-sim vs a BCU+memory model mirroring `nd_dma_master_tb.v`).
+- Firmware classifier extraction plan (fixing the inversion / direction / IDENT-decode bugs
+  this doc pins down): `docs/TESTING.md (was HOST-TESTABILITY.md)`.
+- Connector pinout, buffer parts, timing windows (50 ns BAPR, 100 ns IDENT):
+  `docs/BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`.
+- Full DMA figure-by-figure derivation: `nd-120/Verilog/docs/nd100-bus-dma.md`.
+- Primary manual: `NDInsight/Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md`
+  (chapters III = IOX, IV = IDENT, V = DMA).
+
+## ND-100 System Bus - C Connector Signal Reference
+
+*(Was `docs/design/ND-100-BUS-C-CONNECTOR.md`.)*
+
+### Overview
 
 The C connector carries the standard ND-100 system bus (ND-BUS) shared between the CPU, memory, and all I/O controllers on the backplane. This connector is common to the ND-100, ND-110, and ND-120 machines.
 
-### Physical Connector
+#### Physical Connector
 
 The C connector uses the **DIN 41612** standard connector (Type C, 3 rows x 32 pins = 96 pins), 2.54mm pitch.
 
@@ -29,7 +445,7 @@ The ND-BUS C connector layout is **similar to, but not identical to, the EuroBus
 
 The ND design groups all power and ground pins at the edges of the connector (pins 1-2 and 24-32), keeping the signal pins concentrated in the middle range (pins 3-23). This provides good ground distribution with GND at pins 1, 11, 24, and 32 on all three rows.
 
-### Signal Logic Levels
+#### Signal Logic Levels
 
 > **All signals are active LOW (active low / negative logic / accent low)**
 
@@ -40,11 +456,11 @@ The ND design groups all power and ground pins at the edges of the connector (pi
 
 This is standard TTL negative logic. An "asserted" or "active" signal is driven LOW.
 
-### Bus Timing
+#### Bus Timing
 
 One bus cycle should not last longer than **8 microseconds**.
 
-### Source/Used Legend
+#### Source/Used Legend
 
 The Source and Used columns use these abbreviations:
 
@@ -72,9 +488,9 @@ The Source and Used columns use these abbreviations:
 
 ---
 
-## Electrical Characteristics
+### Electrical Characteristics
 
-### Backplane Termination (ND, 1988) - the authority for pull-ups and idle levels
+#### Backplane Termination (ND, 1988) - the authority for pull-ups and idle levels
 
 **Source:** Norsk Data, "ND-100 / General Product Information - ND-100-BUS termination", dated
 30 June 1988 (880630). Typed out in full in NDInsight (RetroCoreLabs/NDInsight):
@@ -115,7 +531,7 @@ What follows from this for a card designer (LOKI included):
 - **Settled 2026-11-30 (hardware review):** 74LVC06/07 and 74LVC245 at 3.3 V (24 mA at 0.55 V)
   cannot. LOKI rev1 now drives the control lines and BINT10-13 with N-MOSFETs (DMG1012T, VOL
   ≤ 28 mV at 55 mA) and BD0-23 with 74LVT16245B (VOL ≤ 0.5 V at 32 mA, ≤ 0.55 V at 64 mA). ND's
-  own 3207 uses 7438 and 74S240 (VOL ≤ 0.55 V at 64 mA). Details: `BUS-DRIVE-REVIEW.md`.
+  own 3207 uses 7438 and 74S240 (VOL ≤ 0.55 V at 64 mA). Details: `BUS-INTERFACE-HW.md (was BUS-DRIVE-REVIEW.md)`.
 - **Which slot is "an end"**, and which pack pin carries which line on a real backplane, is not on
   the sheet. The sheet is general ND-100 information; that it also applies to the ND-100 Compact
   backplane (324409) is assumed, not stated.
@@ -125,7 +541,7 @@ ND-120 3202D CPU card schematic. It is kept as what that card carries, but it is
 the bus lines up: the backplane termination above does that, on every line except the ten listed
 as not terminated.
 
-### Pull-Up Resistors (on the ND-120 3202D CPU card)
+#### Pull-Up Resistors (on the ND-120 3202D CPU card)
 
 All **BD (Bus Data)** signals have **4.7K pull-up resistor networks** in 4610X_101_472 SMD package format on the 3202D CPU card. These pull the bus lines HIGH (inactive) when no device is driving them. (They are in parallel with the backplane termination above, which sets the actual idle level of 3.0 V.)
 
@@ -146,7 +562,7 @@ The following signals have **pull-up resistors on the CPU card input side** (bef
 
 The "/" prefix denotes active-low signals.
 
-### CPU Input Signals via 74F244 (Tri-State Bus Receiver)
+#### CPU Input Signals via 74F244 (Tri-State Bus Receiver)
 
 The **74F244** is an octal buffer/line driver with **tri-state outputs**, used here as a **bus receiver** on the CPU input path. It buffers incoming bus signals before they reach the CPU internal logic, providing:
 
@@ -171,7 +587,7 @@ The pull-up resistors on the **input side** (bus side) of the 74F244 ensure that
 
 > **Controller design confirmation**: Your controller card does **not** need to add pull-ups for these signals. Use open-collector or open-drain outputs to assert (pull LOW). When your controller releases the signal (output off), the **backplane termination** (180 ohm to +5V / 390 ohm to GND at both ends, ND 1988 sheet, see "Backplane Termination" above) returns the line to its 3.4 V idle level. The CPU card's own pull-ups, where present, are in parallel with it. (Corrected 2026-11-30: this note used to say the CPU card's pull-ups do it.)
 
-### CPU Input Signals via 74F244 (Without Pull-Up)
+#### CPU Input Signals via 74F244 (Without Pull-Up)
 
 The following signals also enter the CPU through **74F244** bus receivers, but **without** pull-up resistors on the CPU card input side. These signals are either driven by other devices that provide their own pull-ups, or are actively driven (not wired-OR) and do not need pull-ups.
 
@@ -190,7 +606,7 @@ The following signals also enter the CPU through **74F244** bus receivers, but *
 >
 > **Settled (2026-11-30):** ND's sheet "ND-100-BUS termination" (General Product Information, 30 June 1988) says the backplane ends every control line at both ends with 180 ohm to +5V and 390 ohm to ground (BREF, BDRY, BINACK, BMCL, BMEM and BMINH to +5V standby instead), and BD0-23 with 220/330 ohm. BDAP and BDRY are therefore pulled up by the backplane, not by a card. Full table: NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`.
 
-### CPU Output Signals via 7407 (Open-Collector Buffer)
+#### CPU Output Signals via 7407 (Open-Collector Buffer)
 
 The following signals are driven **out from the ND-120 3202D CPU** through a **7407** hex buffer (non-inverting, open-collector output).
 
@@ -209,7 +625,7 @@ This means the 7407 can only actively drive LOW. It cannot drive HIGH -- the HIG
 | /RUN | CPU Output | Open-collector (7407) | CPU running indicator. CPU crate only |
 | /BMINH | CPU Output | Open-collector (7407) | Bus Memory Inhibit during power transitions |
 
-### CPU Output Signal via 7406 (Open-Collector Inverting Buffer)
+#### CPU Output Signal via 7406 (Open-Collector Inverting Buffer)
 
 The **7406** is a hex **inverting** buffer with open-collector outputs (6 independent NOT gates). Same pull-down/float-high output behavior as the 7407, but the signal is **inverted** between the CPU internal logic and the bus.
 
@@ -224,9 +640,9 @@ This means the CPU's internal logic sense is **opposite** to what appears on the
 |--------|-----------|------|-------|
 | /BMCL | CPU Output | Open-collector (7406, inverting) | Bus Master Clear. Wired-OR compatible. Inverted from CPU internal logic |
 
-### Bus Interface IC Summary (ND-120 3202D CPU Card)
+#### Bus Interface IC Summary (ND-120 3202D CPU Card)
 
-#### CPU Outputs (driving signals onto the bus)
+##### CPU Outputs (driving signals onto the bus)
 
 | IC | Type | Inverting? | Output | Signals |
 |----|------|-----------|--------|---------|
@@ -237,7 +653,7 @@ This means the CPU's internal logic sense is **opposite** to what appears on the
 | **74F241** | Octal buffer/driver | Mixed | **Tri-state push-pull** | /OUTIDENT, /BIOXE, /BINACK, /BERROR, /BDRY, /IOXERR**, /MOR** |
 | **74AS648** | Octal bus transceiver | **Yes** (inverting) | **Tri-state push-pull** | /BD0 - /BD23 (output direction) |
 
-#### CPU Inputs (receiving signals from the bus)
+##### CPU Inputs (receiving signals from the bus)
 
 | IC | Type | Pull-Up on Input? | Signals |
 |----|------|-------------------|---------|
@@ -251,7 +667,7 @@ This means the CPU's internal logic sense is **opposite** to what appears on the
 
 \*\* **IOXERR** (I/O Execute Error) and **MOR** (Memory Out of Range) share the 74F241 with the bus signals but are **not exposed on the C connector**. They are CPU-internal signals only. They are listed here because they occupy channels on the same IC.
 
-#### Output Type Summary
+##### Output Type Summary
 
 **Open-collector outputs** (7407, 7406, 7438): Pull LOW to assert, float HIGH via pull-up resistor. Safe for wired-OR bus signals. Controllers can safely share these lines with open-collector/open-drain drivers.
 
@@ -259,7 +675,7 @@ This means the CPU's internal logic sense is **opposite** to what appears on the
 
 **Push-pull output** (74F00): Actively drives both HIGH and LOW at all times. Only safe on point-to-point connections (daisy-chain).
 
-### CPU Output Signal via 74F00 (Push-Pull Totem-Pole) -- OUTGRANT
+#### CPU Output Signal via 74F00 (Push-Pull Totem-Pole) -- OUTGRANT
 
 The **74F00** is a quad 2-input NAND gate with **push-pull (totem-pole) outputs**. Unlike the 7406/7407 open-collector drivers, the 74F00 **actively drives both HIGH and LOW**.
 
@@ -276,7 +692,7 @@ The **74F00** is a quad 2-input NAND gate with **push-pull (totem-pole) outputs*
 
 > **Controller design rule**: Your controller card must **never drive OUTGRANT onto a shared bus line**. OUTGRANT connects only to the INGRANT of the next lower-priority slot. Your controller's OUTGRANT driver can safely be push-pull (totem-pole) because it is a dedicated point-to-point connection, not a shared bus. However, if your controller does not implement DMA, you **must** still pass INGRANT through to OUTGRANT (wire them through or use a buffer) to maintain the daisy-chain for cards in lower-priority slots.
 
-### CPU Output Signals via 7438 (Open-Collector NAND)
+#### CPU Output Signals via 7438 (Open-Collector NAND)
 
 The **7438** is a quad 2-input NAND gate with **open-collector outputs**. Same pull-down/float-high behavior as the 7406/7407, but with NAND logic (output is LOW only when both inputs are HIGH).
 
@@ -292,7 +708,7 @@ The **7438** is a quad 2-input NAND gate with **open-collector outputs**. Same p
 
 > **Design implication**: /BDAP is driven open-collector from the CPU, so a DMA controller card, which must assert /BDAP itself during its own memory cycle, can safely do so with an open-collector/open-drain output. /BMEM is different: only the BCU on the CPU card drives it (it issues /BMEM when it grants a DMA request, ND-06.016.01 sec. V.4). A DMA controller reads /BMEM and never drives it. (Corrected 2026-12-01; ND's 3207 controller has /BMEM as an input only.)
 
-### CPU Output Signals via 74F241 (Tri-State Bus Driver)
+#### CPU Output Signals via 74F241 (Tri-State Bus Driver)
 
 The **74F241** is an octal buffer/line driver specifically designed for bus driving. It has **tri-state push-pull outputs** with two enable controls (active-high and active-low) for each half of the buffer (4 channels each).
 
@@ -324,7 +740,7 @@ The 74F241 has mixed inverting/non-inverting buffers: one group of 4 is invertin
 >
 > **Settled (2026-11-30):** ND's sheet "ND-100-BUS termination" (General Product Information, 30 June 1988) says the backplane ends every control line at both ends with 180 ohm to +5V and 390 ohm to ground (BREF, BDRY, BINACK, BMCL, BMEM and BMINH to +5V standby instead), and BD0-23 with 220/330 ohm. BDAP and BDRY are therefore pulled up by the backplane, not by a card. Full table: NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`.
 
-### BD 0-23 Bus Connection on ND-120 3202D CPU
+#### BD 0-23 Bus Connection on ND-120 3202D CPU
 
 The BD 0-23 bus data lines use **separate ICs for input and output** on the ND-120 3202D CPU card:
 
@@ -369,7 +785,7 @@ Both ICs are **inverting**, which is consistent with the active-low bus conventi
 
 All C connector bus signals have been accounted for. CPU card IC traces are complete for all signals that connect to the CPU.
 
-### Common Buffer/Driver ICs
+#### Common Buffer/Driver ICs
 
 These are the typical ICs used on original ND controller cards for interfacing with the bus:
 
@@ -380,7 +796,7 @@ These are the typical ICs used on original ND controller cards for interfacing w
 | 74LS373 | 8-bit latch | Transparent latch with 3-state outputs (address latch) | No |
 | 74S374 | 8-bit flip-flop | D-type edge-triggered with 3-state outputs (data latch) | No |
 
-### Propagation Delay Comparison - Buffer and Level Shifter ICs
+#### Propagation Delay Comparison - Buffer and Level Shifter ICs
 
 When selecting interface components, propagation delay directly impacts whether the controller can meet the **50 ns BAPR address hold** window. The table below compares original 5V TTL parts with modern level-shifting alternatives:
 
@@ -394,7 +810,7 @@ When selecting interface components, propagation delay directly impacts whether 
 | **TXB0108** | Bidir level shifter | 1-2 ns | Fastest level shifter. Push-pull, higher-speed buses |
 | **TXS0108E** | Bidir level shifter | 2.5-10 ns | Auto-direction sensing. Higher delay on direction change. Best for open-drain and low-speed buses |
 
-#### Selection Guidelines
+##### Selection Guidelines
 
 **For 5V-only designs** (traditional TTL controller card):
 - Use original-style 74LS240/244 buffers, or upgrade to 74AS648 for faster response
@@ -408,7 +824,7 @@ When selecting interface components, propagation delay directly impacts whether 
 | BINT, BREQ, BINPUT (wired-OR outputs) | **TXS0108E** | Open-drain compatible, auto-direction works well for wired-OR |
 | BDRY, BDAP (handshake) | **74LVC245** | Predictable timing for handshake signals |
 
-#### Critical Timing Windows
+##### Critical Timing Windows
 
 There are two tight timing constraints on the ND-100 bus:
 
@@ -424,7 +840,7 @@ The IDENT phase is particularly demanding because the controller must:
 3. Either pass INIDENT through to OUTIDENT, or place its IDENT code on BD lines
 4. All within approximately 100 ns
 
-#### Timing Budget with Level Shifter
+##### Timing Budget with Level Shifter
 
 ```
   BAPR Address Latch (50 ns window):
@@ -444,7 +860,7 @@ The IDENT phase is particularly demanding because the controller must:
 
 The IDENT phase requires **round-trip** delay accounting because the signal enters the controller (INIDENT) and a response must be driven back out (OUTIDENT or BD data). With the TXS0108E worst case of 10 ns per direction change, up to 20 ns is consumed by level shifting alone, leaving only 80 ns for the controller logic.
 
-#### Conclusions
+##### Conclusions
 
 | Component | BAPR (50 ns) | IDENT (100 ns) | Noise Immunity | Recommendation |
 |-----------|-------------|----------------|----------------|----------------|
@@ -456,13 +872,13 @@ The IDENT phase requires **round-trip** delay accounting because the signal ente
 
 > **Recommendation**: For RP2040-based controller cards, use **74LVC245** or **74LVT245** for all bus signals. These provide deterministic direction control (no auto-sensing surprises), 5V-tolerant inputs, and sufficient speed margin for both the 50 ns BAPR window and the 100 ns IDENT phase. Reserve TXS0108E only for slow, wired-OR signals (interrupts, BREQ) where its open-drain compatibility is useful and timing is not critical.
 
-### Wired-OR Signals
+#### Wired-OR Signals
 
 Several signals are **wired-OR** (active LOW, open-collector or open-drain). Multiple devices can assert the signal simultaneously. These signals require pull-up resistors; ND's 1988 termination sheet puts them on the **backplane** (180 ohm to +5V / 390 ohm to GND at both ends - see "Backplane Termination" above). A driver must sink about 50 mA to pull one of them LOW.
 
 Wired-OR signals: `BINT10-13`, `BINT15`, `BINPUT`, `BDRY`, `BAPR`, `BMCL`, `BREQ`, `LOAD`, `RESTART`, `CONTINUE`, `STOP`, `BLANK`, `BERROR`, `BCRQ`
 
-### Daisy-Chain Signals
+#### Daisy-Chain Signals
 
 These signals propagate through card positions via daisy-chain (nearest card has highest priority):
 
@@ -474,9 +890,9 @@ These signals propagate through card positions via daisy-chain (nearest card has
 
 ---
 
-## Pin Assignment Table
+### Pin Assignment Table
 
-### Row A (Pins 1-32)
+#### Row A (Pins 1-32)
 
 | Pin | Signal | Full Name | Source | Used By | CPU Direction | Description |
 |-----|--------|-----------|--------|---------|---------------|-------------|
@@ -513,7 +929,7 @@ These signals propagate through card positions via daisy-chain (nearest card has
 | 31 | +5V | 5 Volt | P | CMI | Power | Main logic supply voltage |
 | 32 | GND | Ground | P | -- | Power | Logical ground return |
 
-### Row B (Pins 1-32)
+#### Row B (Pins 1-32)
 
 | Pin | Signal | Full Name | Source | Used By | CPU Direction | Description |
 |-----|--------|-----------|--------|---------|---------------|-------------|
@@ -550,7 +966,7 @@ These signals propagate through card positions via daisy-chain (nearest card has
 | 31 | +5V | 5 Volt | P | CMI | Power | Main logic supply voltage |
 | 32 | GND | Ground | P | CMI | Power | Logical ground return |
 
-### Row C (Pins 1-32)
+#### Row C (Pins 1-32)
 
 | Pin | Signal | Full Name | Source | Used By | CPU Direction | Description |
 |-----|--------|-----------|--------|---------|---------------|-------------|
@@ -589,9 +1005,9 @@ These signals propagate through card positions via daisy-chain (nearest card has
 
 ---
 
-## Signal Groups
+### Signal Groups
 
-### Data/Address Bus (BD 0-23) - 24-bit Multiplexed
+#### Data/Address Bus (BD 0-23) - 24-bit Multiplexed
 
 The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fashion:
 
@@ -611,7 +1027,7 @@ The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fa
 - Directly driven, active pull-up by pull-up resistors
 - Accent low means data must be inverted: a logic "1" data bit is represented as LOW on the bus
 
-### Interrupt Lines (BINT 10-13, 15)
+#### Interrupt Lines (BINT 10-13, 15)
 
 | Signal | Pin | Row | Priority | Standard Usage (Norsk Data equipment) |
 |--------|-----|-----|----------|---------------------------------------|
@@ -634,7 +1050,7 @@ The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fa
 
 **Note on BINT 15**: Reserved by Norsk Data -- not used by any ND-produced hardware or software. Available for customer/third-party use where immediate access at the highest possible priority is required.
 
-### Position Address (PA 0-3)
+#### Position Address (PA 0-3)
 
 | Signal | Pin | Row |
 |--------|-----|-----|
@@ -648,7 +1064,7 @@ The BD (Bus Data) lines carry both **address and data** in a time-multiplexed fa
 - **Direction**: Input to I/O cards (not connected to CPU)
 - These are **not active signals** - they are wired HIGH or LOW per card slot on the backplane
 
-### CPU Control Signals (CPU Crate Only)
+#### CPU Control Signals (CPU Crate Only)
 
 These signals are only valid within the CPU crate:
 
@@ -662,7 +1078,7 @@ These signals are only valid within the CPU crate:
 
 All are wired-OR. These come from the control panel or diagnostic devices.
 
-### Bus Control Signals - Detailed Reference
+#### Bus Control Signals - Detailed Reference
 
 | Signal | Pin | Row | Source | CPU Dir | Type | Description |
 |--------|-----|-----|--------|---------|------|-------------|
@@ -678,7 +1094,7 @@ All are wired-OR. These come from the control panel or diagnostic devices.
 | BREQ | 12 | C | I | Input | Wired-OR | DMA bus request |
 | BPERR (1988: BPARERR) | 18 | B | M | Input | Active | Parity/ECC error from memory |
 
-#### BAPR - Bus Address Present (Address Strobe)
+##### BAPR - Bus Address Present (Address Strobe)
 
 **Full name**: Bus Address Present
 **Active on**: BD 23:00 (all 24 address/data lines)
@@ -687,55 +1103,55 @@ Indicates that a valid address is present on the BD 0-23 bus lines. This is the 
 
 Used during: IOX/IOXT (device register address), IDENT PLxx (interrupt level), DMA (physical memory address).
 
-#### BDAP - Bus Data Present
+##### BDAP - Bus Data Present
 
 **Full name**: Bus Data Present
 
 Signals that valid data is present on the BD lines during the data phase of a bus cycle. Used primarily in DMA write (memory input) cycles where the DMA controller indicates it has placed write data on the bus.
 
-#### BDRY - Bus Data Ready
+##### BDRY - Bus Data Ready
 
 **Full name**: Bus Data Ready
 
 Asynchronous handshake response from the accessed device signalling that data has been **accepted** (write cycle) or is **valid and ready for reading** (read cycle). This is the "transfer completed" signal that terminates the data phase and releases the bus cycle. Wired-OR line.
 
-#### BERROR - Bus Error
+##### BERROR - Bus Error
 
 **Full name**: Bus Error
 
 Signals that a bus cycle failed. Active low, wired-OR, terminated like the other control lines (rests at 3.4 V). Driven by the CPU on bus timeout as a ~50 ns pulse together with BDRY~ (see "Bus Cycle Termination and Timeout"); the manual also names a fatal memory error as a cause. Read by DMA controllers (the 3207 latches it into a status bit). Not reserved: ND's own cards use it.
 
-#### BINACK - Bus Input Acknowledge
+##### BINACK - Bus Input Acknowledge
 
 **Full name**: Bus Input Acknowledge
 
 Generated by the CPU (controlling unit) in response to BINPUT. Signals that an I/O interface requesting an input operation may now enable its data onto the BD lines. The interface must wait for BINACK before driving the bus.
 
-#### BIOXE - Bus I/O Execute
+##### BIOXE - Bus I/O Execute
 
 **Full name**: Bus I/O Execute
 
 CPU-generated strobe that enables data transfer to or from an I/O interface during IOX/IOXT instruction execution. All I/O interfaces check the device register address (from the address phase) against their own address when BIOXE is asserted. Only the matching interface responds.
 
-#### BINPUT - Bus Input
+##### BINPUT - Bus Input
 
 **Full name**: Bus Input
 
 Asserted by an I/O interface that wants to transmit data to the CPU. The interface must wait for **BINACK** before enabling data and asserting BDRY. Wired-OR line - multiple devices can request simultaneously; the CPU handles arbitration.
 
-#### INGRANT - Bus Input Grant
+##### INGRANT - Bus Input Grant
 
 **Full name**: Bus Input Grant (DMA Grant)
 
 Daisy-chain signal responding to BREQ, indicating that the bus is available for a DMA cycle. An interface that issued BREQ prior to the last leading edge of BAPR may use the bus for a single memory read or write cycle. If the interface did not issue BREQ, it must pass INGRANT through to OUTGRANT, connecting to INGRANT of the next lower-priority card position. INGRANT originates as OUTGRANT from the CPU (controlling unit).
 
-#### INIDENT - Bus Input Ident
+##### INIDENT - Bus Input Ident
 
 **Full name**: Bus Input Ident (Interrupt Identification)
 
 Daisy-chain signal responding to BINT 10-13. Combined with address bits 0-5 which specify the BINT number. An interface that issued BINT on the specified level prior to the last leading edge of BAPR responds by enabling its **IDENT CODE** onto the BD bus. If the interface did not issue the interrupt, it passes INIDENT through to OUTIDENT, connecting to INIDENT of the next lower-priority card position. INIDENT originates as OUTIDENT from the CPU.
 
-### DMA Grant Daisy-Chain
+#### DMA Grant Daisy-Chain
 
 | Signal | Pin | Row | Description |
 |--------|-----|-----|-------------|
@@ -753,7 +1169,7 @@ The daisy-chain originates at the CPU's OUTGRANT (driven by 74F00 push-pull) and
 
 > **UNVERIFIED**: The exact mechanism of how INGRANT is captured vs passed through needs validation against hardware schematics. The belief is that the default state is pass-through, and only an active BREQ from the card causes capture. This needs to be confirmed on actual controller card designs.
 
-### Interrupt Identification Daisy-Chain
+#### Interrupt Identification Daisy-Chain
 
 | Signal | Pin | Row | Description |
 |--------|-----|-----|-------------|
@@ -775,7 +1191,7 @@ Although several I/O interfaces may simultaneously have interrupts waiting for s
 
 > **Confirmed from ND documentation**: The response is to BINT10-13, together with address bits 0-5 which specify the BINT number. An interface which issued BINT on the specified level prior to the last leading edge of BAPR shall respond by enabling its IDENT CODE onto the BD bus. Otherwise, INIDENT is passed on to OUTIDENT which is connected to INIDENT of the next lower priority card position (further removed from controlling unit). INIDENT originates in the OUTIDENT from controlling unit.
 
-### Bus Control Daisy-Chain (Future Extensions)
+#### Bus Control Daisy-Chain (Future Extensions)
 
 | Signal | Pin | Row | Description |
 |--------|-----|-----|-------------|
@@ -792,7 +1208,7 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 
 ---
 
-## Power Pins Summary
+### Power Pins Summary
 
 | Signal | Pins | Rows | Description |
 |--------|------|------|-------------|
@@ -808,9 +1224,9 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 
 ---
 
-## Design Guidelines for Controller Cards
+### Design Guidelines for Controller Cards
 
-### Signal Direction Summary (from I/O Controller Perspective)
+#### Signal Direction Summary (from I/O Controller Perspective)
 
 **Signals your controller can DRIVE (active low, accent low):**
 
@@ -843,7 +1259,7 @@ Both signals are marked **E** (future extensions) in the bus specification. This
 | INGRANT | OUTGRANT | Capture if you requested DMA; otherwise pass through |
 | INIDENT | OUTIDENT | Capture if you asserted the identified interrupt; otherwise pass through |
 
-### Device Register Address Decoding (IOX/IOXT)
+#### Device Register Address Decoding (IOX/IOXT)
 
 When the CPU executes an IOX/IOXT instruction, the device register address on the BD lines contains two fields:
 
@@ -866,7 +1282,7 @@ When the CPU executes an IOX/IOXT instruction, the device register address on th
 
 > **Controller design note**: The address comparison and register decode logic is the minimum your controller must implement to participate in IOX/IOXT transfers. The thumbwheel/PROM approach is the standard ND pattern, but a modern controller could use DIP switches, jumpers, or even software-configured address registers.
 
-### Protecting the CPU
+#### Protecting the CPU
 
 1. **Never drive output-only signals** (BIOXE, BINACK, BREF) - this will cause bus contention and may damage the CPU
 2. **Use tri-state buffers** (74LS244, 74LS240) for BD lines - only enable during your data phase
@@ -876,7 +1292,7 @@ When the CPU executes an IOX/IOXT instruction, the device register address on th
 6. **Observe BMCL** - your controller must reset on Bus Master Clear
 7. **Do not drive BD lines during address phase** unless you are the bus master (DMA)
 
-### Open-Collector / Wired-OR Implementation
+#### Open-Collector / Wired-OR Implementation
 
 For wired-OR signals, your controller must use open-collector (or open-drain) outputs. The backplane provides the pull-ups (180/390 ohm at both ends, ND 1988 sheet), so each output must sink about **50 mA** at a valid LOW (49.1 mA at 0.4 V, 47.4 mA at 0.5 V; see "Backplane Termination"). Check the chosen part's output-low rating against that. Recommended drivers (not yet checked against 50 mA):
 
@@ -886,11 +1302,11 @@ For wired-OR signals, your controller must use open-collector (or open-drain) ou
 
 Never use totem-pole outputs on wired-OR bus signals.
 
-### 5V to 3.3V Level Shifting - Timing Considerations
+#### 5V to 3.3V Level Shifting - Timing Considerations
 
 When interfacing modern 3.3V microcontrollers (e.g., RP2040) with the 5V ND-100 bus, a level shifter is required. The **TXS0108E** bidirectional level shifter is a common choice, but its propagation delay must be accounted for in the bus timing budget.
 
-#### Critical Timing Parameters
+##### Critical Timing Parameters
 
 | Parameter | Value | Source |
 |-----------|-------|--------|
@@ -898,7 +1314,7 @@ When interfacing modern 3.3V microcontrollers (e.g., RP2040) with the 5V ND-100 
 | Maximum bus cycle duration | 8 us (8000 ns) | Bus specification |
 | TXS0108E propagation delay | ~2.5-5 ns per channel | TXS0108E datasheet |
 
-#### Timing Budget for Address Latching
+##### Timing Budget for Address Latching
 
 The CPU holds the address on BD 0-23 for approximately **50 ns** after the leading edge of BAPR. This is the window in which the controller must latch the address.
 
@@ -921,7 +1337,7 @@ With a TXS0108E level shifter in the signal path:
     = Remaining window:            ~35-40 ns for RP2040 to latch address
 ```
 
-#### Recommendations
+##### Recommendations
 
 1. **Use PIO state machines** on the RP2040 for bus signal capture, not software polling. PIO operates at system clock speed (up to 133 MHz = 7.5 ns per cycle) and can react within 1-2 clock cycles
 2. **Latch address externally** using a 74LVC373 (3.3V version of 74LS373) triggered by BAPR, before the level shifter. This captures the address at bus speed and lets the RP2040 read it at leisure
@@ -929,15 +1345,15 @@ With a TXS0108E level shifter in the signal path:
 4. **Account for round-trip delay** if driving signals back to the bus: the TXS0108E delay applies in both directions, so a response signal has ~5-10 ns added to its path
 5. **Consider using 74LVC245** (3.3V octal transceiver) instead of TXS0108E for the BD data lines. The 74LVC245 has 5V-tolerant inputs and faster propagation (~3.5 ns), and its direction control is explicit rather than auto-sensing
 
-#### Voltage Concerns
+##### Voltage Concerns
 
 The ND-100 bus operates at 5V TTL levels. Because the backplane terminates the lines with a divider (220/330 or 180/390 ohm), idle lines do **not** rise to the supply: they rest at about 3.0 V (BD) and 3.4 V (control), or 3.15 V / 3.59 V with a 5.25 V supply (ND 1988 termination sheet). (Corrected 2026-11-30: this paragraph used to say the pull-ups pull idle lines to the full supply voltage.) A push-pull driver on another card can still drive a line up to about 5 V while it is enabled, so 3.3 V parts must still be protected. The TXS0108E is rated for VCCA up to 3.6V and VCCB up to 5.5V, so it can handle slight overvoltage on the bus side. The RP2040 GPIO inputs are **not** 5V tolerant - they must never see more than 3.3V + 0.3V = 3.6V.
 
 ---
 
-## Validation Checklist
+### Validation Checklist
 
-### Active Low Confirmation
+#### Active Low Confirmation
 
 The spreadsheet note states: **"All signals are inverted (active low)"** and the Signal Names sheet confirms: **"Signals are active LOW"** with voltage levels:
 
@@ -946,7 +1362,7 @@ The spreadsheet note states: **"All signals are inverted (active low)"** and the
 
 This is consistent with standard TTL negative logic as used throughout the ND-100 bus system. **VALIDATED**: All bus signals use active-low convention.
 
-### Signal Count Summary
+#### Signal Count Summary
 
 | Category | Count | Signals |
 |----------|-------|---------|
@@ -964,9 +1380,9 @@ This is consistent with standard TTL negative logic as used throughout the ND-10
 
 ---
 
-## Bus Cycles
+### Bus Cycles
 
-### Bus Requestors and the Bus Control Unit (BCU)
+#### Bus Requestors and the Bus Control Unit (BCU)
 
 The NORD-100 bus is a **shared common resource** between three types of bus requestors:
 
@@ -1017,7 +1433,7 @@ block-beta
 
 *Figure: BCU allocation logic. BUSRQ and RFRQ are internal to the CPU module. BREQ comes from the external bus with a pull-up resistor to Vcc (float high when no DMA controller is requesting). On the real bus that pull-up is the backplane termination, 180 ohm to +5V / 390 ohm to GND at both ends, idle 3.4 V (ND 1988 sheet).*
 
-#### BCU Priority Allocation Rules
+##### BCU Priority Allocation Rules
 
 The BCU controls bus access based on these rules:
 
@@ -1029,7 +1445,7 @@ The BCU controls bus access based on these rules:
 
 The toggled priority rule (rule 5) prevents either the CPU or DMA from starving the other. If the CPU had the last cycle, a competing DMA request wins the next cycle, and vice versa. This ensures fair access even under heavy contention.
 
-#### Bus Request Signal Timing (BUSRQ Example)
+##### Bus Request Signal Timing (BUSRQ Example)
 
 The following shows how the CPU bus request signal maps to the bus cycle phases:
 
@@ -1049,7 +1465,7 @@ The following shows how the CPU bus request signal maps to the bus cycle phases:
 
 The same pattern applies to BREQ from DMA controllers on the external bus: assert to request, wait for grant (INGRANT), perform one transfer, release.
 
-#### Example 1: CPU Requests the Bus First After Previous Allocation is Released
+##### Example 1: CPU Requests the Bus First After Previous Allocation is Released
 
 The CPU requests the bus first after the previous allocation is released. Since the bus is idle and the CPU request arrives first: first come, first served.
 
@@ -1093,7 +1509,7 @@ The CPU requests the bus first after the previous allocation is released. Since 
 
 When both BUSRQ and BREQ are active, the BCU alternates between them. This interleaving means the CPU is never blocked for more than one DMA cycle (~550 ns), and the DMA controller is never blocked for more than one CPU cycle (~320 ns). Refresh (RFRQ) preempts both when its 15 us interval arrives.
 
-#### Example 2: All Requests Appear Simultaneously, CPU Had the Previous Cycle
+##### Example 2: All Requests Appear Simultaneously, CPU Had the Previous Cycle
 
 All three requests (CPU, DMA, refresh) appear at the same time, but the CPU had the previous bus cycle. The toggled priority rule means the CPU does **not** get priority again -- DMA/refresh go first.
 
@@ -1138,7 +1554,7 @@ Since RFRQ has highest priority among DMA-class requests, refresh goes first (32
 
 > **Note on disk speed and DMA timing**: The 650 ns DMA transfer duration and ~1.4 us total DMA window shown here is typical of faster disk controllers (37.5-288 MB disks). Slower devices like the 10 MB disk in Example 1 have ~550 ns transfers over ~6 us. The DMA cycle time depends on the disk's data rate.
 
-#### Example 3: CPU and DMA Request Simultaneously, Previous Cycle was DMA (RFRQ)
+##### Example 3: CPU and DMA Request Simultaneously, Previous Cycle was DMA (RFRQ)
 
 CPU bus request and DMA request appear simultaneously (DMA cycle steal), but the previous cycle was for DMA (RFRQ). Since the previous cycle was a DMA-class request (refresh), the toggled priority now favours the **CPU**.
 
@@ -1181,7 +1597,7 @@ CPU bus request and DMA request appear simultaneously (DMA cycle steal), but the
 
 > **This is DMA "cycle stealing"**: The DMA controller "steals" bus cycles between CPU operations. The CPU always gets the bus back quickly (200-320 ns), so the impact on CPU performance is minimal. The DMA controller inserts its transfers in the gaps.
 
-#### Bus Cycle Termination and Timeout
+##### Bus Cycle Termination and Timeout
 
 The bus is allocated and released on a **one cycle basis** -- one word transfer or one memory refresh cycle. The BCU monitors cycle duration and enforces the 8 microsecond limit.
 
@@ -1241,9 +1657,9 @@ missing answer is also reported inside the CPU as an internal interrupt on **lev
 >   cleared by software). On BERROR~ the read data are invalid / the write did not happen:
 >   abort, release the bus, report the error in the controller status, no blind retry.
 > - LOKI reads BERROR~ on GPIO39 through a 74LVC14 (`NDB_PIN_BERROR_IN`, active high) and never
->   drives it. See `docs/design/BUS-DRIVE-REVIEW.md`.
+>   drives it. See `docs/BUS-INTERFACE-HW.md (was BUS-DRIVE-REVIEW.md)`.
 
-#### CPU Allocation Request (BUSRQ)
+##### CPU Allocation Request (BUSRQ)
 
 The CPU may request the bus for one of six reasons:
 
@@ -1260,7 +1676,7 @@ When any of these operations is in progress, the CPU microprogram activates the 
 
 > **Note**: BUSRQ is an internal CPU signal -- it does not appear on the external bus. The CPU is always physically present on the bus (it hosts the BCU), so it does not need an external request/grant mechanism like DMA controllers do.
 
-#### DMA Allocation Request (BREQ / INGRANT)
+##### DMA Allocation Request (BREQ / INGRANT)
 
 A DMA controller requests the bus when it needs more data to output or has a word ready to be written to memory. The request is made via the external **BREQ** signal (wired-OR, active low). The controller must then wait for the BCU to acknowledge the request before any exchange can be performed.
 
@@ -1268,7 +1684,7 @@ When multiple DMA controllers are present, each controller's request signal is *
 
 To select only **one** DMA controller as the granted bus user at a time, the acknowledge signal is **daisy-chained** in the bus backplane via the INGRANT/OUTGRANT signal pair. The daisy-chain establishes a **sequential priority scheme** -- the controller nearest to the CPU has the highest DMA priority (see DMA Transfer section and DMA Grant Daisy-Chain section for details).
 
-#### Memory Refresh Request (RFRQ / BREF)
+##### Memory Refresh Request (RFRQ / BREF)
 
 Refresh is a periodic operation required by the dynamic MOS memory circuits used in the NORD-100 main memory. By allocating the bus during the refresh period, two problems are solved:
 
@@ -1277,7 +1693,7 @@ Refresh is a periodic operation required by the dynamic MOS memory circuits used
 
 The refresh request is initiated every **15 microseconds** by an oscillator on the CPU module, activating the internal signal **RFRQ** (Refresh Request) to the BCU. The external bus signal **BREF** (Bus Refresh) is then asserted. A refresh cycle is an address-only, dataless cycle -- the memory system uses the address to select which row to refresh.
 
-### Bus Cycle Structure
+#### Bus Cycle Structure
 
 A NORD-100 bus cycle consists of three events:
 
@@ -1303,11 +1719,11 @@ Only CPU and DMA cycles include actual data exchange. Memory refresh cycles are 
 
 Due to the multiplexing of addresses and data on the same physical BD 0-23 lines, the transfer phase is divided into two subcycles: an **Address Cycle** followed by a **Data Cycle**.
 
-### Address Cycle and Data Cycle
+#### Address Cycle and Data Cycle
 
 Every bus transfer consists of two phases: an **Address Cycle** followed by a **Data Cycle**. The granted bus user (CPU or DMA controller) drives the address phase, and then an asynchronous handshake governs the data exchange.
 
-### Address Cycle
+#### Address Cycle
 
 When combined with the address strobe **BAPR** (Bus Address Present), the multiplexed address/data lines **BD 0-23** carry addresses.
 
@@ -1320,7 +1736,7 @@ In addition, the address cycle specifies which of the interrupt levels (10, 11, 
 
 The CPU bus handshake logic holds the address for approximately **50 ns** after the leading edge of BAPR before continuing to the data cycle. This is the only time-critical constraint in the bus protocol.
 
-### Data Cycle
+#### Data Cycle
 
 In the data cycle, data is exchanged between the I/O register or memory location specified in the address cycle.
 
@@ -1344,11 +1760,11 @@ The data cycle control signal determines the type of bus operation:
 
 ---
 
-### IOX/IOXT Execution (CPU to I/O Register)
+#### IOX/IOXT Execution (CPU to I/O Register)
 
 The IOX/IOXT instructions transfer data between the CPU A register and an I/O device register. The CPU is the bus master. The CPU microprogram and bus handshake logic are **direction-agnostic** -- the I/O interface determines whether it is a read or write based on the target register type.
 
-#### Internal CPU Data Path
+##### Internal CPU Data Path
 
 ```
   Address cycle:  DEV.ADDR --> IDB --> WDA --> BD 0-23 (to bus)
@@ -1360,7 +1776,7 @@ The IOX/IOXT instructions transfer data between the CPU A register and an I/O de
 - **WDA** = Write Data Address buffer (last stage before bus)
 - **DBR** = Data Bus Register (read-back path from bus)
 
-#### IOX/IOXT Address Phase (Common to Both Directions)
+##### IOX/IOXT Address Phase (Common to Both Directions)
 
 1. CPU receives bus allocation acknowledge from BCU
 2. CPU handshake logic enables **WDA** (device register address) onto the BD lines
@@ -1370,7 +1786,7 @@ The IOX/IOXT instructions transfer data between the CPU A register and an I/O de
 
 ---
 
-#### IOX/IOXT Output (Write) -- CPU to Device
+##### IOX/IOXT Output (Write) -- CPU to Device
 
 6. CPU microprogram moves the **A register** via IDB to WDA
 7. Bus handshake logic passes WDA to the BD lines
@@ -1383,7 +1799,7 @@ The IOX/IOXT instructions transfer data between the CPU A register and an I/O de
 14. I/O interface detects BIOXE off, turns off **BDRY** -- bus is released
 15. Microprogram moves **DBR** to the **A register** (echo path -- A register is left **unchanged**)
 
-##### IOX Output - Signal Timing
+###### IOX Output - Signal Timing
 
 ```
          Address Phase                    Data Phase (Write)
@@ -1408,7 +1824,7 @@ The IOX/IOXT instructions transfer data between the CPU A register and an I/O de
   Release: /BDRY low -> /BIOXE high -> /BDRY high -> bus free
 ```
 
-##### IOX Output - Sequence Diagram
+###### IOX Output - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1445,7 +1861,7 @@ sequenceDiagram
 
 ---
 
-#### IOX/IOXT Input (Read) -- Device to CPU
+##### IOX/IOXT Input (Read) -- Device to CPU
 
 The address cycle is identical to the output case. The data cycle also **starts identically** -- the CPU places the A register on the BD lines and asserts BIOXE. The **I/O interface** determines the direction by asserting BINPUT when the target register is an input register. This triggers a **bus turnaround** where the CPU releases the BD lines and the device takes over.
 
@@ -1463,7 +1879,7 @@ The address cycle is identical to the output case. The data cycle also **starts 
 17. Bus is free
 18. Microprogram moves **DBR** to the **A register** (now contains input data)
 
-##### IOX Input - Signal Timing
+###### IOX Input - Signal Timing
 
 ```
          Address Phase            Data Phase (Input)
@@ -1497,7 +1913,7 @@ The address cycle is identical to the output case. The data cycle also **starts 
   Controller holds /BINPUT, /BDRY, and BD data LOW until /BIOXE goes HIGH.
 ```
 
-##### IOX Input - Sequence Diagram
+###### IOX Input - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1544,7 +1960,7 @@ sequenceDiagram
     end
 ```
 
-##### IOX Release Ordering
+###### IOX Release Ordering
 
 **IOX Output release** (confirmed from ND-06.016.01):
 1. Interface asserts /BDRY (data accepted)
@@ -1565,19 +1981,19 @@ sequenceDiagram
 
 ---
 
-### IDENT PLxx Execution (Interrupt Identification)
+#### IDENT PLxx Execution (Interrupt Identification)
 
 The IDENT PLxx instruction identifies which device raised an interrupt on a specific priority level. Multiple devices share each interrupt line, so the CPU must identify **which** device caused the interrupt.
 
 **Instruction format**: `IDENT PL xx` where xx = 10, 11, 12, or 13. Searches only the specified level.
 
-#### Ident Code
+##### Ident Code
 
 Each I/O device controller has a unique **ident code** (interrupt vector). There is a one-to-one correspondence between device, device number, and ident code. The ident code is selectable via a **thumbwheel switch** on the interface card, allowing identical hardware to be configured for different device numbers.
 
 The returned ident code is used via an ident code table to find the device's driver program and IOX device register addresses.
 
-#### The Three-Step Search Mechanism
+##### The Three-Step Search Mechanism
 
 **Step 1 - Present the level (Address Phase):**
 
@@ -1602,7 +2018,7 @@ The returned ident code is used via an ident code table to find the device's dri
 
 > **Important**: The interface's interrupt is auto-disabled after IDENT. The driver must re-enable it after servicing.
 
-##### IDENT PLxx - Signal Timing
+###### IDENT PLxx - Signal Timing
 
 ```
          Step 1: Present level      Step 2+3: Search and return ident code
@@ -1626,7 +2042,7 @@ The returned ident code is used via an ident code table to find the device's dri
   Active LOW: signal idles HIGH, drops LOW when asserted
 ```
 
-##### IDENT PLxx - Sequence Diagram
+###### IDENT PLxx - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1672,7 +2088,7 @@ sequenceDiagram
     end
 ```
 
-##### IDENT Critical Design Rules
+###### IDENT Critical Design Rules
 
 - **No empty slots**: An empty slot permanently blocks the daisy-chain. Use pass-through jumpers (INIDENT to OUTIDENT, INGRANT to OUTGRANT) in unused slots.
 - **Priority within a level**: Nearest card to CPU has highest priority within the same interrupt level.
@@ -1680,11 +2096,11 @@ sequenceDiagram
 
 ---
 
-### Memory Reference Cycles (CPU and DMA)
+#### Memory Reference Cycles (CPU and DMA)
 
 Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**. The only difference is in how the bus is allocated (BCU internal grant for CPU, BREQ/INGRANT daisy-chain for DMA).
 
-#### Memory Cycle Signals
+##### Memory Cycle Signals
 
 | Signal | Function |
 |--------|----------|
@@ -1697,7 +2113,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
 
 > **Note**: /BIOXE and /BINACK are **not used** in memory cycles. They are exclusive to IOX/IOXT.
 
-#### Memory Read (CPU or DMA)
+##### Memory Read (CPU or DMA)
 
 1. Bus master places **memory address** on BD 0-23
 2. Bus master asserts **/BAPR** (address strobe)
@@ -1708,7 +2124,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
 7. Bus master strobes BD content on BDRY leading edge
 8. Trailing edge of /BDRY releases the bus
 
-#### Memory Write (CPU or DMA)
+##### Memory Write (CPU or DMA)
 
 1. Bus master places **memory address** on BD 0-23
 2. Bus master asserts **/BAPR** (address strobe)
@@ -1720,7 +2136,7 @@ Both CPU-initiated and DMA-initiated memory cycles use the **same bus protocol**
 8. Memory asserts **/BDRY** ("data accepted")
 9. Trailing edge of /BDRY releases the bus
 
-#### DMA cycle: who drives what
+##### DMA cycle: who drives what
 
 Source: ND-06.016.01 NORD-100 Input/Output System, sec. V.4, Fig. V.4.1 (DMA output = memory read)
 and Fig. V.4.2 (DMA input = memory write). Corrected 2026-12-01: an earlier version of this section
@@ -1746,7 +2162,7 @@ Rules for a DMA controller:
    /BDRY ends the grant: the BCU releases /BMEM and /INGRANT there, while /BDAP is still low. That is
    normal, not an abort. The trailing edge of /BDRY ends the bus cycle.
 
-##### Memory Cycles - Signal Timing
+###### Memory Cycles - Signal Timing
 
 ```
   Memory READ (CPU or DMA):
@@ -1796,7 +2212,7 @@ Rules for a DMA controller:
   Active LOW: signal idles HIGH, drops LOW when asserted
 ```
 
-##### Memory Read - Sequence Diagram
+###### Memory Read - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1819,7 +2235,7 @@ sequenceDiagram
     end
 ```
 
-##### Memory Write - Sequence Diagram
+###### Memory Write - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1844,13 +2260,13 @@ sequenceDiagram
 
 ---
 
-### DMA Transfer (I/O Controller as Bus Master)
+#### DMA Transfer (I/O Controller as Bus Master)
 
 A DMA transfer has two parts:
 1. **Allocation**: BCU grants the bus via BREQ/BMEM/INGRANT
 2. **Memory reference**: Granted DMA controller performs a standard memory read or write. The BCU is **passive** but monitors the 8 us timeout.
 
-#### DMA Bus Request and Grant
+##### DMA Bus Request and Grant
 
 1. DMA controller asserts **/BREQ** (wired-OR)
 2. BCU grants the request, issues **/BMEM** which:
@@ -1859,14 +2275,14 @@ A DMA transfer has two parts:
 3. **Leading edge of /BMEM** = last chance for a DMA request to be served by current INGRANT search
 4. INGRANT propagates through daisy-chain. Controller that has BREQ active at BMEM edge and receives INGRANT **captures** the grant (does not pass to OUTGRANT)
 
-#### DMA Address Phase
+##### DMA Address Phase
 
 5. Granted controller places **memory address** on BD 0-23
 6. Controller asserts **/BAPR** (address strobe)
 7. Memory latches address
 8. Controller removes address (no feedback from memory needed)
 
-#### DMA Output -- Memory Read (Memory to Controller)
+##### DMA Output -- Memory Read (Memory to Controller)
 
 **/BINPUT inactive** (HIGH) = memory **read** direction.
 
@@ -1876,7 +2292,7 @@ A DMA transfer has two parts:
 12. /BDRY leading edge: terminates grant mechanism
 13. /BDRY trailing edge: releases bus
 
-##### DMA Output (Memory Read) - Signal Timing
+###### DMA Output (Memory Read) - Signal Timing
 
 ```
           ___________________                                 _______
@@ -1910,7 +2326,7 @@ A DMA transfer has two parts:
   Active LOW: signal idles HIGH, drops LOW when asserted
 ```
 
-##### DMA Output (Memory Read) - Sequence Diagram
+###### DMA Output (Memory Read) - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1944,7 +2360,7 @@ sequenceDiagram
     end
 ```
 
-#### DMA Input -- Memory Write (Controller to Memory)
+##### DMA Input -- Memory Write (Controller to Memory)
 
 **/BINPUT active** (LOW) = memory **write** direction.
 
@@ -1955,7 +2371,7 @@ sequenceDiagram
 13. /BDRY leading edge: terminates grant mechanism
 14. /BDRY trailing edge: releases bus
 
-##### DMA Input (Memory Write) - Signal Timing
+###### DMA Input (Memory Write) - Signal Timing
 
 ```
           ___________________                                 _______
@@ -1990,7 +2406,7 @@ sequenceDiagram
   Active LOW: signal idles HIGH, drops LOW when asserted
 ```
 
-##### DMA Input (Memory Write) - Sequence Diagram
+###### DMA Input (Memory Write) - Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -2024,7 +2440,7 @@ sequenceDiagram
     end
 ```
 
-#### DMA Signal Summary
+##### DMA Signal Summary
 
 | Signal | DMA Read (Output) | DMA Write (Input) |
 |--------|-------------------|-------------------|
@@ -2033,7 +2449,7 @@ sequenceDiagram
 | /BDRY leading edge | Terminates grant mechanism | Terminates grant mechanism |
 | /BDRY trailing edge | Releases bus | Releases bus |
 
-#### DMA Notes
+##### DMA Notes
 
 - A DMA controller gets **one bus cycle** per BREQ/INGRANT exchange. For block transfers, re-assert BREQ for each word.
 - "DMA Input/Output" is named from the **memory's perspective** (Input = data into memory = write, Output = data from memory = read).
@@ -2043,7 +2459,7 @@ sequenceDiagram
 
 ---
 
-## Signal Polarity
+### Signal Polarity
 
 All control signals on the NORD-100 bus are **active LOW** (negated). On the physical bus:
 
@@ -2056,7 +2472,7 @@ All ASCII timing diagrams show **correct physical polarity**: HIGH (---) = idle,
 
 ---
 
-## Source Data
+### Source Data
 
 Data extracted from: `ND-120 Commands.xlsx` (Ronny's private spreadsheet, not in any repo)
 - Sheets: "C-BUS", "C-PLUG (ND-BUS)", "Signal Names"
