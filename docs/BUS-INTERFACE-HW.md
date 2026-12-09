@@ -6,25 +6,28 @@ decisions, and the bus-interface sections of the original controller design.
 
 ## IDENT: no CPLD, BD drive, RP2350-E9 (moved from the README's open issues)
 
-*Moved from `README.md` unchanged except for the file names. "`CONTROLLER-DESIGN.md`" below is the
-original controller design, now split across this file, `HARDWARE.md`, `ARCHITECTURE.md`,
-`PIO-BUS-ENGINE.md`, `STORAGE-AND-MEDIA.md` and `FACTS-AND-SOURCES.md`; its line numbers refer to
-the old file (see `git log -- docs/design/CONTROLLER-DESIGN.md`). Whether the rev1 KiCad schematic
-has 4.7 kΩ on every pull-down was not checked in this move.*
+*Moved from the README's "Open issues". "The old controller design" below is
+`docs/design/CONTROLLER-DESIGN.md`, now split by section across this file, `HARDWARE.md`,
+`ARCHITECTURE.md`, `PIO-BUS-ENGINE.md`, `STORAGE-AND-MEDIA.md` and `FACTS-AND-SOURCES.md`
+(history: `git log -- docs/design/CONTROLLER-DESIGN.md`). Each item now starts with its current
+state, checked against the files named in it.*
 
-### Open issues — do not silently resolve these
+### The three items — do not silently resolve these
 
 1. **IDENT — RESOLVED 17-JUL-2026. No CPLD. And there is no 100 ns deadline.**
 
-   `HARDWARE.md (was CONTROLLER-DESIGN.md)`'s "Critical Issues" table still says *"IDENT 100 ns timing |
-   CRITICAL | Add CPLD comparator"*. **That text is stale and it is a trap** — it was
-   superseded twice and never deleted. `git log -S` on the doc proves the order (all
+   *Now:* the old controller design's "Critical Issues Summary" table (now in
+   `ARCHITECTURE.md`) carries the CPLD row struck through and marked SUPERSEDED, and its
+   "Updated Architecture Recommendation" strikes "Add a CPLD" the same way.
+
+   The table used to say *"IDENT 100 ns timing | CRITICAL | Add CPLD comparator"*. **That text
+   was a trap** — it was superseded twice before it was marked. `git log -S` on the doc proves the order (all
    2026-04-10): `beddab3` added the CPLD position → `2b5ed6d` added the no-CPLD
    solutions → `47f30d6` **"Reframe IDENT as a normal 8us bus cycle, not a 100ns hard
    deadline"**. The current truth is §"IDENT Cycle Reality Check: It's Just a Bus Cycle"
-   (line 3235): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
+   (now in `ARCHITECTURE.md`): *"the 100 ns 'be ready' window is a design target, not a hard deadline…
    bounded by the 8 us total cycle limit, and the bus is fully asynchronous."* The
-   Decision Matrix (line 3649) concludes: *"Avoid CPLD unless future flexibility is
+   "Decision Matrix" (now in `ARCHITECTURE.md`) concludes: *"Avoid CPLD unless future flexibility is
    required."*
 
    **Locked-in design — one PIO SM + a pending-levels mask** (supersedes the doc's
@@ -52,10 +55,20 @@ has 4.7 kΩ on every pull-down was not checked in this move.*
    Residual risk: firmware dying with a stale non-zero mask leaves the chain blocked →
    pull-down default + watchdog. Note that pull-down is an **E9** pull-down — 4.7 kΩ,
    see issue #3.
-2. **BD drive abstraction.** The doc drives a full 24-bit value in one `pio_sm_put`, but
+2. **BD drive abstraction.** *Now answered by the PIO bus engine:* `src/bus/nd_bus_engine.pio`
+   drives the 24-bit value as three bytes on DBUS, each followed by its own strobe
+   (`LE_OUT_0`, `LE_OUT_1`, `LE_OUT_2` as side-set pins), so the chunking is inside the PIO
+   program — see `PIO-BUS-ENGINE.md`. Not run on hardware. The original question: the doc drives a full 24-bit value in one `pio_sm_put`, but
    the hardware is 8-bit latched (3 chunks via `LE_OUT_0/1/2` + `/BD_OE_BUS`). Whether
    `BD_DRIVE_CMD` hides the chunking inside the PIO SM is **not stated**.
 3. **RP2350-E9 — CONFIRMED PRESENT. Not a risk; a measured fact.**
+
+   *Now:* done in the rev1 schematic. A netlist exported from `hardware/kicad/rev1` with
+   `kicad-cli` shows every pull-down on the RP2350's safety lines is 4.7 kΩ to GND:
+   R1 `OE_DAISY_IDENT_n`, R2 `OE_DAISY_GRANT_n`, R4–R6 `LE_OUT_0..2`, R10 `LE_INT`. There is no
+   `BUS_DRIVE_OK` net in rev1; the bus drivers are held off by R3, a 4.7 kΩ pull-UP on
+   `BD_OE_BUS_n`. The pull-down table further down in this file ("Pull Resistor Summary Table")
+   already shows 4.7 kΩ for every pull-down.
 
    **The BB48R on this bench reports stepping A2** (`chip` on 17-JUL-2026: board id
    `8C15A713EC7AED4E`, `SYSINFO_CHIP_ID revision = 2`). The board was newly bought, so
@@ -65,8 +78,8 @@ has 4.7 kΩ on every pull-down was not checked in this move.*
    There is **no software mitigation** — pico-sdk maintainer, closing issue #1914:
    *"We won't be providing a software workaround… The user can use an external
    resistor."* Fixed only in A3/A4 silicon. Documented mitigation: external pull-down
-   **≤ 8.2 kΩ**. `HARDWARE.md (was CONTROLLER-DESIGN.md)` specifies **10 kΩ** (line 5117, "0603 4x10K
-   array") on exactly the safety-critical defaults:
+   **≤ 8.2 kΩ**. The old controller design specified **10 kΩ** ("0603 4x10K array") on exactly
+   the safety-critical defaults:
 
    | Pin | Intended safe state | On A2 with 10 kΩ |
    |---|---|---|
@@ -74,7 +87,7 @@ has 4.7 kΩ on every pull-down was not checked in this move.*
    | `BUS_DRIVE_OK` | LOW = drivers off | may latch HIGH → **bus drivers enabled before firmware boots** |
 
    During reset these pins are high-Z inputs — precisely when the pull-down is
-   load-bearing. So `HARDWARE.md (was CONTROLLER-DESIGN.md)`'s claim that *"even a hardware fault that
+   load-bearing. So the old controller design's claim that *"even a hardware fault that
    crashes the MCU still leaves the card in a safe state"* is **FALSE on A2 with 10 kΩ**,
    and the second row is the bus-contention scenario the same doc rates *Critical*.
 
