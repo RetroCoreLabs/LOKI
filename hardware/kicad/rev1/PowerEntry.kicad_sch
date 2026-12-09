@@ -1654,7 +1654,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §10"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §10"
 			(at 109.22 81.28 0)
 			(effects
 				(font
@@ -2416,7 +2416,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §10"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §10"
 			(at 200.66 96.52 0)
 			(effects
 				(font

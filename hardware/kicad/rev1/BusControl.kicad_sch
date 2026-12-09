@@ -4375,7 +4375,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 104.14 0)
 			(effects
 				(font
@@ -4745,7 +4745,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 172.72 0)
 			(effects
 				(font
@@ -5145,7 +5145,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 81.28 0)
 			(effects
 				(font
@@ -5421,7 +5421,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 149.86 0)
 			(effects
 				(font
@@ -5633,7 +5633,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §8"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §8"
 			(at 347.98 187.96 0)
 			(effects
 				(font
@@ -6003,7 +6003,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §8"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §8"
 			(at 347.98 119.38 0)
 			(effects
 				(font
@@ -6151,7 +6151,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 172.72 0)
 			(effects
 				(font
@@ -6521,7 +6521,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 203.2 0)
 			(effects
 				(font
@@ -6797,7 +6797,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 149.86 0)
 			(effects
 				(font
@@ -7073,7 +7073,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 172.72 0)
 			(effects
 				(font
@@ -7221,7 +7221,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 127 0)
 			(effects
 				(font
@@ -7369,7 +7369,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 203.2 0)
 			(effects
 				(font
@@ -7581,7 +7581,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 149.86 0)
 			(effects
 				(font
@@ -7887,7 +7887,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 127 0)
 			(effects
 				(font
@@ -8129,7 +8129,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 81.28 0)
 			(effects
 				(font
@@ -8341,7 +8341,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 58.42 0)
 			(effects
 				(font
@@ -8617,7 +8617,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 203.2 0)
 			(effects
 				(font
@@ -8953,7 +8953,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 104.14 0)
 			(effects
 				(font
@@ -9229,7 +9229,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §6"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §6"
 			(at 200.66 81.28 0)
 			(effects
 				(font
@@ -9377,7 +9377,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 104.14 0)
 			(effects
 				(font
@@ -9619,7 +9619,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §8"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §8"
 			(at 347.98 58.42 0)
 			(effects
 				(font
@@ -9767,7 +9767,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 127 58.42 0)
 			(effects
 				(font
@@ -9915,7 +9915,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §8"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §8"
 			(at 347.98 149.86 0)
 			(effects
 				(font
@@ -10127,7 +10127,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 58.42 0)
 			(effects
 				(font
@@ -10339,7 +10339,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §5"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §5"
 			(at 53.34 127 0)
 			(effects
 				(font
@@ -10487,7 +10487,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §8"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §8"
 			(at 347.98 88.9 0)
 			(effects
 				(font
@@ -10634,7 +10634,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 231.14 58.42 0)
 			(effects
 				(font
@@ -11014,7 +11014,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 231.14 81.28 0)
 			(effects
 				(font
@@ -11394,7 +11394,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 231.14 104.14 0)
 			(effects
 				(font
@@ -11774,7 +11774,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 231.14 127.0 0)
 			(effects
 				(font
@@ -12154,7 +12154,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 231.14 149.86 0)
 			(effects
 				(font
@@ -12534,7 +12534,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 276.86 58.42 0)
 			(effects
 				(font
@@ -12773,7 +12773,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 276.86 81.28 0)
 			(effects
 				(font
@@ -13012,7 +13012,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 276.86 104.14 0)
 			(effects
 				(font
@@ -13251,7 +13251,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §7"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §7"
 			(at 276.86 127.0 0)
 			(effects
 				(font

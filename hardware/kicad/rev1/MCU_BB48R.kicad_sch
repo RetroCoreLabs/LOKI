@@ -6823,7 +6823,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §1"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §1"
 			(at 123.19 86.36 0)
 			(effects
 				(font
@@ -6937,7 +6937,7 @@
 				(hide yes)
 			)
 		)
-		(property "Chip_Doc" "docs/hardware/CHIP-SELECTION.md §1"
+		(property "Chip_Doc" "docs/HARDWARE.md, chips §1"
 			(at 140.97 86.36 0)
 			(effects
 				(font
