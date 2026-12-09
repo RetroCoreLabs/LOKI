@@ -1,6 +1,6 @@
-# 5. Observability
+# Observability
 
-*(Folds in the former `BUS-DEBUG-LOGGER.md`. Status: the event pipe, `debug` stream,
+*(Folds in the former `OBSERVABILITY.md (was BUS-DEBUG-LOGGER.md)`. Status: the event pipe, `debug` stream,
 `dash` dashboard, `/log.txt` sink, timekeeping, `iolog` and the LED machine are all
 IMPLEMENTED and live; the ESP32 clock-sync hook and `log.txt` rotation remain design.)*
 
