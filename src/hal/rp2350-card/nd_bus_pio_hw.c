@@ -37,7 +37,6 @@ typedef struct
 } sm_slot;
 
 static sm_slot g_sm[NDB_SM_COUNT];
-static uint    g_ichain_guard;      /* address of ndb_ichain's "guard" label */
 
 #define BIT64(gpio)   (1ull << (gpio))
 
@@ -108,18 +107,35 @@ static bool ll_pin(void *ctx, unsigned gpio)
     return gpio_get(gpio);
 }
 
-/* One word for ndb_ichain, two instructions: "set pins, 0" opens at once;
- * "jmp guard" blocks when the bus has been quiet. Then a no-op. */
+/* C's wish for the IDENT chain, one word: 1 = blocked, 0 = open. ndb_ichain
+ * applies it at the next BAPR~ falling edge. */
 static bool ll_chain_request(void *ctx, bool block)
 {
     const sm_slot *s = &g_sm[NDB_SM_ICHAIN];
-    const uint first = block ? pio_encode_jmp(g_ichain_guard) : pio_encode_set(pio_pins, 0u);
 
     (void)ctx;
     if (pio_sm_is_tx_fifo_full(s->pio, s->sm))
         return false;
-    pio_sm_put(s->pio, s->sm, (uint32_t)first | ((uint32_t)pio_encode_mov(pio_y, pio_y) << 16));
+    pio_sm_put(s->pio, s->sm, block ? 1u : 0u);
     return true;
+}
+
+/* Open the IDENT chain now (the late re-open of a search that is not ours,
+ * an engine reset). Stopped first, so the program cannot put an old wish
+ * back between these steps: FIFO emptied, X = 0 (its "pull noblock" on an
+ * empty FIFO then reloads 0), the pin open through SET, back to the start. */
+static void ll_chain_open_now(void *ctx)
+{
+    const sm_slot *s = &g_sm[NDB_SM_ICHAIN];
+
+    (void)ctx;
+    pio_sm_set_enabled(s->pio, s->sm, false);
+    pio_sm_clear_fifos(s->pio, s->sm);
+    pio_sm_restart(s->pio, s->sm);
+    pio_sm_exec(s->pio, s->sm, pio_encode_set(pio_x, 0u));
+    pio_sm_exec(s->pio, s->sm, pio_encode_set(pio_pins, 0u));
+    pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start));
+    pio_sm_set_enabled(s->pio, s->sm, true);
 }
 
 /* Every bus pin the PIO drives back to its idle level. Called by the driver
@@ -150,6 +166,7 @@ static const nd_bus_pio_ll g_ll = {
     .flag_clear    = ll_flag_clear,
     .pin           = ll_pin,
     .chain_request = ll_chain_request,
+    .chain_open_now = ll_chain_open_now,
     .release_bus   = ll_release_bus
 };
 
@@ -246,17 +263,16 @@ void nd_bus_pio_hw_init(void)
     sm_config_set_out_shift(&c, true, false, 32u);
     pio_sm_init(PIO_GRANT, 1u, g_sm[NDB_SM_CGATE].start, &c);
 
-    /* ndb_ichain: SET = OE_DAISY_IDENT, IN = BAPR alone, JMP = INIDENT,
-     * autopull. Starts at its wrap target, not at its first instruction. */
+    /* ndb_ichain: OUT and SET = OE_DAISY_IDENT, JMP = BAPR_IN (1 = BAPR~
+     * low), no autopull (it pulls itself, without blocking). Starts at its
+     * wrap target. */
     off = (uint)pio_add_program(PIO_GRANT, &ndb_ichain_program);
     slot(NDB_SM_ICHAIN, PIO_GRANT, 2u, off, ndb_ichain_wrap_target);
-    g_ichain_guard = off + ndb_ichain_offset_guard;
     c = ndb_ichain_program_get_default_config(off);
+    sm_config_set_out_pins(&c, NDB_PIN_OE_DAISY_IDENT, 1u);
     sm_config_set_set_pins(&c, NDB_PIN_OE_DAISY_IDENT, 1u);
-    sm_config_set_in_pins(&c, NDB_PIN_BAPR_IN);
-    sm_config_set_in_pin_count(&c, 1u);
-    sm_config_set_jmp_pin(&c, NDB_PIN_INIDENT_IN);
-    sm_config_set_out_shift(&c, true, true, 32u);
+    sm_config_set_jmp_pin(&c, NDB_PIN_BAPR_IN);
+    sm_config_set_out_shift(&c, true, false, 32u);
     pio_sm_init(PIO_GRANT, 2u, g_sm[NDB_SM_ICHAIN].start, &c);
 
     /* ndb_dma_cycle: OUT = BAPR, BDRY, BINPUT, BDAP; SIDE = BD_OE_BUS;

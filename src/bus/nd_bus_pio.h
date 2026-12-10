@@ -73,11 +73,19 @@ typedef struct nd_bus_pio_ll
     /* Level at a pin, whoever drives it (gpio_get). */
     bool (*pin)(void *ctx, unsigned gpio);
 
-    /* Ask ndb_ichain to block (true) or open (false) the IDENT chain. Opening
-     * happens at once; blocking when the bus has been quiet (read the pin,
-     * NDB_PIN_OE_DAISY_IDENT, to see it in place). False if the request could
-     * not be queued: ask again. */
+    /* Tell ndb_ichain what the IDENT chain should be: blocked (true) or open
+     * (false). It is applied at the next BAPR~ falling edge and held until
+     * the one after (ND-06.016.01 p IV-2-9/IV-2-10; the 3207's 74LS273
+     * clocked on BAPR~) - never in between, so never while a search passes.
+     * False if the wish could not be queued: say it again. */
     bool (*chain_request)(void *ctx, bool block);
+
+    /* Open the IDENT chain NOW, not at the next edge, and forget any wish
+     * that is waiting: ndb_ichain stopped, FIFO emptied, X = 0, the pin set
+     * open, restarted. Only for the late re-open of a search that stopped at
+     * our blocked slot and is not ours (opening late is safe), and for an
+     * engine reset. */
+    void (*chain_open_now)(void *ctx);
 
     /* Every bus pin the PIO drives back to its idle level (after an abort,
      * with the state machines that drive them restarted). */

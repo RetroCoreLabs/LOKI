@@ -27,7 +27,9 @@
 **   IOX  - a read or write to one of our registers is answered with the   **
 **          right word, inside the 8 us, and let go when BIOXE~ goes high; **
 **          a cycle for another card is left alone;                        **
-**   IDENT- chain blocked before an interrupt line goes low; a search for  **
+**   IDENT- chain block asked for before an interrupt line goes low; the   **
+**          chain changes only at a BAPR~ falling edge (also on a slow     **
+**          bus, the search up to 1.2 us after BAPR~); a search for        **
 **          our level is answered with the ident code and the line let go; **
 **          any other search is passed on; never both;                     **
 **   all  - set-up and hold of every latch that is clocked; BD and DBUS    **
@@ -256,6 +258,20 @@ typedef struct
     bool     we_drove_bapr;                 /* in the current round */
     bool     grant_lost;                    /* a foreign grant never got through */
 
+    /* The IDENT chain enable and the BAPR~ edge (ND-06.016.01 p IV-2-9/10:
+     * a card's interrupt status is frozen at BAPR~; the 3207 clocks its
+     * 74LS273 on the BAPR~ falling edge). */
+    ps_t     d_ident_gap;                   /* > 0: BAPR~ high -> BINIDENT~ low takes this long  *
+                                             * (a slow bus), instead of d_cpu_ident from BAPR~ */
+    ps_t     t_bapr_edge;                   /* last BAPR~ falling edge, as LOKI's pad saw it  */
+    bool     chain_checks;                  /* check the chain against the BAPR~ edges        */
+    struct { ps_t t; int v; } chain_req[8]; /* what C asked ndb_ichain for, and when (ring)   */
+    unsigned chain_req_n;
+    int      chain_req_last;                /* the last thing asked for, 1 = blocked          */
+    int      ident_expect;                  /* this IDENT's BAPR~ edge: 1 = the block was     *
+                                             * asked for before it, 0 = not, -1 = too close   */
+    bool     ident_expect_set;
+
     int      violations;
     char     first_violation[200];
 } world;
@@ -270,12 +286,58 @@ static void violation(const char *what)
     W.violations++;
 }
 
+/* ---- what C asked the IDENT chain for ----------------------------------- */
+static void chain_note(int v)
+{
+    W.chain_req[W.chain_req_n % 8u].t = W.now;
+    W.chain_req[W.chain_req_n % 8u].v = v;
+    W.chain_req_n++;
+    W.chain_req_last = v;
+}
+
+/* What the chain should be after the BAPR~ edge at `edge`: the last request
+ * C made before it (1 = blocked), or -1 if C changed its request so close to
+ * the edge that either answer is right (the PIO picks a request up within 4
+ * cycles and sees the pin 2-3 cycles late). */
+#define CHAIN_EDGE_BEFORE  NS(50)
+#define CHAIN_EDGE_AFTER   NS(30)
+static int chain_asked_at(ps_t edge)
+{
+    int before = 0;
+    ps_t t_before = -NS(1000000000);
+    bool close_change = false;
+    unsigned k, n = W.chain_req_n < 8u ? W.chain_req_n : 8u;
+
+    for (k = 0u; k < n; k++)
+    {
+        const unsigned i = (W.chain_req_n - 1u - k) % 8u;
+
+        if (W.chain_req[i].t <= edge - CHAIN_EDGE_BEFORE)
+        {
+            if (W.chain_req[i].t > t_before)
+            {
+                t_before = W.chain_req[i].t;
+                before = W.chain_req[i].v;
+            }
+        }
+    }
+    for (k = 0u; k < n; k++)
+    {
+        const unsigned i = (W.chain_req_n - 1u - k) % 8u;
+
+        if (W.chain_req[i].t > edge - CHAIN_EDGE_BEFORE && W.chain_req[i].t <= edge + CHAIN_EDGE_AFTER &&
+            W.chain_req[i].v != before)
+            close_change = true;
+    }
+    return close_change ? -1 : before;
+}
+
 /* ---- events ----------------------------------------------------------- */
 enum {
     EV_PIN, EV_DBUS, EV_U789, EV_BD_OURS, EV_LINE, EV_PULL, EV_INPAD, EV_CAPTURE, EV_LATCHCLK,
     EV_IN_EN, EV_U14, EV_OUTGRANT, EV_U14I, EV_OUTIDENT, EV_MEM_BD, EV_BCU_START, EV_BCU_GRANT,
     EV_BCU_TIMEOUT, EV_BCU_RELEASE, EV_FOREIGN_BDRY, EV_CPU_BEGIN, EV_CPU_END, EV_CPU_IO,
-    EV_CPU_TIMEOUT, EV_OTHER
+    EV_CPU_TIMEOUT, EV_OTHER, EV_CHAIN_CHECK
 };
 
 typedef struct { ps_t t; unsigned seq; int kind; int a; uint32_t b; } event;
@@ -524,7 +586,9 @@ static void cpu_step(int step, uint32_t id)
 
     case CS_BAPR_END:
         pull(L_BAPR, SRC_CPU, false);
-        if (W.cpu_kind == CPU_IDENT)
+        if (W.cpu_kind == CPU_IDENT && W.d_ident_gap > 0)
+            at(W.now + W.d_ident_gap, EV_CPU_IO, CS_STROBE, id);        /* a slow bus */
+        else if (W.cpu_kind == CPU_IDENT)
             at(W.cpu_t_start + W.d_cpu_ident, EV_CPU_IO, CS_STROBE, id);
         else
             at(W.now + W.d_cpu_ioxe, EV_CPU_IO, CS_STROBE, id);
@@ -728,8 +792,11 @@ static void dispatch(const event *e)
                 violation("LE_INT rose while the PIO was not driving DBUS");
             if (W.now - W.dbus_t < REQ_LATCH_SETUP)
                 violation("DBUS changed less than 2 ns before LE_INT rose");
-            if (rising != 0u && W.u14i_on)
-                violation("an interrupt line went low with the IDENT chain not blocked");
+            /* Block first, line after - but the block is taken at the next
+             * BAPR~ edge (the one of any search this line can cause), so what
+             * must come first is C's wish for it, not the pin. */
+            if (rising != 0u && W.chain_req_last != 1)
+                violation("an interrupt line went low before the IDENT chain block was asked for");
             W.le_int_rise_t = W.now;
             W.u16 = W.dbus_out;
             W.u16_writes++;
@@ -750,7 +817,24 @@ static void dispatch(const event *e)
         if (gpio == (int)NDB_PIN_OE_DAISY_GRANT)
             at(W.now + (lvl ? W.d_u14_dis : W.d_u14_en), EV_U14, 0, (uint32_t)!lvl);
         if (gpio == (int)NDB_PIN_OE_DAISY_IDENT)
+        {
+            /* The chain enable may change only just after a BAPR~ falling
+             * edge (it is frozen there, as the 3207's 74LS273), never while
+             * a search is on BINIDENT~ - except the late re-open of a search
+             * that stopped at us and is not ours (opening late is safe). */
+            if (W.chain_checks)
+            {
+                const bool near_edge = W.now - W.t_bapr_edge <= NS(80);
+
+                if (lvl == 1 && W.line[L_INIDENT].v == 0)
+                    violation("the IDENT chain was blocked while BINIDENT was low");
+                else if (lvl == 1 && !near_edge)
+                    violation("the IDENT chain was blocked away from a BAPR falling edge");
+                else if (lvl == 0 && W.line[L_INIDENT].v != 0 && !near_edge)
+                    violation("the IDENT chain was opened away from a BAPR falling edge and outside a search");
+            }
             at(W.now + (lvl ? W.d_u14_dis : W.d_u14_en), EV_U14I, 0, (uint32_t)!lvl);
+        }
         break;
     }
 
@@ -807,7 +891,31 @@ static void dispatch(const event *e)
         W.in_pad[e->a].t = W.now;
         if (e->a == L_BAPR)
             at(W.now + W.d_xor, EV_LATCHCLK, 0, (uint32_t)(W.in_pad[L_BAPR].v ^ W.capture.v));
+        if (e->a == L_BAPR && e->b == 1u)
+        {
+            W.t_bapr_edge = W.now;
+            if (W.chain_checks)
+                at(W.now + NS(90), EV_CHAIN_CHECK, 0, (uint32_t)W.now);
+        }
         break;
+
+    case EV_CHAIN_CHECK:
+    {
+        /* 90 ns after a BAPR~ edge: the chain is what C asked for before it.
+         * (Event times are relative: the edge is now - 90 ns.) */
+        const ps_t edge = W.now - NS(90);
+        const int  want = chain_asked_at(edge);
+
+        if (W.cpu_kind == CPU_IDENT && !W.ident_expect_set)
+        {
+            W.ident_expect = want;
+            W.ident_expect_set = true;
+        }
+        if (want >= 0 && W.pin[NDB_PIN_OE_DAISY_IDENT] != want)
+            violation(want ? "a chain block asked for before a BAPR edge was not in place after it"
+                           : "the chain was blocked at a BAPR edge although C had not asked for it");
+        break;
+    }
 
     case EV_CAPTURE:
         if (W.capture.v != (int)e->b)
@@ -1173,10 +1281,9 @@ static void pio_setup(unsigned sync_stages, unsigned irq_latency)
 
     m = pio_sim_get_sm(&S, BLK_GRANT, k_sm_index[NDB_SM_ICHAIN]);
     PROGRAM(m, ndb_ichain);
+    m->out_base = NDB_PIN_OE_DAISY_IDENT;  m->out_count = 1u;
     m->set_base = NDB_PIN_OE_DAISY_IDENT;  m->set_count = 1u;
-    m->in_base  = NDB_PIN_BAPR_IN;         m->in_count = 1u;
-    m->jmp_pin  = NDB_PIN_INIDENT_IN;
-    m->autopull = true;
+    m->jmp_pin  = NDB_PIN_BAPR_IN;
     m->in_shift_right = true;
 
     m = pio_sim_get_sm(&S, BLK_CYCLE, k_sm_index[NDB_SM_CYCLE]);
@@ -1272,17 +1379,24 @@ static bool ll_pin(void *ctx, unsigned gpio)
     return W.pin[gpio] != 0;
 }
 
-/* One word for ndb_ichain: two instructions. In the simulator every program
- * is loaded at address 0, so "jmp guard" is "jmp 0". */
+/* C's wish for ndb_ichain, one word: 1 = blocked, 0 = open. */
 static bool ll_chain_request(void *ctx, bool block)
 {
-    const uint32_t nop  = 0xA042u;                          /* mov y, y    */
-    const uint32_t word = (block ? (0x0000u + ndb_ichain_offset_guard)
-                                 : 0xE000u)                 /* set pins, 0 */
-                          | (nop << 16);
-
     (void)ctx;
-    return pio_sim_tx_put(&S, k_sm_block[NDB_SM_ICHAIN], k_sm_index[NDB_SM_ICHAIN], word);
+    if (!pio_sim_tx_put(&S, k_sm_block[NDB_SM_ICHAIN], k_sm_index[NDB_SM_ICHAIN], block ? 1u : 0u))
+        return false;
+    chain_note(block ? 1 : 0);
+    return true;
+}
+
+/* The chain open now, as the RP2350 ll does it: state machine restarted
+ * (here that also empties the FIFO and clears X), the pin set open. */
+static void ll_chain_open_now(void *ctx)
+{
+    (void)ctx;
+    pio_sim_sm_start(&S, k_sm_block[NDB_SM_ICHAIN], k_sm_index[NDB_SM_ICHAIN]);
+    pio_sim_preset_pin(&S, BLK_GRANT, NDB_PIN_OE_DAISY_IDENT, false, true);
+    chain_note(0);
 }
 
 static void ll_release_bus(void *ctx)
@@ -1301,6 +1415,7 @@ static const nd_bus_pio_ll g_ll = {
     .flag_clear  = ll_flag_clear,
     .pin         = ll_pin,
     .chain_request = ll_chain_request,
+    .chain_open_now = ll_chain_open_now,
     .release_bus = ll_release_bus
 };
 
@@ -1533,6 +1648,8 @@ static void world_reset(corner c, uint32_t seed, unsigned sync_stages, unsigned 
     for (i = 0; i < 3; i++)
         W.le_rise_t[i] = long_ago;
     W.addr_hold_until = long_ago;
+    W.t_bapr_edge = long_ago;
+    W.chain_checks = true;                  /* every test: the chain only at BAPR~ edges */
     W.t_grant = W.t_bapr_fall = W.t_bapr_rise = W.t_bdap_fall = W.t_bdap_rise = W.t_bdry_fall = W.t_capture = -1;
     W.m_addr_setup = W.m_addr_hold = W.m_data_setup = W.m_dir_setup = -1;
     W.cpu_t_start = W.cpu_t_strobe = W.cpu_t_bdry = W.cpu_t_strobe_end = W.cpu_t_done = -1;
@@ -1632,6 +1749,8 @@ static void cpu_request(int kind, uint32_t addr, uint16_t wdata, bool other_answ
     W.cpu_done = false;
     W.cpu_timed_out = false;
     W.cpu_got = 0u;
+    W.ident_expect = -2;
+    W.ident_expect_set = false;
     W.loki_bdry_falls = W.loki_binput_falls = 0;
     at(W.now + delay, EV_CPU_IO, CS_BEGIN, 0u);
 }
@@ -2256,14 +2375,17 @@ static bool wait_breq(void)
     return W.pin[NDB_PIN_BREQ_OUT] == 0;
 }
 
+/* Run until C has asked ndb_ichain for the chain `blocked`. The pin itself
+ * follows at the next BAPR~ edge (the chain is frozen there, as on ND's
+ * cards), which EV_CHAIN_CHECK checks at every edge. */
 static bool wait_chain(bool blocked)
 {
     unsigned n;
 
-    for (n = 0u; n < 600u + 8u * g_poll_period && W.u14i_on == blocked; n++)
+    for (n = 0u; n < 600u + 8u * g_poll_period && W.chain_req_last != (int)blocked; n++)
         tick();
-    run_cycles(3u * g_poll_period);         /* ... and seen in place by the driver */
-    return W.u14i_on != blocked;
+    run_cycles(3u * g_poll_period);
+    return W.chain_req_last == (int)blocked;
 }
 
 #define NEED(cond, what) do {                                                        \
@@ -2318,7 +2440,7 @@ static bool slave_scenario(corner c, uint32_t seed, slave_tally *t)
     /* -- an interrupt on level 12: chain blocked, then the line -- */
     irq_raise(12u);
     NEED(wait_mask(0x04u), "interrupt: BINT12 did not go low");
-    NEED(!W.u14i_on, "interrupt: the IDENT chain is not blocked");
+    NEED(W.chain_req_last == 1, "interrupt: the IDENT chain block was not asked for");
     run_cycles(3u * g_poll_period);
 
     /* -- a search for level 10: not ours, the card behind us is flagged -- */
@@ -2612,6 +2734,113 @@ static void test_ident_race(void)
     CHECK(ours > 0 && theirs > 0, "IDENT race: the sweep covers both outcomes");
 }
 
+/* ---- a slow bus: the search comes long after BAPR~ -------------------------- *
+ * The rule of the real cards (ND-06.016.01 p IV-2-9/IV-2-10: the interrupt
+ * status is frozen at BAPR~, STOPIDENT = interrupt on the level AND the status
+ * at BAPR~; the 3207 clocks a 74LS273 on the BAPR~ falling edge): the IDENT
+ * chain may only change at a BAPR~ falling edge and holds until the next one.
+ * Here the search reaches our slot 800 ns or 1.2 us after BAPR~ goes high -
+ * far more than the 100-160 ns of the other tests - and the card behind us is
+ * flagged for level 12. We raise level 12 at moments before BAPR~, inside the
+ * pulse, in the gap and during the search. Checked, all through:
+ *   - the chain is never blocked while BINIDENT~ is low, and changes only
+ *     just after a BAPR~ edge (the late re-open of a search that stopped at
+ *     us and is not ours aside);
+ *   - no search is cut short;
+ *   - a block C asked for before a BAPR~ edge is in place after it, one
+ *     asked for after the edge waits for the next edge;
+ *   - so: block asked for before the IDENT's BAPR~ -> we answer; after it ->
+ *     the card behind us answers, and our request is answered by the next
+ *     search. */
+static void test_ident_slow_bus(void)
+{
+    static const unsigned periods[] = { 8u, 30u, 150u };
+    static const double   gaps_ns[] = { 800.0, 1200.0 };
+    int bad = 0, ours = 0, theirs = 0, runs = 0, unsure = 0;
+    uint32_t seed = 31000u;
+    unsigned p, gi, step;
+
+    for (gi = 0u; gi < sizeof gaps_ns / sizeof gaps_ns[0]; gi++)
+    {
+        for (p = 0u; p < sizeof periods / sizeof periods[0]; p++)
+        {
+            const ps_t early = (ps_t)(5u * periods[p]) * T_CLK + NS(400);
+            const ps_t late  = NS(100) + NS(gaps_ns[gi]) + NS(700);
+
+            for (step = 0u; step <= 120u; step++)
+            {
+                ps_t offset, t_bapr;
+                bool raised = false, answered, passed, ok;
+                unsigned n;
+
+                seed++;
+                g_poll_period = periods[p];
+                world_reset(CORNER_RANDOM, seed, 2u + (seed & 1u), 1u + ((seed >> 1) & 1u),
+                            (ps_t)(seed * 613u % (uint32_t)T_CLK));
+                W.d_ident_gap = NS(gaps_ns[gi]);
+                W.chain_checks = true;
+                if (seed % 3u == 0u)
+                    W.d_other_ident = NS(700);      /* a slow card: the search stays long */
+                /* from well before BAPR~ to well into the search, plus a random part */
+                offset = -early + (ps_t)step * ((early + late) / 120) + (ps_t)(rng_next() % 20000u) - NS(10);
+                cpu_request(CPU_IDENT, k_level_code[2], 0u, true, early + NS(100));
+                t_bapr = W.now + early + NS(100) + W.d_cpu_asetup;
+                for (n = 0u; n < 20000u && !W.cpu_done && S.error == NULL; n++)
+                {
+                    if (!raised && W.now >= t_bapr + offset)
+                    {
+                        irq_raise(12u);
+                        raised = true;
+                    }
+                    tick();
+                }
+                if (!raised)
+                    irq_raise(12u);
+
+                answered = W.cpu_got == IDENT_CODE(12u);
+                passed   = W.cpu_got == W.other_code;
+                ok = W.cpu_done && !W.cpu_timed_out && W.violations == 0 && S.error == NULL &&
+                     ((answered && W.loki_bdry_falls == 1 && W.outident_falls == 0 && D.idents == 1) ||
+                      (passed && W.loki_bdry_falls == 0 && D.idents == 0));
+                /* who answers follows from what C had asked for at the BAPR~ edge */
+                if (ok && W.ident_expect == 1 && !answered)
+                    ok = false;
+                if (ok && W.ident_expect == 0 && !passed)
+                    ok = false;
+                if (W.ident_expect < 0)
+                    unsure++;
+                if (ok && answered)
+                    ours++;
+                if (ok && passed)
+                {
+                    /* our request is still there: the next (slow) search finds it */
+                    theirs++;
+                    run_cycles(200u + 3u * g_poll_period);
+                    ok = wait_mask(0x04u) &&
+                         cpu_cycle(CPU_IDENT, k_level_code[2], 0u, false) && W.cpu_got == IDENT_CODE(12u) &&
+                         W.ident_expect == 1 && W.violations == 0;
+                }
+                runs++;
+                if (!ok)
+                {
+                    bad++;
+                    if (bad <= 4)
+                        printf("    gap %.0f ns, a pass every %u cycles, raised %+.0f ns from BAPR: done=%d timeout=%d "
+                               "got=%o expect=%d bdry=%d outident=%d idents=%d viol=%d (%s)\n",
+                               gaps_ns[gi], g_poll_period, (double)offset / 1000.0, (int)W.cpu_done,
+                               (int)W.cpu_timed_out, (unsigned)W.cpu_got, W.ident_expect, W.loki_bdry_falls,
+                               W.outident_falls, D.idents, W.violations, W.violations ? W.first_violation : "-");
+                }
+            }
+        }
+    }
+    printf("  %d runs on a slow bus (search 0.8 / 1.2 us after BAPR): we answered %d, the card behind us %d, "
+           "%d raised too close to the edge to call\n", runs, ours, theirs, unsure);
+    CHECK_EQ(bad, 0, "slow bus: the IDENT chain changes only at a BAPR edge; no search cut; "
+                     "a block asked for before the edge counts at that edge, one after it at the next");
+    CHECK(ours > 0 && theirs > 0, "slow bus: the sweep covers both outcomes");
+}
+
 /* ---- the bus loop far too slow: the CPU gives up on us ---------------------- *
  * One pass every 4 us cannot answer a write inside 8 us (it takes three
  * passes). The CPU ends the cycle itself. Whatever state that leaves the
@@ -2806,7 +3035,7 @@ static void test_script_abort(void)
     CHECK(cpu_cycle(CPU_IOX_READ, DEV_READ_ADDR, 0u, false) && W.cpu_got == D.read_value,
           "hung answer: the next read is answered");
     irq_raise(10u);
-    CHECK(wait_mask(0x01u) && !W.u14i_on, "hung answer: an interrupt goes out behind a blocked chain again");
+    CHECK(wait_mask(0x01u) && W.chain_req_last == 1, "hung answer: an interrupt goes out again, the chain block asked for first");
     run_cycles(3u * g_poll_period);
     CHECK(cpu_cycle(CPU_IDENT, k_level_code[0], 0u, false) && W.cpu_got == IDENT_CODE(10u),
           "hung answer: and its search is answered");
@@ -2882,6 +3111,7 @@ int main(void)
 
     test_interlock();
     test_ident_race();
+    test_ident_slow_bus();
     test_dma_during_cycle();
     test_cpu_gives_up();
     test_script_abort();

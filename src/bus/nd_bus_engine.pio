@@ -22,8 +22,8 @@
 ;   PIO1  GPIOBASE 16  ndb_grant      BREQ~, freeze at BMEM~, take or pass
 ;                      ndb_cgate      lets C's DBUS commands through, but not
 ;                                     during our own DMA cycle
-;                      ndb_ichain     blocks / opens the IDENT chain, never
-;                                     while a search is on its way
+;                      ndb_ichain     blocks / opens the IDENT chain, only at
+;                                     a BAPR~ falling edge
 ;   PIO2  GPIOBASE 16  ndb_dma_cycle  BD drivers and strobes of the DMA cycle
 ;                      ndb_berr       BERROR~ latch for the DMA cycle
 ;                      ndb_exec       runs the IOX / IDENT answer scripts
@@ -157,33 +157,44 @@ go:
 ;-----------------------------------------------------------------------------
 ; ndb_ichain - PIO1. The IDENT chain enable (OE_DAISY_IDENT: 1 = blocked).
 ;
-; Opening the chain is always safe. Blocking it is not: a block that lands
-; while BINIDENT~ is passing through U14 cuts the search short for the cards
-; behind us. C cannot time that, so it only asks, and this program blocks
-; when no search can be on its way: BINIDENT~ high and no address strobe
-; (BAPR~) for 12 looks in a row, 4 cycles apart = 320 ns. A search follows
-; its BAPR~ by about 100 ns (ND-06.016.01 p129), so one that is coming has
-; been seen as BAPR~. Any BAPR~ or BINIDENT~ starts the count again.
+; The chain changes ONLY at a BAPR~ falling edge, and holds until the next
+; one - as on ND's own cards: the interrupt status is frozen at BAPR~ and
+; STOPIDENT = interrupt on the level AND the status at BAPR~ (ND-06.016.01
+; p IV-2-9/IV-2-10); the 3207 bus interface does it with a 74LS273 clocked
+; on the BAPR~ falling edge. A search follows its own BAPR~ (about 100 ns
+; after it on a fast bus, much later on a slow one), so a block taken at
+; that edge is in place before the search reaches our slot, however long
+; the gap - and the chain never changes while a search passes through U14.
+; C only says what it wants; this program applies it at the next edge. A
+; wish that comes after an edge waits for the next one. Refresh cycles carry
+; no BAPR~ and change nothing.
 ;
-; Pins:  SET  base OE_DAISY_IDENT (GPIO47), 1 pin
-;        IN   base BAPR_IN (GPIO20), IN_COUNT 1: "mov y, pins" is BAPR alone
-;        JMP  pin INIDENT_IN (GPIO38)
-; Autopull at 32 bits. C sends one word per change, two instructions:
-;        open :  "set pins, 0", then a no-op
-;        block:  "jmp guard" (the address this program is loaded at), no-op
-; The state machine starts at the wrap target, not at the first instruction.
+; One exception, not done here: the late re-open of a search that stopped at
+; us and is not ours (opening late is safe). C does that itself, with the
+; state machine stopped (nd_bus_pio_ll.chain_open_now).
+;
+; Pins:  OUT  base OE_DAISY_IDENT (GPIO47), 1 pin ("mov pins, x")
+;        SET  base OE_DAISY_IDENT (GPIO47), 1 pin (for C's forced open)
+;        JMP  pin BAPR_IN (GPIO20): 1 = BAPR~ low on the bus (74LVC14)
+; TX: C's wish, one word per change: 1 = blocked, 0 = open (bit 0 only).
+; X holds the wish; "pull noblock" reloads it from the FIFO, or keeps it
+; (an empty FIFO copies X into the OSR). The edge is seen within 4 cycles
+; (27 ns) plus the input synchroniser.
+; The state machine starts at the wrap target.
 ;-----------------------------------------------------------------------------
 .program ndb_ichain
-public guard:
-    set x, 11               ; 12 looks
-quiet:
-    jmp pin guard           ; a search is at our slot: let it pass, start over
-    mov y, pins             ; BAPR~
-    jmp y-- guard           ; an address cycle: a search may follow, start over
-    jmp x-- quiet
-    set pins, 1             ; the bus was quiet for 320 ns: block
 .wrap_target
-    out exec, 16            ; C's next instruction
+bapr_low:
+    pull noblock            ; C's newest wish, or X again
+    mov x, osr
+    jmp pin bapr_low        ; BAPR~ still low: wait until it is released
+bapr_high:
+    pull noblock
+    mov x, osr
+    jmp pin edge            ; BAPR~ fell: apply
+    jmp bapr_high
+edge:
+    mov pins, x             ; the chain as C wants it, until the next edge
 .wrap
 
 ;-----------------------------------------------------------------------------

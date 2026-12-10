@@ -251,24 +251,26 @@ static void queue_answer(uint32_t raw24)
     }
 }
 
-/* The IDENT chain enable. C only asks: ndb_ichain opens at once, and blocks
- * when no search can be on its way - which may take a while. Whether the
- * block is in place is read back from the pin, a pass later at the earliest.
- * Opening also takes back a block that is still waiting: otherwise it would
- * land later, behind C's back. */
+/* The IDENT chain enable. C only says what it wants; ndb_ichain applies it
+ * at the next BAPR~ falling edge and holds it until the one after, like the
+ * interrupt status register of ND's own cards (ND-06.016.01 p IV-2-9/IV-2-10:
+ * the status is frozen at BAPR~; the 3207 clocks a 74LS273 on BAPR~). A
+ * block is therefore in place before the search of that address cycle
+ * reaches us, however long the bus takes, and the chain never changes while
+ * a search passes. Opening follows the same rule. */
 static void chain_apply(bool want_block)
 {
-    if (want_block)
-    {
-        if (!g.chain_want && g.ll->chain_request(g.ll->ctx, true))
-            g.chain_want = true;
-    }
-    else if (g.chain_want || g.ll->pin(g.ll->ctx, NDB_PIN_OE_DAISY_IDENT))
-    {
-        g.ll->restart(g.ll->ctx, NDB_SM_ICHAIN);
-        if (g.ll->chain_request(g.ll->ctx, false))
-            g.chain_want = false;
-    }
+    if (want_block != g.chain_want && g.ll->chain_request(g.ll->ctx, want_block))
+        g.chain_want = want_block;
+}
+
+/* The one change that does not wait for an edge: a search stopped at our
+ * blocked slot and is not ours - open now, it goes on to the next slot,
+ * late but whole. Any wish still waiting is dropped with it. */
+static void chain_open_now(void)
+{
+    g.ll->chain_open_now(g.ll->ctx);
+    g.chain_want = false;
 }
 
 /* Everything of ours off the bus and the engine back to its first
@@ -288,7 +290,7 @@ static void engine_reset(void)
     g.ll->flag_clear(g.ll->ctx, NDB_FLAG_DMA_CYCLE);
     g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
 
-    g.ll->chain_request(g.ll->ctx, false);                      /* opening is always safe */
+    g.ll->chain_open_now(g.ll->ctx);                            /* opening is always safe */
     g.chain_want = g.chain_blocked = false;
     nd_bus_ident_gate_init(&g.gate);
     if (g.dev != NULL)
@@ -309,7 +311,7 @@ void nd_bus_pio_init(const nd_bus_pio_ll *ll)
     memset(&g, 0, sizeof g);
     g.ll = ll;
     nd_bus_ident_gate_init(&g.gate);
-    g.ll->chain_request(g.ll->ctx, false);                     /* chain passes */
+    g.ll->chain_open_now(g.ll->ctx);                           /* chain passes */
     /* U16 powers up with anything in it: write "all released". */
     mask_write(0u);
 }
@@ -589,10 +591,23 @@ static void slave_step(bool bioxe, bool binident)
         if (!bioxe && !binident)
         {
             /* Nothing at our slot: let the gate block or open the chain and
-             * put interrupt lines on the bus (block first, line a pass later). */
+             * put interrupt lines on the bus. The block is asked for first and
+             * the line goes out at once, in the same pass: there is no block
+             * to wait for, because ndb_ichain takes the wish (within 4 PIO
+             * cycles, before ndb_dbus can get the line out) and applies it at
+             * the next BAPR~ edge - the edge of any search our line can cause.
+             * So the gate is told the chain is blocked as soon as it is
+             * WANTED, not when the pin shows it. */
             gate_levels(&gin, BD_RELEASED);
+            gin.chain_is_blocked = g.chain_want;
             nd_bus_ident_gate_step(&g.gate, &gin, &gout);
             chain_apply(gout.chain_block);
+            if (gout.chain_block && g.chain_want && !gin.chain_is_blocked)
+            {
+                gate_levels(&gin, BD_RELEASED);         /* the wish is out: the line may go */
+                gin.chain_is_blocked = true;
+                nd_bus_ident_gate_step(&g.gate, &gin, &gout);
+            }
             mask_service(gout.bus_mask);
             break;
         }
@@ -747,7 +762,9 @@ static void slave_step(bool bioxe, bool binident)
             if (!gout.ident_n)                          /* our level, but no device has a code */
                 nd_bus_ident_gate_declined(&g.gate, &gout);
             slave_released();
-            chain_apply(gout.chain_block);              /* open: the search goes on */
+            chain_open_now();                           /* not ours: open now, the search goes on, *
+                                                         * late but whole (the one change that     *
+                                                         * does not wait for a BAPR~ edge)         */
             g.sl = SL_IDENT_PASSING;
         }
         break;
