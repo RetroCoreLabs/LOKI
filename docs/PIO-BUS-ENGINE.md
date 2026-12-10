@@ -295,6 +295,19 @@ never came back, answers taken back.
 12. **Slower than ND's own controller.** The 3207 has BAPR~ out 30–40 ns after the grant and BDAP~ at
     about 100 ns; LOKI needs 530–650 ns to BDAP~. Most of it is margin (8 cycles each for set-up) and
     the wait for BAPR~ to be seen high again. There is room to shorten it if a machine needs it.
+13. **OPEN, test red: the CPU's IOX reads get no answer while a device runs DMA.** `host_pio_devices`
+    (`test/host/test_pio_devices.c`, `test_floppy_1560`) runs the booted floppy program's first
+    command (1024 words by DMA) and polls the floppy status meanwhile, as the program does. The DMA
+    itself is right (all 1024 words land in memory), but all 130 status reads made while it runs
+    end on the CPU's 8 µs bus timer: LOKI does not answer them. Not yet found whether the driver
+    puts the DMA words ahead of the answer, or something else.
+14. **OPEN, test red: the bus model lets the CPU onto BD while a DMA read still holds BDAP~.** Same
+    test, measured: a DMA read (address 000101) has BDAP~ low from 531818.3 ns; the bus control
+    unit ends the round 5–40 ns after BDRY~, the waiting CPU starts its IOX cycle, and at
+    532056.6 ns the CPU and the memory drive BD together (BDAP~ still low, item 5: LOKI takes the
+    word up to 120 ns after BDRY~). Not known from an ND source whether the bus is free at BDRY~
+    or only when the master lets BDAP~ go, so it is not known whether the model or the engine is
+    wrong.
 
 ## PIO bus front-end + the ownership arbiter (anti-collision interlock)
 
