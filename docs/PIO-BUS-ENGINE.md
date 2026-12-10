@@ -273,7 +273,12 @@ never came back, answers taken back.
    comes about 100 ns after BAPR~. An interrupt is raised only after a BAPR~ edge: a bus with no
    BAPR~ at all (only refresh) never takes the block, which is also true of ND's own cards.
 5. **Read data hold.** LOKI takes a DMA read word up to 120 ns after BDRY~ falls, with BDAP~ still
-   low. That memory keeps the data on BD while BDAP~ is low is still not confirmed from an ND source.
+   low. ND-06.016.01 Fig. V.4.1 (p140) draws the memory's data on BD until just after BDAP~ goes
+   high, and BDRY~ going high after BDAP~; the text (p140, p141) says the bus cycle ends, and the
+   next one may begin, at the trailing edge of BDRY~ - the leading edge only ends the grant. So the
+   data is drawn as held while BDAP~ is low, but ND gives no time in ns for how long a memory keeps
+   it. The bus model in `test/host/test_pio_bus.c` follows that rule: no CPU cycle and no new DMA
+   round starts while a round's BDRY~ is still low.
 6. **A search right after another one.** After a search for another level went through our blocked
    slot the chain is open until C has asked for the block again (two to three passes) and the next
    BAPR~ edge has come. A search for our own level whose BAPR~ comes before C's wish is passed on;
@@ -295,19 +300,6 @@ never came back, answers taken back.
 12. **Slower than ND's own controller.** The 3207 has BAPR~ out 30–40 ns after the grant and BDAP~ at
     about 100 ns; LOKI needs 530–650 ns to BDAP~. Most of it is margin (8 cycles each for set-up) and
     the wait for BAPR~ to be seen high again. There is room to shorten it if a machine needs it.
-13. **OPEN, test red: the CPU's IOX reads get no answer while a device runs DMA.** `host_pio_devices`
-    (`test/host/test_pio_devices.c`, `test_floppy_1560`) runs the booted floppy program's first
-    command (1024 words by DMA) and polls the floppy status meanwhile, as the program does. The DMA
-    itself is right (all 1024 words land in memory), but all 130 status reads made while it runs
-    end on the CPU's 8 µs bus timer: LOKI does not answer them. Not yet found whether the driver
-    puts the DMA words ahead of the answer, or something else.
-14. **OPEN, test red: the bus model lets the CPU onto BD while a DMA read still holds BDAP~.** Same
-    test, measured: a DMA read (address 000101) has BDAP~ low from 531818.3 ns; the bus control
-    unit ends the round 5–40 ns after BDRY~, the waiting CPU starts its IOX cycle, and at
-    532056.6 ns the CPU and the memory drive BD together (BDAP~ still low, item 5: LOKI takes the
-    word up to 120 ns after BDRY~). Not known from an ND source whether the bus is free at BDRY~
-    or only when the master lets BDAP~ go, so it is not known whether the model or the engine is
-    wrong.
 
 ## PIO bus front-end + the ownership arbiter (anti-collision interlock)
 

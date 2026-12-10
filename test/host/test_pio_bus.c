@@ -210,6 +210,8 @@ typedef struct
     /* bus control unit */
     bool     bcu_round;                     /* BMEM~ is low for a DMA round */
     bool     bcu_start_pending;
+    bool     bus_tail;                      /* a round's BDRY~ fell and has not risen yet:
+                                             * the bus is not free (ND-06.016.01 p140-141) */
     int      bcu_round_id;
     bool     bcu_timeout_on;                /* the CPU's bus timer runs */
     ps_t     bcu_round_t;
@@ -560,7 +562,7 @@ static void cpu_step(int step, uint32_t id)
     switch (step)
     {
     case CS_BEGIN:
-        if (W.bcu_round || W.cpu_cycle || W.cpu_kind != CPU_NONE)
+        if (W.bcu_round || W.bus_tail || W.cpu_cycle || W.cpu_kind != CPU_NONE)
         {
             at(W.now + NS(50), EV_CPU_IO, CS_BEGIN, 0u);    /* the bus is taken: later */
             break;
@@ -742,7 +744,20 @@ static void set_line(int id, int level)
                     W.m_grant_to_bdap = W.t_bdap_fall - W.t_grant;
                 }
                 at(W.now + W.d_bcu_rel, EV_BCU_RELEASE, W.bcu_round_id, 0u);
+                /* The leading edge of BDRY~ ends the grant; the TRAILING edge
+                 * ends the bus cycle. ND-06.016.01 p140: "The NORD-100 bus is
+                 * released and next bus cycle may be initiated as BDRY0 goes
+                 * off (trailing edge of BDRY0)"; p141: "The leading edge of
+                 * BDRY0 terminates the grant mechanism while the trailing edge
+                 * of BDRY0 terminates the bus cycle." Until then the master
+                 * may still hold BDAP~ and a memory may still drive read data
+                 * on BD (Fig. V.4.1: BDAP~ high -> BDRY~ high, data off BD). */
+                W.bus_tail = true;
             }
+        }
+        else
+        {
+            W.bus_tail = false;             /* trailing edge: the bus is free */
         }
         break;
     case L_INGRANT:
@@ -1057,9 +1072,10 @@ static void dispatch(const event *e)
             W.bcu_start_pending = false;
         if (W.bcu_round || (e->a == 0 && W.line[L_BREQ].v != 0))
             break;
-        if (W.cpu_kind != CPU_NONE || W.cpu_cycle)
+        if (W.cpu_kind != CPU_NONE || W.cpu_cycle || W.bus_tail)
         {
-            /* the CPU has the bus for a cycle of its own: after that */
+            /* the CPU has the bus for a cycle of its own, or the last round's
+             * BDRY~ has not gone off yet: after that */
             if (e->a == 0)
                 W.bcu_start_pending = true;
             at(W.now + NS(10), EV_BCU_START, e->a, 0u);
@@ -1078,7 +1094,7 @@ static void dispatch(const event *e)
     case EV_CPU_BEGIN:                  /* the CPU would start a memory cycle now */
         if (!W.cpu_busy)
             break;
-        if (W.bcu_round || W.cpu_kind != CPU_NONE)
+        if (W.bcu_round || W.bus_tail || W.cpu_kind != CPU_NONE)
         {
             at(W.now + NS(100), EV_CPU_BEGIN, 0, 0u);
         }
