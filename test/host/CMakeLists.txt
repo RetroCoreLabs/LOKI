@@ -207,7 +207,8 @@ set_tests_properties(host_bus_integration PROPERTIES
 #    and IDENT answers, every set-up and hold time, and both daisy chains.
 #    Needs pioasm (it comes with the pico-sdk tools). Looked for in
 #    ~/.pico-sdk/tools/<version>/pioasm, newest first, or set -DNDM_PIOASM=...
-#    Without it this ONE test is left out, with a warning.
+#    Without it the configure step FAILS: a missing pioasm must not quietly
+#    drop the two tests that run the real PIO programs.
 file(GLOB NDM_PIOASM_HINTS
     "$ENV{USERPROFILE}/.pico-sdk/tools/*/pioasm"
     "$ENV{HOME}/.pico-sdk/tools/*/pioasm")
@@ -236,7 +237,37 @@ if(NDM_PIOASM)
         ${REPO_ROOT}/src/hal/rp2350-card
         ${NDM_PIO_GEN}
     )
+
+    # 6. The firmware's devices behind the PIO engine: the scripted CPU of
+    #    NDDeviceCore's test_bus_script.c, run through the real PIO programs,
+    #    nd_bus_pio.c, the real registry nd_devices.c (FAT build, device DMA on
+    #    the bus pins as the card firmware has it) and the cores, with a RAM
+    #    floppy image (host_storage_stub.c). Reuses test_pio_bus.c's bus and
+    #    board model by including it (that file's main() is compiled out).
+    ndm_host_test(host_pio_devices test_pio_devices.c pio_sim.c
+        ${SRC_BUS}/nd_bus_pio.c
+        ${SRC_BUS}/nd_bus_slave.c
+        ${SRC_BUS}/nd_bus_ident_gate.c
+        ${SRC_BUS}/nd_intmap.c
+        ${SRC_BUS}/nd_devices.c
+        ${SRC_BUS}/nd_terminal_backend.c
+        ${SRC_BUS}/nd_ndmem.c
+        host_stubs.c
+        host_storage_stub.c
+        ${NDM_PIO_GEN}/nd_bus_engine.pio.h)
+    target_include_directories(host_pio_devices PRIVATE
+        ${REPO_ROOT}/src/hal/rp2350-card
+        ${REPO_ROOT}/src/fs
+        ${NDM_PIO_GEN}
+    )
+    target_compile_definitions(host_pio_devices PRIVATE
+        NDM_ENABLE_FAT=1
+        NDM_ENABLE_DEBUG=0
+        NDM_DMA_VIA_PINS=1
+        NDM_BUS_PIO=1
+    )
 else()
-    message(WARNING "pioasm not found: host_pio_bus (timing test of the PIO bus engine) is NOT built. "
-                    "Install the pico-sdk tools or pass -DNDM_PIOASM=<path to pioasm>.")
+    message(FATAL_ERROR "pioasm not found: host_pio_bus and host_pio_devices (the tests that run the "
+                        "real PIO bus programs) cannot be built. Install the pico-sdk tools or pass "
+                        "-DNDM_PIOASM=<path to pioasm>.")
 endif()

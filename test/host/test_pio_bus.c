@@ -479,6 +479,11 @@ static void bcu_begin_round(bool foreign)
 }
 
 /* ---- memory ------------------------------------------------------------ */
+/* An addressed memory for tests that move real data by DMA (test_pio_devices.c).
+ * NULL = the single-word model above (W.mem_word / W.mem_data), as before. */
+#define TEST_RAM_WORDS 65536u
+static uint16_t *g_ram = NULL;
+
 static void mem_on_bapr_fall(void)
 {
     if (W.line[L_BMEM].v != 0)
@@ -512,11 +517,14 @@ static void mem_on_bdap_fall(void)
         if (!W.bd_ours)
             violation("BDAP fell for a write with nothing driven on BD");
         W.mem_data  = (uint16_t)((~W.bd) & 0xFFFFu);
+        if (g_ram != NULL)
+            g_ram[W.mem_addr % TEST_RAM_WORDS] = W.mem_data;
         W.data_hold = true;
     }
     else
     {
-        at(W.now + W.d_mem_en, EV_MEM_BD, 1, ((~(uint32_t)W.mem_word) & 0xFFFFu) | 0xFF0000u);
+        const uint16_t word = (g_ram != NULL) ? g_ram[W.mem_addr % TEST_RAM_WORDS] : W.mem_word;
+        at(W.now + W.d_mem_en, EV_MEM_BD, 1, ((~(uint32_t)word) & 0xFFFFu) | 0xFF0000u);
     }
     at(W.now + W.d_mem_rdy, EV_PULL, PULL_ARG(L_BDRY, SRC_MEM), 1u);
 }
@@ -1498,10 +1506,21 @@ static unsigned g_poll_period = 30u;        /* clock cycles between two passes *
 static unsigned g_poll_phase  = 0u;
 static bool     g_polling     = true;
 
+/* A whole bus-loop pass of the real firmware, set by test_pio_devices.c: poll
+ * the PIO driver with the device registry, nd_devices_tick(), hand the levels
+ * over (nd_busloop.c). NULL = the stub device above. */
+static void (*g_pass_hook)(void) = NULL;
+
 static void poll_driver(void)
 {
     const uint16_t bits = dev_int_bits(NULL);
     unsigned level;
+
+    if (g_pass_hook != NULL)
+    {
+        g_pass_hook();
+        return;
+    }
 
     for (level = 10u; level <= 13u; level++)
         nd_bus_pio_set_int((uint16_t)level, ((bits >> level) & 1u) != 0u);
@@ -3051,6 +3070,9 @@ static void test_script_abort(void)
     CHECK(W.violations == 0 && all_idle(), "hung answer: no rule broken after the recovery");
 }
 
+/* test_pio_devices.c includes this file for its bus and board model and has
+ * its own main(). */
+#ifndef TEST_PIO_BUS_NO_MAIN
 int main(void)
 {
     static const unsigned periods[] = { 8u, 30u, 150u, 300u };
@@ -3118,3 +3140,4 @@ int main(void)
 
     TD_DONE();
 }
+#endif /* TEST_PIO_BUS_NO_MAIN */

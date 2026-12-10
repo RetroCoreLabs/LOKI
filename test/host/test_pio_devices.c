@@ -1,0 +1,363 @@
+/**************************************************************************
+** HOST TEST - the firmware's devices behind the PIO bus engine          **
+**                                                                       **
+** The same scripted CPU scenarios as NDDeviceCore's test_bus_script.c,  **
+** but run ONE LEVEL UP, through the code that ships on the Pico:         **
+**                                                                       **
+**   scripted CPU (IOX / IDENT cycles) and memory, on the bus and board   **
+**   model of test_pio_bus.c (included below, picosecond timing)          **
+**   -> the eight PIO programs as pioasm assembled them (pio_sim.c)       **
+**   -> the real driver src/bus/nd_bus_pio.c, its IDENT gate              **
+**   -> the real device registry src/bus/nd_devices.c, FAT build, device  **
+**      DMA routed to the bus pins (NDM_DMA_VIA_PINS + NDM_BUS_PIO), as   **
+**      the card firmware is built                                        **
+**   -> the NDDeviceCore cores (lib/NDDeviceCore, as pinned in LOKI)      **
+**   -> a RAM floppy image holding the head of the real bootable          **
+**      diskette (host_storage_stub.c)                                    **
+**                                                                       **
+** Each bus-loop pass is the firmware's (nd_busloop.c): poll the driver   **
+** with the registry, nd_devices_tick(), hand every level to the driver.  **
+**                                                                       **
+** Scripts:                                                              **
+**   1. every IOX port of every registered device: read the even ones,   **
+**      write 0 to the odd ones (address parity is the bus direction);   **
+**      each answered inside the 8 us bus timer, documented status words **
+**   2. IDENT on levels 10-13 with nothing pending: always passed on     **
+**   3. interrupt + IDENT: lineprinter on level 10, floppy on level 11   **
+**   4. `1560&` autoload of the real diskette by the microcode's loader  **
+**      steps (ETLO1 / INCH / DVACT 004005, nd-120-delilah-K.uc), then   **
+**      the booted program's first command: 1024 words by DMA into the   **
+**      machine's memory, every word a real bus-master cycle             **
+** After every script: no rule of the timing model broken, nothing of    **
+** ours left on the bus, the driver never had to recover.                **
+**                                                                       **
+** NOT here, and why: the firmware registers no tape 400 reader, so the  **
+** `400$` load has no LOKI path to run; the SMD has no media in a host   **
+** build, so it gets the port sweep and IDENT only.                      **
+***************************************************************************/
+#define TEST_PIO_BUS_NO_MAIN 1
+#include "test_pio_bus.c"
+
+#include "nd_devices.h"
+#include "fixture_floppy_head.h"
+
+/* ---- the firmware's bus-loop pass ------------------------------------- */
+static void firmware_pass(void)
+{
+    uint16_t bits;
+    uint16_t level;
+
+    nd_bus_pio_poll(nd_devices_bus_slave_dev());
+    nd_devices_tick();
+    bits = nd_devices_int_bits();
+    for (level = 10u; level <= 13u; level++)
+        nd_bus_pio_set_int(level, ((bits >> level) & 1u) != 0u);
+}
+
+static uint16_t g_mem[TEST_RAM_WORDS];
+
+static void machine_reset(void)
+{
+    memset(g_mem, 0, sizeof g_mem);
+    g_ram = g_mem;
+    g_pass_hook = firmware_pass;
+    g_poll_period = 30u;
+    world_reset(CORNER_TYP, 7u, 2u, 1u, 0);
+}
+
+/* One IOX cycle through the whole stack. */
+static bool iox_read(uint32_t addr, uint16_t *out)
+{
+    bool ok = cpu_cycle(CPU_IOX_READ, addr, 0u, false);
+    *out = W.cpu_got;
+    return ok;
+}
+
+static bool iox_write(uint32_t addr, uint16_t data)
+{
+    return cpu_cycle(CPU_IOX_WRITE, addr, data, false);
+}
+
+/* IDENT on `level`. other_answers: a card behind us that answers if we pass.
+ * Returns the code the CPU got; *ours = LOKI drove BDRY. */
+static uint16_t ident(uint16_t level, bool *ours, bool *ok)
+{
+    *ok   = cpu_cycle(CPU_IDENT, k_level_code[level - 10u], 0u, true);
+    *ours = (W.loki_bdry_falls > 0);
+    return W.cpu_got;
+}
+
+static void expect_clean(const char *when)
+{
+    char msg[320];
+
+    run_cycles(6u * g_poll_period + 100u);
+    snprintf(msg, sizeof msg, "%s: no timing rule broken (%s)", when,
+             W.violations ? W.first_violation : "none");
+    CHECK(W.violations == 0, msg);
+    snprintf(msg, sizeof msg, "%s: simulator did not stop (%s)", when, S.error ? S.error : "ok");
+    CHECK(S.error == NULL, msg);
+    snprintf(msg, sizeof msg, "%s: the driver never had to recover", when);
+    CHECK(no_recovery(), msg);
+}
+
+/* ---- 1. every IOX port ------------------------------------------------- */
+typedef struct { const char *name; uint32_t first, last; } port_range;
+
+static const port_range k_ports[] = {
+    { "lineprinter", 00430u, 00433u },
+    { "terminal",    00300u, 00307u },
+    { "floppy",      01560u, 01567u },
+    { "smd",         01540u, 01547u },
+};
+
+static void test_port_sweep(void)
+{
+    char msg[160];
+    uint16_t v = 0;
+    unsigned i;
+
+    printf("test_port_sweep\n");
+    machine_reset();
+
+    /* Documented power-on words, through the whole stack. */
+    CHECK(iox_read(01562u, &v), "floppy +2 answered");
+    /* bits 15 dual density + 14 streamer interface (ND-11.021 sec 3.1 Note 1,
+     * 3.7). NDDeviceCore has bit 14 since its commit 9fed239. */
+    CHECK_EQ(v, 0140000u, "floppy +2 after reset");
+    CHECK(iox_read(01564u, &v), "floppy +4 answered");
+    CHECK_EQ(v, 0140000u, "floppy +4 = same word as +2");
+    CHECK(iox_read(00432u, &v), "lineprinter +2 answered");
+    CHECK_EQ(v, 0010u, "lineprinter +2 after reset (ready)");
+
+    for (i = 0u; i < sizeof k_ports / sizeof k_ports[0]; i++)
+    {
+        uint32_t a;
+        for (a = k_ports[i].first; a <= k_ports[i].last; a++)
+        {
+            bool ok = (a & 1u) ? iox_write(a, 0u) : iox_read(a, &v);
+            snprintf(msg, sizeof msg, "%s %06o: %s answered inside 8 us",
+                     k_ports[i].name, (unsigned)a, (a & 1u) ? "write" : "read");
+            CHECK(ok, msg);
+        }
+    }
+    run_cycles(6u * g_poll_period + 100u);
+    CHECK_EQ(bus_mask(), 0u, "no interrupt line low after the sweep");
+
+    /* An address nobody claims is left alone (another card answers it). */
+    CHECK(cpu_cycle(CPU_IOX_WRITE, 00401u, 0u, true) && W.loki_bdry_falls == 0,
+          "IOX 000401 (no LOKI device): not touched");
+    expect_clean("port sweep");
+}
+
+/* ---- 2. IDENT with nothing pending ------------------------------------- */
+static void test_ident_sweep(void)
+{
+    char msg[96];
+    uint16_t level;
+    bool ours, ok;
+
+    printf("test_ident_sweep\n");
+    machine_reset();
+    for (level = 10u; level <= 13u; level++)
+    {
+        uint16_t code = ident(level, &ours, &ok);
+        snprintf(msg, sizeof msg, "IDENT level %u: passed on to the card behind", (unsigned)level);
+        CHECK(ok && !ours && code == W.other_code, msg);
+    }
+    expect_clean("IDENT sweep");
+}
+
+/* ---- 3. interrupt + IDENT ---------------------------------------------- */
+static void test_interrupt_ident(void)
+{
+    uint16_t code;
+    bool ours, ok;
+
+    printf("test_interrupt_ident\n");
+    machine_reset();
+
+    /* Lineprinter: enable the ready interrupt (control +3 bit 0). */
+    CHECK(iox_write(00433u, 0001u), "lineprinter control write");
+    CHECK(wait_mask(0x01u), "BINT10 low");
+    run_cycles(3u * g_poll_period);
+    code = ident(10u, &ours, &ok);
+    CHECK(ok && ours, "IDENT 10 answered by LOKI");
+    CHECK_EQ(code, 003u, "IDENT 10 -> lineprinter 003");
+    CHECK(wait_mask(0x00u), "BINT10 released");
+    code = ident(10u, &ours, &ok);
+    CHECK(ok && !ours, "IDENT 10 again: passed on");
+
+    /* Floppy: device clear presets ready + interrupt enable (+3 = 022). */
+    CHECK(iox_write(01563u, 0022u), "floppy control write");
+    CHECK(wait_mask(0x02u), "BINT11 low");
+    run_cycles(3u * g_poll_period);
+    code = ident(11u, &ours, &ok);
+    CHECK(ok && ours, "IDENT 11 answered by LOKI");
+    CHECK_EQ(code, 021u, "IDENT 11 -> floppy 021");
+    CHECK(wait_mask(0x00u), "BINT11 released");
+    expect_clean("interrupt + IDENT");
+}
+
+/* ---- 4. 1560& autoload, then the booted program's DMA ------------------ */
+typedef struct
+{
+    uint32_t chars, activates;
+    bool     hung, bus_fail;
+    uint16_t status_seen;
+} loader;
+
+static void dvact(loader *l)
+{
+    if (!iox_write(01563u, 004005u))          /* DVACT :6287 */
+        l->bus_fail = true;
+    l->activates++;
+}
+
+/* INCH :6258: poll +2 bit 3, read +0, mask with STS, re-activate. */
+static int inch(loader *l, uint16_t sts)
+{
+    uint16_t st = 0, data = 0;
+    int polls = 0;
+
+    for (;;)
+    {
+        if (!iox_read(01562u, &st))
+            l->bus_fail = true;
+        if ((st & 0010u) != 0u)
+            break;
+        if (++polls > 2000 || l->bus_fail)
+        {
+            l->hung = true;
+            return -1;
+        }
+    }
+    l->status_seen = st;
+    if (!iox_read(01560u, &data))
+        l->bus_fail = true;
+    l->chars++;
+    dvact(l);
+    return (int)(data & sts);
+}
+
+static int bin_word(loader *l)
+{
+    int hi = inch(l, 0377u), lo;
+    if (hi < 0)
+        return -1;
+    lo = inch(l, 0377u);
+    return (lo < 0) ? -1 : ((hi << 8) | lo);
+}
+
+static void test_floppy_1560(void)
+{
+    loader l;
+    uint32_t p = 0u, r5 = 0u, i;
+    uint16_t load = 0u, count = 0u, sum = 0u, ck = 0u, v = 0u;
+    int c, action = -1, guard;
+
+    printf("test_floppy_1560\n");
+    machine_reset();
+    memset(&l, 0, sizeof l);
+
+    dvact(&l);                                 /* ETLO1 :6132 */
+    for (;;)
+    {
+        c = inch(&l, 0177u);
+        if (c < 0) break;
+        if (c >= '0' && c <= '7') r5 = ((r5 << 3) | (uint32_t)(c - '0')) & 0177777u;
+        else if (c == 015)        { p = r5; r5 = 0u; }
+        else if (c == '!')        break;
+    }
+    if (c == '!' && (c = bin_word(&l)) >= 0)
+    {
+        load = (uint16_t)c;
+        if ((c = bin_word(&l)) >= 0)
+        {
+            count = (uint16_t)c;
+            for (i = 0u; i < count && (c = bin_word(&l)) >= 0; i++)
+            {
+                g_mem[(uint16_t)(load + i)] = (uint16_t)c;
+                sum = (uint16_t)(sum + (uint16_t)c);
+            }
+            if (c >= 0 && (c = bin_word(&l)) >= 0)
+            {
+                ck = (uint16_t)c;
+                action = inch(&l, 0377u);
+            }
+        }
+    }
+
+    CHECK(!l.bus_fail, "1560&: every IOX answered inside 8 us");
+    CHECK(!l.hung, "1560&: status bit 3 always came");
+    CHECK_EQ(p, 2u, "1560&: entry P = 2");
+    CHECK_EQ(load, 0u, "1560&: load address 0");
+    CHECK_EQ(count, 0100u, "1560&: word count 0100");
+    CHECK_EQ(ck, 024176u, "1560&: checksum 024176");
+    CHECK_EQ(sum, ck, "1560&: checksum matches the loaded words");
+    CHECK_EQ(action, 0, "1560&: action byte 0 = start");
+    CHECK_EQ(l.chars, 142u, "1560&: 142 characters read");
+    CHECK_EQ(l.activates, 143u, "1560&: 143 activates");
+    CHECK_EQ(l.status_seen, 0140010u, "1560&: poll released with status 140010");
+
+    /* The booted program's first command (nd-120 gate log): +5 <- 0,
+     * +7 <- 000072, +3 <- 000400; read 1024 words, LBA 0, format 3, to 002000. */
+    g_mem[072 + 0] = 007400u;
+    g_mem[072 + 1] = 0u;
+    g_mem[072 + 2] = 0u;
+    g_mem[072 + 3] = 002000u;
+    g_mem[072 + 4] = 0100000u;
+    g_mem[072 + 5] = 02000u;
+    CHECK(iox_write(01565u, 0u) && iox_write(01567u, 072u) && iox_write(01563u, 000400u),
+          "GO: three IOX writes answered");
+    /* Poll the status while the DMA runs, as the booted program does (the
+     * gate log shows its status reads between the DMA words). A poll that
+     * fails is counted and the loop goes on, so the DMA result below is
+     * reported on its own. */
+    {
+        int failed_polls = 0, timed_out = 0, never_done = 0;
+        for (guard = 0; guard < 4000; guard++)
+        {
+            if (!iox_read(01562u, &v))
+            {
+                failed_polls++;
+                if (!W.cpu_done)
+                    never_done++;           /* no end inside 40 us (bus never free) */
+                else if (W.cpu_timed_out)
+                    timed_out++;            /* the CPU's 8 us bus timer ran out     */
+            }
+            else if ((v & 0010u) != 0u)
+                break;
+            run_cycles(2000u);
+        }
+        if (failed_polls != 0)
+            printf("  status polls during the DMA: %d failed (%d hit the 8 us bus timer, "
+                   "%d not ended inside 40 us)\n", failed_polls, timed_out, never_done);
+        CHECK_EQ(failed_polls, 0, "GO: every status poll during the DMA answered inside 8 us");
+    }
+    CHECK_EQ(v, 0140010u, "GO: ready, no error, after the DMA");
+    for (i = 0u; i < 1024u; i++)
+    {
+        uint16_t want = (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]);
+        if (g_mem[02000u + i] != want)
+        {
+            CHECK_EQ(g_mem[02000u + i], want, "GO: word in memory matches the diskette (first bad one)");
+            break;
+        }
+    }
+    CHECK_EQ(g_mem[072 + 6] & 0010u, 0010u, "GO: status written back to the command block (ready)");
+    expect_clean("1560& + DMA");
+}
+
+int main(void)
+{
+    g_hal = nd_bus_pio_dma_hal();
+    nd_devices_init();                         /* the real registry, FAT build */
+
+    test_port_sweep();
+    test_ident_sweep();
+    test_interrupt_ident();
+    test_floppy_1560();
+
+    TD_DONE();
+}
