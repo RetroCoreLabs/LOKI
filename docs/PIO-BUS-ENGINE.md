@@ -41,12 +41,12 @@ state machines run at the system clock, 150 MHz: one instruction is 6.67 ns.
 | PIO0 | 0 | `ndb_dbus` | writes the interrupt latch U16 (interrupt mask, CAPTURE strobe) and reads the input latches U1/U2 into the RX FIFO | 22 |
 | PIO1 | 16 | `ndb_grant` | BREQ~, the freeze at BMEM~, take the grant or pass it on | 20 |
 | PIO1 | 16 | `ndb_cgate` | lets C's commands through to `ndb_dbus`, but not during our own DMA cycle | 4 |
-| PIO1 | 16 | `ndb_ichain` | blocks and opens the IDENT chain, never while a search is on its way | 7 |
+| PIO1 | 16 | `ndb_ichain` | blocks and opens the IDENT chain, only at a BAPR~ falling edge | 8 |
 | PIO2 | 16 | `ndb_dma_cycle` | BD drivers and strobes of the DMA cycle | 26 |
 | PIO2 | 16 | `ndb_berr` | BERROR~ latch for the DMA cycle | 3 |
 | PIO2 | 16 | `ndb_exec` | runs a script: the answer to an IOX or IDENT cycle | 1 |
 
-Used: 32, 31 and 30 of 32 instructions.
+Used: 32, 32 and 30 of 32 instructions.
 
 A **script** is a short list of PIO instructions that C puts into `ndb_exec`'s FIFO; the state
 machine executes them one after the other (`out exec`). The scripts wait for the CPU's lines
@@ -108,9 +108,9 @@ cycle, and that one may be ours.
 
 | Step | Who | What |
 |---|---|---|
-| 1 | C | A device wants an interrupt. C asks `ndb_ichain` to block the IDENT chain |
-| 2 | `ndb_ichain` | Blocks when no search can be on its way: BINIDENT~ high and no BAPR~ for 320 ns. A search follows its BAPR~ by about 100 ns (ND-06.016.01 p129), so one that is coming has been seen |
-| 3 | C | Sees the block in place (reads the pin back), one pass later puts the interrupt line on the bus through U16. Block first, line after |
+| 1 | C | A device wants an interrupt. C tells `ndb_ichain` it wants the IDENT chain blocked (one word: "want blocked") |
+| 2 | `ndb_ichain` | Applies the wish at the next BAPR~ falling edge and holds it until the one after. The chain never changes in between, so never while a search passes, however long the bus takes between BAPR~ and the search. A wish that comes after an edge waits for the next edge. Refresh cycles carry no BAPR~ and change nothing |
+| 3 | C | In the same pass, without reading the pin back, puts the interrupt line on the bus through U16. The wish is in `ndb_ichain` before the line is out, so any search the line causes finds the block at its own BAPR~ edge |
 | 4 | CPU | IDENT: level code + BAPR~, then BINIDENT~ down the chain. It stops at our blocked slot |
 | 5 | C, pass 1 | Sees BINIDENT~ low with the chain blocked: reads the level code out of U1/U2 |
 | 6 | C, pass 2 | Asks the gate (`nd_bus_ident_gate`) and the devices. **Not our level:** opens the chain; the search goes on to the next slot, late but whole. **Ours:** the device gives its ident code and drops its request |
@@ -118,6 +118,21 @@ cycle, and that one may be ours.
 | 8 | script | **Ident code into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BINIDENT~ high → BDRY~ released → BD drivers off.** No BINPUT~, no BINACK~ |
 
 A search that arrives while the chain is open passes straight through U14; C only watches it go.
+
+Opening follows the same rule as blocking: C says "want open" and the chain opens at the next
+BAPR~ edge. The one exception is step 6, a search that stopped at our blocked slot and is not
+ours: C opens the chain at once (`chain_open_now`: the state machine stopped, its wish dropped, the
+pin set open), and the search goes on to the next slot, late but whole.
+
+Why the edge: this is how ND's own cards do it. The interrupt status is frozen at BAPR~ and a card
+is flagged only if it had an interrupt on the searched level with the status set at BAPR~
+(ND-06.016.01 p IV-2-9); STOPIDENT, which holds BOUTIDENT~ high, is the AND of "interrupt on the
+level" and "interrupt status at BAPR~" (p IV-2-10). The 3207 bus interface does it with a 74LS273
+(13A) clocked on the leading (falling) edge of BAPR~, which latches its interrupt status for IDENT
+(the 3207 readings in NDInsight, `SINTRAN/Devices/BusSignals/3207-BUS-INTERFACE.md`). The earlier
+rule (block after 320 ns with BINIDENT~ high and no BAPR~) blocked in the gap between BAPR~ and the
+search whenever the search came more than 320 ns after BAPR~, and on a bus with no such quiet gap
+it never blocked at all.
 
 ## How fast the bus loop must be
 
@@ -165,7 +180,8 @@ driver code.
 | Everything a slave does | 80 (4 loop speeds × 20) | IOX read and write, a cycle for another card, ours 76 ns after another, interrupt (chain blocked first), IDENT for another level passed on, IDENT for ours answered and the line released, two requests on one level, and all three kinds of cycle while a DMA word waits for its grant |
 | A cycle for another card, then our DMA round | 564 | the driver's late look at the latches never disturbs our DMA cycle |
 | A latch read put in by hand at every moment around our DMA cycle | 467 | it waits for the cycle, or the cycle for it |
-| An interrupt raised around the moment of a search | 423 | exactly one card answers; no search is cut short; the interrupt line never goes low with the chain open |
+| An interrupt raised around the moment of a search | 423 | exactly one card answers; no search is cut short; the interrupt line never goes low before C has asked for the block |
+| A slow bus: the search 0.8 µs and 1.2 µs after BAPR~ rises, our interrupt raised before BAPR~, inside the pulse, in the gap and during the search | 726 | the chain changes only just after a BAPR~ edge and is never blocked while BINIDENT~ is low (the step-6 re-open aside); no search cut short; a block asked for before an edge is in place after it, one asked for after it waits for the next edge; so we answer when the block was asked for before the search's BAPR~, the card behind us when not, and our request is answered by the next search |
 | A DMA word asked for at every moment of a cycle to us | 966 | the CPU's cycle is answered right, and the DMA word after it |
 | The bus loop far too slow (4 µs a pass) | 26 | the CPU gives up; nothing of ours is left on the bus; a write given up on is not done to the device; the next cycle is answered |
 | A CPU that never gives BINACK~ | 1 | the hanging answer is taken back within 1.5 µs of the end of the cycle; everything works afterwards |
@@ -188,7 +204,7 @@ Timing of the DMA cycle over the 2 200 words:
 | DBUS never driven by the PIO and a latch, or by two latches | never | – |
 
 The test was checked itself: 23 deliberately broken versions of the programs and of the driver (a
-command not held back during our DMA cycle, no quiet time before the chain block, no wait for
+command not held back during our DMA cycle, the chain applied without waiting for a BAPR~ edge, no wait for
 BINACK~, the answer queued behind the DMA words, BDRY~ let go early, the BERROR flag ignored, and so
 on) all fail it.
 
@@ -199,6 +215,10 @@ Faults the simulation found in the first versions, now fixed:
   `ndb_ichain`.
 - A block that was still waiting when C asked to open the chain landed later, behind C's back, and an
   interrupt line then went low with the chain open. Opening now takes the waiting block back.
+- The chain was blocked after 320 ns with BINIDENT~ high and no BAPR~. With the search 0.8 µs or
+  1.2 µs after BAPR~ (the slow-bus test) the block landed in the gap between BAPR~ and the search,
+  away from any BAPR~ edge (720 of 726 runs broke a rule). The chain now changes only at a BAPR~
+  edge, as on ND's cards.
 - The two input latches were switched with one cycle in between (a 74LVC574A may take 8 ns to let go
   and 1 ns to come on); and a round that began just after BREQ~ went out was treated as not ours.
 
@@ -214,7 +234,8 @@ Faults the simulation found in the first versions, now fixed:
 - The CPU in an IOX or IDENT cycle: address 40–60 ns before BAPR~ and 25–60 ns after it; BAPR~ low
   60–100 ns (assumed); BIOXE~ 40–80 ns after BAPR~ rises; BINACK~ 50–75 ns after BINPUT~, BD let
   go 20–50 ns after BINPUT~; BIOXE~ or BINIDENT~ high 30–60 ns after BDRY~; BINIDENT~ at our slot
-  100–160 ns after BAPR~ falls; at least 76 ns between two cycles.
+  100–160 ns after BAPR~ falls (the slow-bus test: 0.8 µs and 1.2 µs after BAPR~ rises); at least
+  76 ns between two cycles.
 - The bus control unit starts a DMA round 30–300 ns after BREQ~, never inside a CPU cycle; the
   grant reaches our slot 60 ns after BMEM~ unless a test varies it.
 - The PIO model: every instruction as in the RP2350 datasheet; a pin written in a cycle changes at
@@ -245,20 +266,24 @@ never came back, answers taken back.
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot
    happen if no DMA card sits behind LOKI in the chain.
-4. **BAPR~ to BINIDENT~: `ndb_ichain` is safe up to about 300 ns.** It blocks after 320 ns without
-   a BAPR~. If the CPU's search can come later than that after its BAPR~, a search can still be cut
-   short. ND says about 100 ns. On a bus with no gap of 320 ns between two BAPR~ the block never
-   comes and an interrupt is never raised: a memory cycle is about 550 ns with one BAPR~, so there
-   is such a gap in every cycle, but it is not much.
+4. **BAPR~ to BINIDENT~: no limit from `ndb_ichain`, but the search must not come sooner than
+   about 60 ns after BAPR~ falls.** The chain changes only at a BAPR~ falling edge, so a slow bus is
+   fine (simulated with the search 0.8 µs and 1.2 µs after BAPR~ rises). The block is in place
+   about 27 ns plus the input synchroniser and the 74AHCT125 after the edge; ND says the search
+   comes about 100 ns after BAPR~. An interrupt is raised only after a BAPR~ edge: a bus with no
+   BAPR~ at all (only refresh) never takes the block, which is also true of ND's own cards.
 5. **Read data hold.** LOKI takes a DMA read word up to 120 ns after BDRY~ falls, with BDAP~ still
    low. That memory keeps the data on BD while BDAP~ is low is still not confirmed from an ND source.
 6. **A search right after another one.** After a search for another level went through our blocked
-   slot the chain is open until C has blocked it again (two to three passes). A search for our own
-   level inside that time is passed on; our interrupt stays and is found by the next search.
-7. **The freeze at BAPR~ is approximated.** ND: a card is flagged only if its interrupt was on the
-   bus at the BAPR~ of the search. C does not see BAPR~, so LOKI counts an interrupt as flagged if
-   its line is on the bus when the search is seen. It can therefore answer a search that began just
-   before its line went low; the chain was blocked before the line, so no other card answers too.
+   slot the chain is open until C has asked for the block again (two to three passes) and the next
+   BAPR~ edge has come. A search for our own level whose BAPR~ comes before C's wish is passed on;
+   our interrupt stays and is found by the next search.
+7. **The freeze at BAPR~ is exact for the chain, approximated for the level.** The chain block is
+   frozen at BAPR~ by `ndb_ichain`, so a search stops at LOKI only if C wanted the block before
+   that search's BAPR~. Which LEVEL is ours is decided by C when it sees the search: if the block
+   was wanted for one level and a device raises another level after the BAPR~, LOKI can answer a
+   search for that other level. Only one card answers (the chain is blocked); the card behind us
+   that is passed over keeps its request for the next search. Not covered by a test.
 8. **An answer that begins just before the CPU gives up runs to its end.** A script cannot be
    stopped half-way. If C is so slow that the answer starts within about 0.4 µs before the 8 µs run
    out, BD and BDRY~ are driven for up to 0.3 µs after the CPU ended the cycle.

@@ -222,7 +222,7 @@ There are two kinds of check.
 
 **Rules, checked by the model itself, at the moment they are broken.** The model calls
 `violation()` with a sentence and the time; the test fails if the count is not zero at the end of
-a run and prints the first one. There are 35 such rules, for example:
+a run and prints the first one. There are 42 such rules, for example:
 
 | Kind | Rules |
 |---|---|
@@ -231,7 +231,7 @@ a run and prints the first one. There are 35 such rules, for example:
 | What memory needs (DMA) | address 40 ns before and 50 ns after BAPR falls; BINPUT 20 ns before BAPR; write data 40 ns before BDAP and held until BDRY; BDAP not while BAPR is low |
 | What the CPU needs (IOX, IDENT) | answer on BD 40 ns before BDRY; BD not changing while the CPU takes it; BDRY held until the strobe goes high |
 | Nothing out of turn | BDRY only with BIOXE or BINIDENT low; BAPR and BDAP only with a grant; BD drivers only with a grant, a BINACK, or a search stopped at us |
-| The chains | a grant or a search never cut short; never taken and passed on; an interrupt line never low with the IDENT chain open |
+| The chains | a grant or a search never cut short; never taken and passed on; an interrupt line never low before C has asked for the IDENT chain block; the IDENT chain changes only within 80 ns after a BAPR falling edge, is never blocked while BINIDENT is low, and opens outside an edge only in a search that stopped at us; 90 ns after every BAPR edge it is what C asked for before that edge |
 
 **Results, checked by the test** (`CHECK`): memory got the right address, direction and data;
 the CPU got the right word or ident code; the device was read or written exactly once; the
@@ -250,6 +250,7 @@ driver's counters are right and it had nothing to recover from.
 | `test_slave` | one long run of everything a slave does (14 CPU cycles, 3 DMA words), at four loop speeds and 20 sets of delays |
 | `test_interlock` | a cycle for another card that ends just before our grant; and a latch read put into the PIO by hand at every 3 ns around our DMA cycle |
 | `test_ident_race` | the card behind us is flagged and the CPU searches; we raise the same level at 141 moments before, during and after |
+| `test_ident_slow_bus` | the same on a slow bus: the search reaches our slot 0.8 µs or 1.2 µs after BAPR rises; we raise level 12 at 121 moments from before BAPR through the pulse and the gap into the search, at three loop speeds; who answers must follow from what C had asked for at the search's BAPR edge |
 | `test_dma_during_cycle` | a DMA word asked for at every 23 ns through an IOX read, an IOX write and an IDENT to us |
 | `test_cpu_gives_up`, `test_script_abort` | the bus loop far too slow; a CPU that never gives BINACK |
 
@@ -275,9 +276,9 @@ thrown away.
 |---|---|---|---|
 | 1 | `ndb_cgate` | `wait 0 irq next 5` replaced by `nop`: C's commands are not held back during our DMA cycle | interlock |
 | 2 | `ndb_dma_cycle` | `wait 0 irq next 6` replaced by `nop`: the cycle does not wait for a running command | interlock |
-| 3 | `ndb_ichain` | `set x, 11` changed to `set x, 0`: no quiet time before the chain block | IDENT race |
-| 4 | `ndb_ichain` | `jmp y-- guard` replaced by `nop`: BAPR is ignored | IDENT race |
-| 5 | `ndb_ichain` | `jmp pin guard` replaced by `nop`: BINIDENT is ignored | IDENT race |
+| 3 | `ndb_ichain` | `jmp pin edge` changed to `jmp edge`: the wish applied at once, no BAPR edge waited for | DMA corners, slave (*) |
+| 4 | `ndb_ichain` | `jmp pin bapr_low` replaced by `nop`: applied all through the BAPR pulse, not at its edge | IDENT race, slow bus (*) |
+| 5 | `ndb_ichain` | `pull noblock` + `mov x, osr` in the edge wait replaced by `nop`s: a wish is taken only while BAPR is low | DMA corners, slave (*) |
 | 6 | `ndb_dbus` | `irq clear 7` replaced by `nop` | DMA corners |
 | 7 | `ndb_dbus` | the wait before reading U1 cut from `[5]` to `[1]` | DMA corners |
 | 8 | `ndb_dma_cycle` | `irq next set 1` replaced by `nop`: a read never clocks the word in | DMA corners |
@@ -290,12 +291,16 @@ thrown away.
 | 15 | `queue_answer()` | with a DMA word queued, the answer is put behind it | slave |
 | 16 | `SL_IOX_ADDR` | the check "BIOXE low through the read and now" switched off | too slow (read) |
 | 17 | `SL_IDENT_ADDR` | the answer started in the same pass as the mask write | slave |
-| 18 | `chain_apply()` | opening the chain does not restart `ndb_ichain` first | IDENT race |
+| 18 | `SL_IDENT_ADDR` | a search that is not ours is opened at the next BAPR edge (`chain_apply(false)`) instead of at once (`chain_open_now()`) | slave (*) |
 | 19 | `script_finished()` | `engine_reset()` removed: a hanging answer is never taken back | hung answer |
 | 20 | `iox_look_again()` | the latches are not read again while BIOXE stays low | slave |
 | 21 | `dma_service()` | the BERROR flag ignored | DMA timeout |
 | 22 | `SL_IDENT_ADDR` | the device's dropped request is not taken out of the interrupt mask | slave |
 | 23 | `SL_IOX_DATA` | the check "BIOXE still low" switched off | too slow (write) |
+
+(*) Rows 3, 4, 5 and 18 were rewritten when the chain rule changed from "block after 320 ns of a
+quiet bus" to "change only at a BAPR~ falling edge", and were run against that change; the other
+rows are from the run against `1b5ce86`.
 
 To repeat one: make the change in `src/bus/nd_bus_engine.pio` or `src/bus/nd_bus_pio.c`, run
 `ctest --test-dir build-host -R host_pio_bus --output-on-failure`, expect `TB_RESULT: FAIL`, and
@@ -401,9 +406,10 @@ What has to exist first:
    LOKI if the chains are to be tested. That is three signals for the one spare ball left
    (80): to be decided.
 3. **The bus at its real speed.** Every time in the programs is a count of 6.67 ns steps. If the
-   ND-120 on the Tang runs slower than the real 39.3216 MHz, a search comes later than 300 ns
-   after its BAPR and `ndb_ichain` cuts it short (open point 4 of PIO-BUS-ENGINE.md). The polled
-   backend (`nd_bus_gpio.c`) is the one for a slow-clocked rig.
+   ND-120 on the Tang runs slower than the real 39.3216 MHz, the search comes later after its
+   BAPR. `ndb_ichain` no longer minds that (it changes the chain only at a BAPR edge; simulated
+   with the search 0.8 µs and 1.2 µs after BAPR), but the other counts in the programs still assume
+   the real speed. The polled backend (`nd_bus_gpio.c`) is the one for a slow-clocked rig.
 4. **Two things the ND-120 Verilog will do** (read from its sources, 2026-12-02; they are in the
    FPGA model, whether the real board does the same is not known):
    - In a DMA read the model takes the word off BD one clock (25 ns) after BDRY falls; the real
@@ -471,7 +477,7 @@ What LOKI does, from the simulation (`docs/PIO-BUS-ENGINE.md`), against what to 
 | IOX write / IDENT: the same | 3 passes + 0.4 µs / 0.5 µs | under the bus timer |
 | Answer on BD before our BDRY falls | 122 ns at least | 40 ns at least |
 | BDRY let go after BIOXE or BINIDENT rises | 107 ns at most | - |
-| IDENT chain blocked after the last BAPR | 320 ns | - |
+| IDENT chain changes after a BAPR falling edge | within 80 ns (checked), only then | before the search reaches our slot |
 
 What an ND-120 CPU does, from its Verilog (nd-120 repo, `Verilog/docs/nd-bus-interface-3202d.md`
 and the recorded cycles in `Verilog/docs/bus-cycles/`). That simulation has no gate delays, so
