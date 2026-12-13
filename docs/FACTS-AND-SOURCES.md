@@ -164,7 +164,8 @@ All in [nd-120](https://github.com/RetroCoreLabs/nd-120) (READ-ONLY for this rep
   only referenced from here: the ND I/O System manual PDF (ND-06.016.01), photos of an ND Compact
   backplane (ND print 324409), the Olimex RP2350-PICO2-BB48 and Raspberry Pi datasheets, and a
   third-party DIN 41612 backplane KiCad design. The LOKI design docs that used to live there
-  (CONTROLLER-DESIGN, SCHEMATIC-CAPTURE, ND-100-BUS-C-CONNECTOR) are now only in `docs/design/`.
+  (CONTROLLER-DESIGN, SCHEMATIC-CAPTURE) are now part of the pages in `docs/`; the C connector
+  reference [ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) is kept there.
 
 ### Boot microcode
 
@@ -184,7 +185,7 @@ handoff addressed to this repo before re-deriving anything.
 
 ### References
 
-- [BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)](BUS-PROTOCOL.md) - Complete bus signal reference
+- [ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) (in NDInsight) - Complete bus signal reference
 - [NDInsight `Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md`](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-06.016.01_NORD-100_Input_Output_System.md) - NORD-100 I/O System reference manual (PDF copy in this repo: [`design/ND-100-IO-ND-06.016.01_NORD-100_Input_Output_System_1980.pdf`](design/ND-100-IO-ND-06.016.01_NORD-100_Input_Output_System_1980.pdf))
 - [olimex/RP2350-PICO2-BB48-user-manual.pdf](olimex/RP2350-PICO2-BB48-user-manual.pdf) - Olimex BB48R user manual
 - [olimex/RP-008373-DS-2-rp2350-datasheet.pdf](olimex/RP-008373-DS-2-rp2350-datasheet.pdf) - RP2350 datasheet

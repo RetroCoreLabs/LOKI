@@ -192,7 +192,7 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 | Document | What it covers |
 |---|---|
 | [Firmware architecture](docs/ARCHITECTURE.md) | design idea, cores and tasks, CMake source sets, the bare-metal-to-FreeRTOS change and why |
-| [Bus protocol](docs/BUS-PROTOCOL.md) | ND-100 bus phases, IOX, IDENT, DMA, and the C-connector signal reference |
+| [Bus protocol](docs/BUS-PROTOCOL.md) | ND-100 bus phases, IOX, IDENT, DMA; links to the C-connector signal reference in NDInsight |
 | [Bus scenarios](docs/BUS-SCENARIOS.md) | what the card does in every kind of bus cycle |
 | [Bus interface hardware](docs/BUS-INTERFACE-HW.md) | glue logic, latches, drive review, DBUS bit order, IDENT and E9 decisions |
 | [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |

@@ -1119,7 +1119,7 @@ laid, and KiCad's own check decided at the end. The tracks were not reviewed one
 *(Was `hardware/kicad/rev1/vector-rev1/CPU-MODE-ANALYSIS.md`.)*
 
 Status: analysis / proposal (not yet in the schematic). Source of bus facts:
-`docs/BUS-PROTOCOL.md` (ND-120 3202D CPU card traces). Current LOKI wiring taken
+[ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) in NDInsight (ND-120 3202D CPU card traces). Current LOKI wiring taken
 from the rev1 netlist (`hardware/kicad/rev1/vector-rev1/LOKI.net`).
 
 > **Written before the 2026-11-30 drive review and the 2026-12-01 pin swap; not updated since.**
@@ -1357,7 +1357,7 @@ slow control latch + status buffer (BREF, BMCL, RUN, BMINH, BINT, panel lines, B
 *(Was `hardware/kicad/rev1/vector-rev1/LOKI-CPU-CARD-ANALYSIS.md`.)*
 
 Status: architecture analysis, no schematic yet. Working name **LOKI-CPU**. Bus facts from
-`docs/BUS-PROTOCOL.md` (ND-120 3202D CPU traces); LOKI facts from the rev1 netlist.
+[ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) in NDInsight (ND-120 3202D CPU traces); LOKI facts from the rev1 netlist.
 Companion to `HARDWARE.md` (which compared dual-mode LOKI vs. separate card).
 
 > **Correction (2026-11-30) - bus termination is on the backplane.** ND's "ND-100-BUS termination"

@@ -795,7 +795,7 @@ See also: `PIO-BUS-ENGINE.md (was PHASE-E-PIO-BACKEND.md)` (SM allocation, safet
 **Status: SCAFFOLD, UNVALIDATED ON HARDWARE (2026-07-19).** No ND-bus pin is
 wired yet. This document + the code it references are the *starting point* for
 hardware bring-up, written from the old controller design and
-`BUS-PROTOCOL.md (was ND-100-BUS-C-CONNECTOR.md)`. Every timing/edge/field decision that needs real
+[ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) (in NDInsight). Every timing/edge/field decision that needs real
 silicon is marked **TODO(hw)** — do not treat any of it as proven.
 
 The artifacts (paths relative to the repo root):
