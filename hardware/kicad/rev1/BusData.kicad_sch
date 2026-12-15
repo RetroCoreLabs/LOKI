@@ -14413,7 +14413,7 @@
 				(hide yes)
 			)
 		)
-		(property "LCSC" "C12513"
+		(property "LCSC" "C52350"
 			(at 345.44 116.84 0)
 			(effects
 				(font
@@ -14422,7 +14422,7 @@
 				(hide yes)
 			)
 		)
-		(property "MPN" "74LVC1G86GW,125"
+		(property "MPN" "SN74LVC1G86DCKR"
 			(at 345.44 116.84 0)
 			(effects
 				(font
@@ -14431,7 +14431,7 @@
 				(hide yes)
 			)
 		)
-		(property "Manufacturer" "Nexperia"
+		(property "Manufacturer" "Texas Instruments"
 			(at 345.44 116.84 0)
 			(effects
 				(font

@@ -191,7 +191,7 @@ The ND-100 bus facts everything below is measured against:
 | U10, U11 | Bus receivers (Schmitt inverters) | Nexperia 74LVC14AD,118 | C6065 | SOIC-14 | +3V3 |
 | U12 | Gate driver for Q1–Q5 | Nexperia 74LVC14AD,118 | C6065 | SOIC-14 | +3V3 |
 | Q1–Q9 | Open-drain drivers: BAPR, BDRY, BINPUT, BDAP, BREQ, BINT10–13 | Diodes DMG1012T-7 | C20512 | SOT-523 | – |
-| U19 | Latch clock gate: BAPR_IN XOR CAP_STROBE | Nexperia 74LVC1G86GW,125 | C12513 | SOT-353 | +3V3 |
+| U19 | Latch clock gate: BAPR_IN XOR CAP_STROBE | TI SN74LVC1G86DCKR | C52350 | SC-70-5 (SOT-353) | +3V3 |
 | U14 | IDENT/GRANT daisy-chain pass-through | TI SN74AHCT125DR | C155176 | SOIC-14 | 5V_BUS |
 | U17 | ESD protection, J6 UART | ST USBLC6-2SC6 | C7519 | SOT-23-6 | – |
 | U18 | ESD protection, J7 Qwiic | ST USBLC6-2SC6 | C7519 | SOT-23-6 | – |
@@ -601,7 +601,7 @@ Note: D3 is on 5V_LOCAL, so U14 on 5V_BUS (ahead of F1 and D1) is not behind it;
 
 ---
 
-### 11. Latch clock gate — Nexperia 74LVC1G86 (U19)
+### 11. Latch clock gate — TI SN74LVC1G86 (U19)
 
 **Does:** makes the clock of the input latches U1–U3: `LATCH_CLK` = `BAPR_IN` XOR `CAP_STROBE`.
 With `CAP_STROBE` low (R46 pull-down) it is plain `BAPR_IN`, so the address is captured in hardware
@@ -617,8 +617,8 @@ same latches with the data word. Background and firmware rules:
   work; the XOR costs nothing more and does not depend on that.
 - A single gate in a 5-pin package, fast enough to sit in the one time-critical path on the board.
 
-Datasheet numbers (TI SN74LVC1G86, SCES222R; the Nexperia part fitted has the same function and the
-standard single-gate pinout, its own sheet could not be downloaded) and what they mean on LOKI:
+Datasheet numbers (TI SN74LVC1G86, SCES222R, the part fitted since 2026-12-15) and what they mean
+on LOKI:
 
 | Rating | Value | On LOKI |
 |---|---|---|
@@ -630,14 +630,17 @@ standard single-gate pinout, its own sheet could not be downloaded) and what the
 | Propagation delay at 3.3 V | 1.3–5 ns at 50 pF (0.6–4 ns at 15 pF) | Address path: U10 ≤ 6.4 ns + U19 ≤ 5 ns + 2 ns latch hold = 13.4 ns after BAPR falls; the CPU holds the address about 25 ns |
 | Pinout (5-pin) | 1 A, 2 B, 3 GND, 4 Y, 5 VCC | A and B are interchangeable for an XOR |
 
-Stock 2026-11-30: 3 313 as reported on JLCPCB's part page (C12513, extended part); confirm on the
-order page.
+Changed 2026-12-15 from Nexperia 74LVC1G86GW,125 (C12513): web search reported only 15 left at LCSC
+(it showed 3 313 on 2026-11-30). TI SN74LVC1G86DCKR (C52350, extended part): 2 953 reported on
+JLCPCB's part page and 43 850 at LCSC on 2026-12-15, as reported by web search; confirm on the order
+page. Same SC-70-5 footprint and pinout, so the board does not change; the timing above was already
+taken from the TI sheet.
 
 **Options**
 
 | Option | Kind | For / against |
 |---|---|---|
-| TI SN74LVC1G86DCKR | Drop-in (same SC-70-5 footprint) | Second source |
+| Nexperia 74LVC1G86GW,125 (C12513) | Drop-in (same SC-70-5 footprint) | The first choice; stock ran low (15 reported 2026-12-15) |
 | TI SN74LVC1G86DBVR (C402161, SOT-23-5) | Redesign (footprint) | Bigger, easier by hand; no stock figure shown |
 | 74LVC1G32 (OR) | Drop-in | Also works, because BAPR is always released before the data phase; no margin if it ever were not |
 | 3 × 74LVC16374 + 74LVC138 + clock mux | Redesign | Address and data in separate registers, data captured on the strobe edge in hardware; about four more packages. See the "not built" section of BUS-INTERFACE-HW.md |

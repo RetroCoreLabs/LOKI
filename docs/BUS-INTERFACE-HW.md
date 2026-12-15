@@ -141,7 +141,7 @@ BAPR~ is never active in the data phase: the bus is always an address cycle, the
 
 | Part | Does |
 |---|---|
-| **U19** 74LVC1G86 (single XOR, SOT-353), C30, R46 | Latch clock for U1–U3 becomes `LATCH_CLK` = `BAPR_IN` XOR `CAP_STROBE` |
+| **U19** 74LVC1G86 (single XOR, SC-70-5; TI SN74LVC1G86DCKR, C52350), C30, R46 | Latch clock for U1–U3 becomes `LATCH_CLK` = `BAPR_IN` XOR `CAP_STROBE` |
 | R3, R7–R9: 10 k → 4.7 k | More margin on the enables while the RP2350 is in reset |
 
 No GPIO was used. The new control is a spare output of U16, the latch that already holds the
