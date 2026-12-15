@@ -21,7 +21,8 @@
 //            below names the bus line; it does NOT mean the wire is active low.
 //   i_*_out  Pico -> Tang, NOT inverted: 0 = line asserted, idle 1.
 //   i_oe_in*, i_bd_oe_bus   0 = enabled, idle 1.
-//   i_le_out*, i_le_int     rising edge loads, idle 0.
+//   i_le_out*               rising edge loads, idle 0.
+//   i_le_int                rising edge loads, idle 1: the Pico pulses it LOW (since 2026-12-15).
 //   io_dbus  the bus level of BD, not inverted.
 //
 // PIN BUDGET (old analysis, now in git history: docs/design/TANG-RIG-PIN-BUDGET.STALE.md): the Tang 0.1" header exposes 34 signal

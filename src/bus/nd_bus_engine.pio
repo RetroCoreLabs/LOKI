@@ -94,7 +94,14 @@
 ;        IN   base DBUS (GPIO12): "in pins, 12" = DBUS + BAPR, BIOXE, BDAP,
 ;             BDRY as they are at that moment (GPIO20-23)
 ;        SET  base OE_IN_0 (GPIO26), 3 pins: 0 = that input latch on DBUS
-;        SIDE base LE_INT (GPIO3), 1 pin: rising edge loads U16
+;        SIDE base LE_INT (GPIO3), 1 pin: rising edge loads U16. LE_INT RESTS
+;             HIGH (side 1) and is pulsed LOW for one cycle per byte; the byte
+;             goes onto DBUS together with the falling edge and U16 takes it on
+;             the rising edge that ends the pulse. Resting high matches the
+;             module's 2.2 k pull-up on GPIO3, so a reset of the RP2350 (pin
+;             let go, pulled up) is no edge and does not clock U16. Same timing
+;             as before: the byte is on DBUS one cycle before the rising edge
+;             and one cycle after it.
 ;        STATUS = IRQ flag 7 of this block
 ; The word, from C's TX FIFO or from X:
 ;        [7:0]   first U16 byte      [15:8]  second U16 byte
@@ -116,29 +123,29 @@
 .program ndb_dbus
 .side_set 1
 .wrap_target
-    wait 1 irq 1        side 0      ; go
-    irq set 6           side 0      ; BUSY
-    mov osr, x          side 0      ; our own DMA read, unless ...
-    mov y, status       side 0
-    jmp !y go           side 0
-    pull block          side 0      ; ... the go is C's: its word
-    irq clear 7         side 0
+    wait 1 irq 1        side 1      ; go
+    irq set 6           side 1      ; BUSY
+    mov osr, x          side 1      ; our own DMA read, unless ...
+    mov y, status       side 1
+    jmp !y go           side 1
+    pull block          side 1      ; ... the go is C's: its word
+    irq clear 7         side 1
 go:
-    mov pindirs, ~null  side 0      ; DBUS: outputs
-    out pins, 8         side 0      ; first U16 byte
-    nop                 side 1      ; LE_INT
-    out pins, 8         side 0      ; second U16 byte
-    nop                 side 1      ; LE_INT
-    mov pindirs, null   side 0      ; DBUS: inputs
-    set pins, 0b110     side 0 [5]  ; U1 on DBUS
-    in pins, 12         side 0
-    set pins, 0b111     side 0 [1]  ; off
-    set pins, 0b101     side 0 [5]  ; U2 on DBUS
-    in pins, 12         side 0
-    set pins, 0b111     side 0      ; off
-    in osr, 8           side 0      ; the tag
-    push noblock        side 0
-    irq clear 6         side 0      ; not busy
+    mov pindirs, ~null  side 1      ; DBUS: outputs
+    out pins, 8         side 0      ; first U16 byte, LE_INT low
+    nop                 side 1      ; LE_INT rises: U16 takes the byte
+    out pins, 8         side 0      ; second U16 byte, LE_INT low
+    nop                 side 1      ; LE_INT rises: U16 takes the byte
+    mov pindirs, null   side 1      ; DBUS: inputs
+    set pins, 0b110     side 1 [5]  ; U1 on DBUS
+    in pins, 12         side 1
+    set pins, 0b111     side 1 [1]  ; off
+    set pins, 0b101     side 1 [5]  ; U2 on DBUS
+    in pins, 12         side 1
+    set pins, 0b111     side 1      ; off
+    in osr, 8           side 1      ; the tag
+    push noblock        side 1
+    irq clear 6         side 1      ; not busy
 .wrap
 
 ;-----------------------------------------------------------------------------

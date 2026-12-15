@@ -370,8 +370,8 @@ Set-up:
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | Reset, and record the output pins until the console prompt | No output pin makes a pulse on the way. At rest: GPIO41-45 high (BAPR, BDRY, BINPUT, BDAP, BREQ released), GPIO32 high (BD drivers off), GPIO26-28 high (input latches off DBUS), GPIO29-31 low, GPIO46 and GPIO47 low (both chains pass), GPIO12-19 not driven. GPIO3 low once the engine runs (before that the module's own 2.2 kΩ pulls it high). GPIO40 (`OE_INT`) high, then low 50 µs after the engine starts. |
-| 2 | In the same recording, the moment the engine starts | One `ndb_dbus` operation, the driver writing "no interrupt" into U16: DBUS is driven for about 5 steps with two `LE_INT` pulses of one step each; then GPIO26 low for 7 steps, GPIO26-28 all high for 2 steps, GPIO27 low for 7 steps. (Counts read from the listing in `nd_bus_engine.pio`.) |
+| 1 | Reset, and record the output pins until the console prompt | No output pin makes a pulse on the way. At rest: GPIO41-45 high (BAPR, BDRY, BINPUT, BDAP, BREQ released), GPIO32 high (BD drivers off), GPIO26-28 high (input latches off DBUS), GPIO29-31 low, GPIO46 and GPIO47 low (both chains pass), GPIO12-19 not driven. GPIO3 high all the time, before the engine runs (the module's 2.2 kΩ) and after (the engine rests it high): no edge on it at reset or start. GPIO40 (`OE_INT`) high, then low 50 µs after the engine starts. |
+| 2 | In the same recording, the moment the engine starts | One `ndb_dbus` operation, the driver writing "no interrupt" into U16: DBUS is driven for about 5 steps with two LOW pulses of one step each on `LE_INT`; then GPIO26 low for 7 steps, GPIO26-28 all high for 2 steps, GPIO27 low for 7 steps. (Counts read from the listing in `nd_bus_engine.pio`.) |
 | 3 | Read `nd_busloop_pass_max_us()` after a minute | Under 2. It counts whole microseconds, so 1 is good and 2 or more means the driver's poll needs a loop of its own (`docs/PIO-BUS-ENGINE.md`, "How fast the bus loop must be"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
 
 More than this cannot be started on a module alone. In a build with a real-pins backend the

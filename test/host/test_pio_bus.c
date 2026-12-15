@@ -1255,7 +1255,7 @@ static void pins_idle(void)
         pio_sim_preset_pin(&S, BLK_DATA, NDB_PIN_LE_OUT_0 + i, false, true);
         pio_sim_preset_pin(&S, BLK_DATA, NDB_PIN_OE_IN_0 + i, true, true);
     }
-    pio_sim_preset_pin(&S, BLK_DATA, NDB_PIN_LE_INT, false, true);
+    pio_sim_preset_pin(&S, BLK_DATA, NDB_PIN_LE_INT, true, true);     /* rests HIGH: low pulse, rising edge loads */
     pio_sim_preset_pin(&S, BLK_GRANT, NDB_PIN_BREQ_OUT, true, true);
     pio_sim_preset_pin(&S, BLK_GRANT, NDB_PIN_OE_DAISY_GRANT, false, true);
     pio_sim_preset_pin(&S, BLK_CYCLE, NDB_PIN_BD_OE_BUS, true, true);
@@ -1813,7 +1813,7 @@ static bool all_idle(void)
     return W.pin[NDB_PIN_BAPR_OUT] == 1 && W.pin[NDB_PIN_BDAP_OUT] == 1 &&
            W.pin[NDB_PIN_BINPUT_OUT] == 1 && W.pin[NDB_PIN_BREQ_OUT] == 1 &&
            W.pin[NDB_PIN_BDRY_OUT] == 1 && W.pin[NDB_PIN_BD_OE_BUS] == 1 &&
-           W.pin[NDB_PIN_OE_DAISY_GRANT] == 0 && W.pin[NDB_PIN_LE_INT] == 0 &&
+           W.pin[NDB_PIN_OE_DAISY_GRANT] == 0 && W.pin[NDB_PIN_LE_INT] == 1 &&
            W.pin[NDB_PIN_OE_IN_0] == 1 && W.pin[NDB_PIN_OE_IN_1] == 1 && W.pin[NDB_PIN_OE_IN_2] == 1 &&
            W.pin[NDB_PIN_LE_OUT_0] == 0 && W.pin[NDB_PIN_LE_OUT_1] == 0 && W.pin[NDB_PIN_LE_OUT_2] == 0 &&
            !W.dbus_dir && !W.bd_ours && !W.in_en[0] && !W.in_en[1] && !W.in_en[2] &&

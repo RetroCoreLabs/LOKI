@@ -33,8 +33,9 @@
 //        the bus line; it does not mean the wire is active low.
 //   i_*_out (BAPR, BDRY, BINPUT, BDAP, BREQ): NOT inverted. Wire 0 = the Pico
 //        asserts the line, 1 = released. Join them to the wired-AND bus as they are.
-//   i_oe_in0..2, i_bd_oe_bus: 0 = enabled, idle 1.   i_le_out0..2, i_le_int:
-//        RISING edge loads, idle 0.
+//   i_oe_in0..2, i_bd_oe_bus: 0 = enabled, idle 1.   i_le_out0..2: RISING edge
+//        loads, idle 0.   i_le_int: RISING edge loads, idle 1 - the Pico pulses
+//        it LOW and the edge that ends the pulse loads (since 2026-12-15).
 //   io_dbus: the bus LEVEL of BD, not inverted (the firmware complements).
 //   While the Pico is in reset its pins are NOT at these idle levels (pull-down
 //   on, GPIO3 pulled up on the module): see TANG-RIG.md (was nd120_tang20k_rig-BUILD.md).

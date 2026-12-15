@@ -231,16 +231,21 @@ rests at a clean 3.3 V whenever the RP2350 does not drive it. ERC is unchanged (
 net `LE_INT` joins J2 pin 7 and U16 pin 11 only. The PCB still carries R10 until it is updated
 from the schematic.
 
-What a reset does now: the pin goes from driven to pulled up. If the firmware had it low, that is
-a rising edge and U16 clocks once, taking whatever is on DBUS. `OE_INT_n` (R11, 10 kΩ up) switches
-U16's outputs off in the same moment, so BINT10–13 and `CAP_STROBE` stay released, apart from a
-possible glitch of some tens of nanoseconds while R11 pulls `OE_INT_n` up (estimated, not
-measured). When the firmware takes the pin after reset it drives it low: a falling edge, which
-U16 ignores. The firmware then writes "no interrupt" into U16 before it drives `OE_INT_n` low.
+**The firmware rests `LE_INT` high too (2026-12-15).** U16 is loaded with a LOW pulse: the byte
+goes onto DBUS together with the falling edge, and U16 takes it on the rising edge that ends the
+pulse. In `ndb_dbus` (`src/bus/nd_bus_engine.pio`) that is the same two instructions per byte as
+before with the side-set levels swapped (`out pins, 8 side 0`, then `nop side 1`), so the byte is
+on DBUS one PIO cycle before the rising edge and one cycle after it, as before. The polled back end
+does the same (`int_latch_flush()`, `capture_strobe()` in `src/bus/nd_bus_gpio.c`).
 
-Not done, optional: idle `LE_INT` HIGH in firmware and clock U16 with a low pulse (the rising edge
-at the end of the pulse captures). A reset would then make no edge at all. It needs `ndb_dbus` and
-the polled back end changed so the data byte is still on DBUS at the end of the pulse.
+What a reset does now: nothing. The pin rests high, a reset lets it go to the level the pull-up
+gives it, which is the same, so there is no edge and U16 is not clocked. When the firmware takes
+the pin it drives it high first (`pio_sm_set_pins` before the pin is handed to the PIO; `init_out`
+in the polled back end), again no edge. A restart of `ndb_dbus` carries side 1 in its JMP for the
+same reason. `OE_INT_n` (R11) still keeps U16's outputs off until "no interrupt" has been written.
+Checked in the host tests: the PIO engine test (`host_pio_bus`) fails if `LE_INT` ever rises while
+DBUS is not driven, and its idle check now expects `LE_INT` high; a version that rested `LE_INT`
+low again failed it. Not run on hardware.
 
 ## What firmware does, and what it costs
 
@@ -763,7 +768,7 @@ the RP2350's pins float. Values read from the rev1 schematic (netlist exported w
 | `BD_OE_BUS_n` (32) | R3 4.7 k to +3V3 | U4/U5 off: BD0–23 not driven |
 | `LE_OUT_0..2` (29–31) | R4–R6 4.7 k to GND | output latches not clocked |
 | `OE_IN_0..2_n` (26–28) | R7–R9 4.7 k to +3V3 | input latches do not drive DBUS |
-| `LE_INT` (3) | none on LOKI (R10 removed 2026-12-15); the module's 2.2 k to 3.3 V | rests HIGH. A reset may clock U16 once; `OE_INT_n` keeps its outputs off. See "Pin swap" above |
+| `LE_INT` (3) | none on LOKI (R10 removed 2026-12-15); the module's 2.2 k to 3.3 V | rests HIGH, as the firmware rests it: a reset makes no edge and does not clock U16. See "Pin swap" above |
 | `OE_INT_n` (40) | R11 10 k to +3V3 | U16 outputs off; R17–R20 (10 k) hold the gates of Q6–Q9 low: BINT10–13 released |
 | `BAPR/BDRY/BINPUT/BDAP/BREQ_OUT_n` (41–45) | R12–R16 10 k to +3V3 | U12 outputs low: Q1–Q5 off, lines released |
 | `CAP_STROBE` (U16 Q5) | R46 10 k to GND | `LATCH_CLK` follows `BAPR_IN` only |

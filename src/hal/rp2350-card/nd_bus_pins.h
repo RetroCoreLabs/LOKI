@@ -64,7 +64,9 @@
  *     GPIO26-28 OE_IN_0..2    0 = that input latch drives DBUS     idle 1
  *     GPIO29-31 LE_OUT_0..2   RISING edge loads the output latch   idle 0
  *     GPIO32    BD_OE_BUS     0 = BD drivers ON                    idle 1
- *     GPIO3     LE_INT        RISING edge loads U16                idle 0
+ *     GPIO3     LE_INT        RISING edge loads U16                idle 1
+ *                             (pulsed LOW for one PIO cycle per byte; rests
+ *                             HIGH like the module's 2.2 k pull-up)
  *     GPIO40    OE_INT        0 = U16 outputs on, 1 = all BINT released
  *     GPIO46/47 OE_DAISY_GRANT/_IDENT   0 = chain PASSES (idle), 1 = BLOCKED
  *
@@ -184,13 +186,16 @@
  *    removed 2026-12-15 because it could not outvote the pull-up (it left
  *    the pin at 2.25 V). While the RP2350 does NOT drive the pin (reset,
  *    boot) LE_INT is HIGH, 3.3 V.
- *  - A reset can therefore clock U16 once (driven low -> pulled up). That
- *    is harmless: /OE_INT (GPIO40, R11 pull-up) holds U16's outputs off
- *    until the firmware has written "no interrupt" and drives /OE_INT low.
- *    Taking the pin after reset drives it low: a falling edge, ignored.
+ *  - The firmware therefore RESTS LE_INT HIGH too and loads U16 with a LOW
+ *    pulse: the byte goes onto DBUS with the falling edge and U16 takes it
+ *    on the rising edge that ends the pulse (ndb_dbus in nd_bus_engine.pio,
+ *    int_latch_flush()/capture_strobe() in nd_bus_gpio.c; since 2026-12-15).
+ *    A reset of the RP2350 lets the pin go to the level it already has: no
+ *    edge, U16 is not clocked. /OE_INT (GPIO40, R11 pull-up) still holds
+ *    U16's outputs off until the firmware has written "no interrupt".
  *    docs/BUS-INTERFACE-HW.md "Pin swap".
- *  - Driven by the RP2350 the level is always valid (low: sinks 1.5 mA
- *    through the 2.2 k). */
+ *  - Driven by the RP2350 the level is always valid (low, during a pulse,
+ *    it sinks 1.5 mA through the 2.2 k). */
 #define NDB_PIN_LE_INT         3u   /* 4th latch-enable: strobe the interrupt/config mask */
 
 /* Output enable of that 4th latch (U16 /OE, active-low) - LOKI rev1 PCB wiring.

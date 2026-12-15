@@ -61,9 +61,12 @@ static bool ll_rx_get(void *ctx, ndb_sm sm, uint32_t *word)
 }
 
 /* Back to the first instruction with empty FIFOs and shift registers. The
- * JMP carries no side-set value: on the two state machines with a mandatory
- * side-set (ndb_load, ndb_dbus) that is "side 0" = latch enables low, their
- * idle level. X and Y keep their contents. */
+ * JMP drives the side-set pins of the two state machines with a mandatory
+ * side-set, so it must carry each one's IDLE level: ndb_load side 0 (LE_OUT
+ * low), ndb_dbus side 1 (LE_INT high). A JMP with side 0 on ndb_dbus would
+ * pull LE_INT low and its first instruction would raise it again with DBUS
+ * not driven: U16 would take a stray byte onto the BINT lines.
+ * X and Y keep their contents. */
 static void ll_restart(void *ctx, ndb_sm sm)
 {
     const sm_slot *s = &g_sm[sm];
@@ -72,7 +75,10 @@ static void ll_restart(void *ctx, ndb_sm sm)
     pio_sm_set_enabled(s->pio, s->sm, false);
     pio_sm_clear_fifos(s->pio, s->sm);
     pio_sm_restart(s->pio, s->sm);
-    pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start));
+    if (sm == NDB_SM_DBUS)
+        pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start) | pio_encode_sideset(1u, 1u));   /* LE_INT stays high */
+    else
+        pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start));
     pio_sm_set_enabled(s->pio, s->sm, true);
 }
 
@@ -142,7 +148,7 @@ static void ll_chain_open_now(void *ctx)
  * right after it restarted the state machines, so each one is stopped at its
  * first instruction and an instruction can be slipped in:
  *   ndb_load       DBUS back to inputs (and side 0: LE_OUT low)
- *   ndb_dbus       input latches off DBUS (and side 0: LE_INT low)
+ *   ndb_dbus       input latches off DBUS (and side 1: LE_INT high, its idle level)
  *   ndb_grant      BREQ~ released, grant chain passes
  *   ndb_dma_cycle  the four strobes released, BD drivers off
  * The IDENT chain enable is ndb_ichain's and is opened by the driver. */
@@ -150,7 +156,7 @@ static void ll_release_bus(void *ctx)
 {
     (void)ctx;
     pio_sm_exec(g_sm[NDB_SM_LOAD].pio,  g_sm[NDB_SM_LOAD].sm,  pio_encode_mov(pio_pindirs, pio_null));
-    pio_sm_exec(g_sm[NDB_SM_DBUS].pio,  g_sm[NDB_SM_DBUS].sm,  pio_encode_set(pio_pins, 0x7u));
+    pio_sm_exec(g_sm[NDB_SM_DBUS].pio,  g_sm[NDB_SM_DBUS].sm,  pio_encode_set(pio_pins, 0x7u) | pio_encode_sideset(1u, 1u));
     pio_sm_exec(g_sm[NDB_SM_GRANT].pio, g_sm[NDB_SM_GRANT].sm, pio_encode_set(pio_pins, 0x1u));
     pio_sm_exec(g_sm[NDB_SM_CYCLE].pio, g_sm[NDB_SM_CYCLE].sm,
                 pio_encode_mov_not(pio_pins, pio_null) | pio_encode_sideset_opt(1u, 1u));
@@ -198,7 +204,8 @@ void nd_bus_pio_hw_init(void)
     const uint64_t data_out  = BIT64(NDB_PIN_LE_OUT_0) | BIT64(NDB_PIN_LE_OUT_1) | BIT64(NDB_PIN_LE_OUT_2) |
                                BIT64(NDB_PIN_OE_IN_0) | BIT64(NDB_PIN_OE_IN_1) | BIT64(NDB_PIN_OE_IN_2) |
                                BIT64(NDB_PIN_LE_INT);
-    const uint64_t data_high = BIT64(NDB_PIN_OE_IN_0) | BIT64(NDB_PIN_OE_IN_1) | BIT64(NDB_PIN_OE_IN_2);
+    const uint64_t data_high = BIT64(NDB_PIN_OE_IN_0) | BIT64(NDB_PIN_OE_IN_1) | BIT64(NDB_PIN_OE_IN_2) |
+                               BIT64(NDB_PIN_LE_INT);      /* rests HIGH, like its pull-up: no edge */
     const uint64_t dbus      = (uint64_t)NDB_DBUS_MASK;
     const uint64_t grant_out = BIT64(NDB_PIN_BREQ_OUT) | BIT64(NDB_PIN_OE_DAISY_GRANT) | BIT64(NDB_PIN_OE_DAISY_IDENT);
     const uint64_t grant_high = BIT64(NDB_PIN_BREQ_OUT);

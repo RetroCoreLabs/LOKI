@@ -218,14 +218,16 @@ static struct
 } g_dma;
 
 /* Push the current mask through the LE_INT latch: drive DBUS, pulse LE_INT
- * (LOW->HIGH->LOW, capture on the rising edge like the LE_OUT latches), then
- * release DBUS back to input so it does not fight a later read. */
+ * LOW and back HIGH (U16 captures on that rising edge), then release DBUS back
+ * to input so it does not fight a later read. LE_INT RESTS HIGH, like the
+ * Olimex module's 2.2 k pull-up on GPIO3: a reset of the RP2350 lets the pin
+ * go to where it already is, so it makes no edge and does not clock U16. */
 static void __not_in_flash_func(int_latch_flush)(void)
 {
     dbus_dir_out();
     dbus_put(g_int_mask);                       /* low nibble = the 4 levels */
-    gpio_put(NDB_PIN_LE_INT, 1);
     gpio_put(NDB_PIN_LE_INT, 0);
+    gpio_put(NDB_PIN_LE_INT, 1);                /* rising edge: U16 takes the byte */
     dbus_dir_in();                              /* free the shared DBUS */
 }
 
@@ -299,10 +301,11 @@ void nd_bus_gpio_init(void)
     /* Interrupts. Order matters - the latch powers up with RANDOM contents:
      *   1. /OE_INT HIGH: keep the latch outputs off (matches the R11 pull-up,
      *      so the pin never glitches LOW while it becomes an output);
-     *   2. LE_INT idle LOW (no capture), mask cleared, flushed into the latch;
+     *   2. LE_INT idle HIGH (its pull-up's level: no edge, no capture), mask
+     *      cleared, flushed into the latch;
      *   3. only now enable the latch outputs - the bus sees "all released". */
     init_out(NDB_PIN_OE_INT, 1);
-    init_out(NDB_PIN_LE_INT, 0);
+    init_out(NDB_PIN_LE_INT, 1);
     g_int_want = 0u;
     g_int_mask = 0u;
     int_latch_flush();
@@ -429,11 +432,11 @@ static void __not_in_flash_func(capture_strobe)(void)
 
     dbus_dir_out();
     dbus_put((uint8_t)(mask | NDB_INTLATCH_CAPTURE));
-    gpio_put(NDB_PIN_LE_INT, 1);
     gpio_put(NDB_PIN_LE_INT, 0);
+    gpio_put(NDB_PIN_LE_INT, 1);                /* U16 takes CAPTURE = 1 */
     dbus_put(mask);
-    gpio_put(NDB_PIN_LE_INT, 1);
     gpio_put(NDB_PIN_LE_INT, 0);
+    gpio_put(NDB_PIN_LE_INT, 1);                /* U16 takes CAPTURE = 0 */
     dbus_dir_in();
 }
 

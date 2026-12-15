@@ -145,7 +145,7 @@ void gpio_init(unsigned pin)
 {
     if (pin >= GM_NPINS) return;
     dir_[pin]  = GPIO_IN;      /* pico-sdk powers a pin up as an input */
-    outv_[pin] = 0;
+    outv_[pin] = (pin == NDB_PIN_LE_INT) ? 1 : 0;   /* the module's 2.2 k pull-up */
 }
 
 void gpio_set_dir(unsigned pin, unsigned out)
@@ -250,6 +250,11 @@ void gm_reset(void)
         outv_[i] = 0;
         inv_[i]  = 1;           /* open-drain / pulled-up lines idle HIGH */
     }
+    /* LE_INT (GPIO3) has a fixed 2.2 k pull-up on the Olimex module and none
+     * on LOKI (R10 removed): undriven it is HIGH. outv_ doubles as the pin's
+     * level for the edge detection in gpio_put(), so start it at 1 - making
+     * the pin an output HIGH is then no edge, as on the board. */
+    outv_[NDB_PIN_LE_INT] = 1;
     /* The bus control inputs reach their GPIO through a 74LVC14 inverter
      * (U10/U11): a RELEASED bus line reads 0 at the pin, an asserted one 1. */
     inv_[NDB_PIN_BAPR_IN]    = 0;  inv_[NDB_PIN_BIOXE_IN]   = 0;

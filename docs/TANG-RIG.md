@@ -478,6 +478,8 @@ wires. Wiring the CPU in means replacing the `emu_x_n` constants, never the inve
 The other direction is NOT inverted: on the five `_OUT` wires (GPIO41-45) pin LOW = line
 asserted, HIGH = released, as on the card (GPIO, 74LVC14, MOSFET). The enables keep their
 sense too: `/OE_IN_0..2` and `/BD_OE_BUS` active low, `LE_OUT_0..2` and `LE_INT` rising edge.
+`LE_INT` rests HIGH (since 2026-12-15) and is pulsed low; the rising edge at the end of the pulse
+loads the latch. `LE_OUT_0..2` rest low and are pulsed high.
 
 BERROR~ is on the rig since 2026-12-02: port `o_berror`, Tang ball 85, to Pico GPIO39
 (the card's `NDB_PIN_BERROR_IN` since 2026-12-01; it was GPIO3), driven inverted like the
@@ -500,9 +502,9 @@ has a 10 k pull-up on the Tang board (Tang Nano 20K schematic: R53-R57 on the SD
 GPIO39 until the pin swap of 2026-12-01). **On a rig that is already wired: first move the
 Pico end of cable 12 from GPIO39 to GPIO3, then add cable 32 from ball 85 to GPIO39.**
 
-The Olimex module has a fixed 2.2 k pull-up on GPIO3. While the Pico is in reset the
-`LE_INT` wire goes high, which is a rising edge, and the Tang's interrupt latch loads
-whatever is on DBUS. Handled as on the card: **cable 33 carries `/OE_INT` from Pico GPIO40
+The Olimex module has a fixed 2.2 k pull-up on GPIO3. The firmware rests `LE_INT` high
+too, so a Pico reset makes no edge on that wire any more. The first power-up still can (the
+wire rises with the Pico's supply), and DBUS is not driven then. Handled as on the card: **cable 33 carries `/OE_INT` from Pico GPIO40
 to ball 80** (pull-up, idle 1). While it is high every BINT is released (and, in nd-120's
 card model, CAP_STROBE is held low); `nd_bus_gpio.c` drives it low only after it has
 flushed a cleared mask. nd-120 `rig/nd120_rig_card.v` models it and its unit test checks it.
