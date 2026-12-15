@@ -133,9 +133,10 @@
  * you'd do. The user can use an external resistor." Fixed only in A3/A4.
  * Mitigation: external pull-downs <= 8.2k. The old controller design had 10k
  * on the fail-safe pull-downs - too weak. DONE in LOKI rev1: every pull-down on
- * an RP2350 safety line is 4.7k (R1/R2 /OE_DAISY_*, R4-R6 LE_OUT_0..2, R10
- * LE_INT; checked in the rev1 netlist). Pull-UPS are unaffected; E9 is
- * pull-down only.
+ * an RP2350 safety line is 4.7k (R1/R2 /OE_DAISY_*, R4-R6 LE_OUT_0..2;
+ * checked in the rev1 netlist). R10 on LE_INT was removed 2026-12-15: the
+ * module's own 2.2k pull-up on GPIO3 outvoted it. Pull-UPS are unaffected;
+ * E9 is pull-down only.
  *
  * PICO_RP2350_A2_SUPPORTED below is NOT the E9 mitigation - it gates the
  * bootrom workaround for erratum E3 (the activity-LED bug in

@@ -65,7 +65,8 @@ state, checked against the files named in it.*
 
    *Now:* done in the rev1 schematic. A netlist exported from `hardware/kicad/rev1` with
    `kicad-cli` shows every pull-down on the RP2350's safety lines is 4.7 kΩ to GND:
-   R1 `OE_DAISY_IDENT_n`, R2 `OE_DAISY_GRANT_n`, R4–R6 `LE_OUT_0..2`, R10 `LE_INT`. Rev1 has no
+   R1 `OE_DAISY_IDENT_n`, R2 `OE_DAISY_GRANT_n`, R4–R6 `LE_OUT_0..2` (R10 on `LE_INT` was removed
+   on 2026-12-15, see "Pin swap"). Rev1 has no
    master drive-enable line held by a pull-down; the bus drivers are held off by R3, a 4.7 kΩ
    pull-UP on `BD_OE_BUS_n`. The full list is "Power-up safe state" at the end of this file.
 
@@ -221,20 +222,25 @@ signals swapped pins:
 
 GPIO16–31 are in both windows. DBUS bits 0–3 (GPIO12–15) and LE_INT are only in the low one.
 
-**Open: R10.** The Olimex module has a fixed 2.2 kΩ pull-up to 3.3 V on GPIO3 (its R17, the I2C1_SCL
-position; read from Olimex's PICO2-BB48 rev A board file). LOKI's R10 (4.7 kΩ to GND) was meant to
-hold `LE_INT` low while the RP2350 is in reset. Against the pull-up it cannot: the level with the pin
-not driven is 3.3 V × 4.7/6.9 = 2.25 V, a HIGH for U16 (threshold 2.0 V) with 0.25 V of margin.
-While the RP2350 drives the pin, the level is always valid.
+**R10 removed (2026-12-15).** The Olimex module has a fixed 2.2 kΩ pull-up to 3.3 V on GPIO3 (its
+R17, the I2C1_SCL position; read from Olimex's PICO2-BB48 rev A board file). LOKI's R10 (4.7 kΩ to
+GND) was meant to hold `LE_INT` low while the RP2350 is in reset. Against the pull-up it could not:
+the level with the pin not driven was 3.3 V × 4.7/6.9 = 2.25 V, a HIGH for U16 (threshold 2.0 V)
+with only 0.25 V of margin. R10 is gone from the schematic (`MCU_BB48R.kicad_sch`); `LE_INT` now
+rests at a clean 3.3 V whenever the RP2350 does not drive it. ERC is unchanged (0 errors) and the
+net `LE_INT` joins J2 pin 7 and U16 pin 11 only. The PCB still carries R10 until it is updated
+from the schematic.
 
-What this changes: when the RP2350 resets, `LE_INT` goes from low to high and U16 clocks once,
-taking whatever is on DBUS. R11 switches U16's outputs off at the same moment, but more slowly
-(10 kΩ against about 1.5 kΩ), so BINT10–13 and `CAP_STROBE` can show that byte for some tens of
-nanoseconds (estimated, not measured). On GPIO39 there was no such edge.
+What a reset does now: the pin goes from driven to pulled up. If the firmware had it low, that is
+a rising edge and U16 clocks once, taking whatever is on DBUS. `OE_INT_n` (R11, 10 kΩ up) switches
+U16's outputs off in the same moment, so BINT10–13 and `CAP_STROBE` stay released, apart from a
+possible glitch of some tens of nanoseconds while R11 pulls `OE_INT_n` up (estimated, not
+measured). When the firmware takes the pin after reset it drives it low: a falling edge, which
+U16 ignores. The firmware then writes "no interrupt" into U16 before it drives `OE_INT_n` low.
 
-Proposed, not done: remove R10 and have firmware idle `LE_INT` HIGH and clock U16 with a low pulse
-(the rising edge at the end of the pulse captures). The pin then rests at 3.3 V in reset and a reset
-makes no edge.
+Not done, optional: idle `LE_INT` HIGH in firmware and clock U16 with a low pulse (the rising edge
+at the end of the pulse captures). A reset would then make no edge at all. It needs `ndb_dbus` and
+the polled back end changed so the data byte is still on DBUS at the end of the pulse.
 
 ## What firmware does, and what it costs
 
@@ -757,7 +763,7 @@ the RP2350's pins float. Values read from the rev1 schematic (netlist exported w
 | `BD_OE_BUS_n` (32) | R3 4.7 k to +3V3 | U4/U5 off: BD0–23 not driven |
 | `LE_OUT_0..2` (29–31) | R4–R6 4.7 k to GND | output latches not clocked |
 | `OE_IN_0..2_n` (26–28) | R7–R9 4.7 k to +3V3 | input latches do not drive DBUS |
-| `LE_INT` (3) | R10 4.7 k to GND, against the module's 2.2 k pull-up | **does not hold**: idles at about 2.25 V. Open item, see "Pin swap" above |
+| `LE_INT` (3) | none on LOKI (R10 removed 2026-12-15); the module's 2.2 k to 3.3 V | rests HIGH. A reset may clock U16 once; `OE_INT_n` keeps its outputs off. See "Pin swap" above |
 | `OE_INT_n` (40) | R11 10 k to +3V3 | U16 outputs off; R17–R20 (10 k) hold the gates of Q6–Q9 low: BINT10–13 released |
 | `BAPR/BDRY/BINPUT/BDAP/BREQ_OUT_n` (41–45) | R12–R16 10 k to +3V3 | U12 outputs low: Q1–Q5 off, lines released |
 | `CAP_STROBE` (U16 Q5) | R46 10 k to GND | `LATCH_CLK` follows `BAPR_IN` only |

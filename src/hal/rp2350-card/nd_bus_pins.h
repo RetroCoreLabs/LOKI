@@ -180,11 +180,15 @@
  *  - U16 (74LVC574A) captures DBUS on the RISING edge of LE_INT.
  *  - The Olimex module has a fixed 2.2 k pull-up to 3.3 V on GPIO3 (its R17,
  *    the I2C1_SCL position; read from Olimex's PICO2-BB48 rev A board file).
- *    LOKI's own R10 (4.7 k to GND) is on the same net. While the RP2350 does
- *    NOT drive the pin (reset, boot) the net therefore sits at
- *    3.3 V x 4.7 / (4.7 + 2.2) = 2.25 V: a HIGH for U16 (VIH 2.0 V), with
- *    little margin. R10 no longer holds the line low. OPEN: remove R10 and
- *    idle LE_INT high - docs/BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md) "Pin swap".
+ *    LOKI has no resistor of its own on this net: R10 (4.7 k to GND) was
+ *    removed 2026-12-15 because it could not outvote the pull-up (it left
+ *    the pin at 2.25 V). While the RP2350 does NOT drive the pin (reset,
+ *    boot) LE_INT is HIGH, 3.3 V.
+ *  - A reset can therefore clock U16 once (driven low -> pulled up). That
+ *    is harmless: /OE_INT (GPIO40, R11 pull-up) holds U16's outputs off
+ *    until the firmware has written "no interrupt" and drives /OE_INT low.
+ *    Taking the pin after reset drives it low: a falling edge, ignored.
+ *    docs/BUS-INTERFACE-HW.md "Pin swap".
  *  - Driven by the RP2350 the level is always valid (low: sinks 1.5 mA
  *    through the 2.2 k). */
 #define NDB_PIN_LE_INT         3u   /* 4th latch-enable: strobe the interrupt/config mask */

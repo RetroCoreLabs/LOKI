@@ -3088,16 +3088,6 @@
 	)
 	(wire
 		(pts
-			(xy 271.78 151.13) (xy 271.78 153.67)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6c89c708-add0-43a3-99d8-839891de4cb1")
-	)
-	(wire
-		(pts
 			(xy 378.46 143.51) (xy 378.46 140.97)
 		)
 		(stroke
@@ -3248,16 +3238,6 @@
 	)
 	(wire
 		(pts
-			(xy 271.78 143.51) (xy 271.78 140.97)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "c5098119-105b-42c0-b171-144af83fa6d2")
-	)
-	(wire
-		(pts
 			(xy 378.46 97.79) (xy 378.46 95.25)
 		)
 		(stroke
@@ -3376,28 +3356,6 @@
 					(size 1.27 1.27)
 				)
 				(justify right)
-				(hide yes)
-			)
-		)
-	)
-	(global_label "LE_INT"
-		(shape bidirectional)
-		(at 271.78 140.97 90)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid "245276a3-58e2-4bee-87d2-13b80b529fb5")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 271.78 140.97 90)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
 				(hide yes)
 			)
 		)
@@ -4569,70 +4527,6 @@
 			(project "LOKI"
 				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/d2129333-b90d-4ba1-8551-5b3a9813ac8c"
 					(reference "#PWR020")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 271.78 153.67 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "4ce4d031-d23e-4cba-93e5-8fa5ac2cbf73")
-		(property "Reference" "#PWR027"
-			(at 274.32 153.67 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 274.32 156.21 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 274.32 158.75 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" ""
-			(at 274.32 161.29 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 274.32 163.83 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "da3c840c-df54-43e9-aacd-9fbc7b207028")
-		)
-		(instances
-			(project "LOKI"
-				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/d2129333-b90d-4ba1-8551-5b3a9813ac8c"
-					(reference "#PWR027")
 					(unit 1)
 				)
 			)
@@ -6503,100 +6397,6 @@
 			(project "LOKI"
 				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/d2129333-b90d-4ba1-8551-5b3a9813ac8c"
 					(reference "#PWR035")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:R")
-		(at 271.78 147.32 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "e224b6cf-5466-472d-99b4-5498b1091d6a")
-		(property "Reference" "R10"
-			(at 274.32 147.32 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "4.7k"
-			(at 274.32 149.86 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 274.32 152.4 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" "~"
-			(at 274.32 154.94 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" "Resistor"
-			(at 274.32 157.48 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "LCSC" "C23162"
-			(at 274.32 152.4 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "MPN" "0603WAF4701T5E"
-			(at 274.32 152.4 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Manufacturer" "UNI-ROYAL"
-			(at 274.32 152.4 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "4f653fd2-e8a7-41bc-8e01-b5c9bd4b20a5")
-		)
-		(pin "2"
-			(uuid "0cca7fdc-63c4-47fa-8650-9e549e16d45e")
-		)
-		(instances
-			(project "LOKI"
-				(path "/ff242bd0-e93f-43dc-bb7b-c3e0ef3c2fa2/d2129333-b90d-4ba1-8551-5b3a9813ac8c"
-					(reference "R10")
 					(unit 1)
 				)
 			)

@@ -663,7 +663,7 @@ disagree, check the schematic and fix the one that is wrong.
 | 0 | `INT_BB48R` | S3 mini IO7 (J4 B5) | R21 4.7 k down | RP2350 → S3 "I have data" |
 | 1 | `INT_FROM_ESP` | S3 mini, through R32 470 Ω | R22 4.7 k down | S3 → RP2350 |
 | 2 | `ESP_RESET_n` | S3 mini EN, through R30 1 k | – (Olimex 2.2 k up) | resets the companion |
-| 3 | `LE_INT` | U16 clock | R10 4.7 k down (Olimex 2.2 k up) | strobes the BINT10–13 mask and the CAPTURE bit into U16 |
+| 3 | `LE_INT` | U16 clock | – (Olimex 2.2 k up; R10 removed 2026-12-15) | strobes the BINT10–13 mask and the CAPTURE bit into U16 |
 | 4–7 | `SPI_MISO`, `SPI_CSn`, `SPI_SCK`, `SPI_MOSI` | S3 mini (MISO through R31 470 Ω) | – | SPI0 to the companion |
 | 8–11 | – | module: PSRAM CS, SD CS/CLK/CMD | – | not connected on LOKI |
 | 12–19 | `DBUS0`–`DBUS7` | U1–U3 Q, U7–U9 D, U16 D | – | the shared 8-bit latch bus |
@@ -686,8 +686,9 @@ disagree, check the schematic and fix the one that is wrong.
 
 The resistor values are the schematic's. Every pull-down on an RP2350 pin is 4.7 kΩ because of
 erratum RP2350-E9 (see [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "IDENT: no CPLD, BD drive,
-RP2350-E9"). On GPIO2 and GPIO3 the Olimex module has its own 2.2 kΩ pull-ups (I²C), so R10 cannot
-hold `LE_INT` low while the pin is not driven; that open item is in
+RP2350-E9"). On GPIO2 and GPIO3 the Olimex module has its own 2.2 kΩ pull-ups (I²C). A pull-down
+could not hold `LE_INT` low against it, so R10 was removed on 2026-12-15 and `LE_INT` rests high;
+`OE_INT_n` keeps U16's outputs off through a reset. Details in
 [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "Pin swap: LE_INT and BERROR".
 
 ## Signal polarity
