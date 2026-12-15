@@ -100,7 +100,8 @@ state, checked against the files named in it.*
 
 ## LOKI rev1 — bus glue logic: what hardware does, what firmware does
 
-**Status 2026-12-01: in the schematic (ERC clean). The PCB is not updated yet.**
+**Status 2026-12-15: in the schematic (ERC clean), on the PCB (re-placed and re-routed, DRC clean) and in
+the manufacturing files.**
 
 Corrected 2026-12-01: a BMEM~ driver (Q10, R45) was added on 2026-11-30 and removed again. Only the
 CPU's bus control unit drives BMEM~ (ND-06.016.01 sec. V.4); LOKI reads it.
@@ -674,14 +675,14 @@ be TI SN74LV14A (Ioff ≤ 5 µA at 0-5.5 V) at the cost of VT+ up to 2.31 V at 3
 - Not found: setup/hold specifications, BDRY release time, minimum gap between cycles, per-card
   IDENT/GRANT pass-through delay.
 
-### Board follow-up (not done yet)
+### Board follow-up (done 2026-12-15)
 
 - U4-U6 (3 × SOIC-20W) → U4, U5 (2 × TSSOP-48, 0.5 mm pitch): new placement and re-route of the
   BD driver area.
 - 9 × SOT-523 MOSFETs near J1, 5 × 100 k, 2 × 1 k, 1 × 100 pF; U13, LED4, R37, J9 removed;
   BERROR route J1 Cb21 → U11 → GPIO39 (GPIO3 until 2026-12-01); U14 and one capacitor move to 5V_BUS.
 - The gerbers, placement file and BOM in `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`
-  describe the board **before** this change until the board is redone.
+  were regenerated from the 2026-12-15 board.
 
 ### Sources
 

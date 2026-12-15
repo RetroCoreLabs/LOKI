@@ -2652,7 +2652,7 @@
 		)
 		(uuid "520269fa-b139-4cf5-babf-92c8d5a5e133")
 	)
-	(text "Output path: DBUS -> U7-U9 (LE_OUT_n) -> 74LVT16245 U4 (BD0-15), U5 (BD16-23) (DIR = A->B, /OE = BD_OE_BUS_n, pulled up = released)."
+	(text "Output path: DBUS -> U7-U9 (LE_OUT_n) -> 74LVT16245 U4 (BD0-15), U5 (BD16-23) (B side = latches, A side = bus, DIR = GND = B->A, /OE = BD_OE_BUS_n, pulled up = released)."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects
@@ -11973,22 +11973,22 @@
 	)
 	(global_label "BD0_BUS"
 		(shape bidirectional)
-		(at 48.26 215.9 180)
+		(at 78.74 215.9 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "3be0d076-5e84-422d-b2bf-887ee15ca727")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 215.9 180)
+			(at 78.74 215.9 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12005,22 +12005,22 @@
 	)
 	(global_label "BD8_BUS"
 		(shape bidirectional)
-		(at 48.26 236.22 180)
+		(at 78.74 236.22 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "ff9d8b17-af25-478b-809a-f5429b36054a")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 236.22 180)
+			(at 78.74 236.22 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12036,12 +12036,12 @@
 		(uuid "a891df9a-d18f-4e9c-a192-38ccddba1508")
 	)
 	(label "OBUF0_0"
-		(at 78.74 215.9 0)
+		(at 48.26 215.9 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "6787dcba-dd78-4ce9-8044-f51d50baff50")
 	)
@@ -12056,12 +12056,12 @@
 		(uuid "4e11fa84-930d-4947-b3cc-121a48297e10")
 	)
 	(label "OBUF1_0"
-		(at 78.74 236.22 0)
+		(at 48.26 236.22 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "2619a6d4-1ae1-420c-9f93-6bc4bef236d1")
 	)
@@ -12077,22 +12077,22 @@
 	)
 	(global_label "BD16_BUS"
 		(shape bidirectional)
-		(at 144.78 215.9 180)
+		(at 175.26 215.9 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "4133d566-68b7-428e-b23e-fc06c9ae8163")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 215.9 180)
+			(at 175.26 215.9 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12108,12 +12108,12 @@
 		(uuid "2f560ea4-667a-40c6-b12e-2d19087ebcb4")
 	)
 	(label "OBUF2_0"
-		(at 175.26 215.9 0)
+		(at 144.78 215.9 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "80bdc2a7-b108-41f3-882c-0d4a44ca609a")
 	)
@@ -12129,22 +12129,22 @@
 	)
 	(global_label "BD1_BUS"
 		(shape bidirectional)
-		(at 48.26 218.44 180)
+		(at 78.74 218.44 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "6d168e47-6426-4577-b5ef-b029f21fca91")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 218.44 180)
+			(at 78.74 218.44 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12161,22 +12161,22 @@
 	)
 	(global_label "BD9_BUS"
 		(shape bidirectional)
-		(at 48.26 238.76 180)
+		(at 78.74 238.76 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "451c71ab-3657-46c7-99e9-3cfed2be3137")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 238.76 180)
+			(at 78.74 238.76 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12192,12 +12192,12 @@
 		(uuid "b34f2e73-7580-4c7e-a739-c4e3ecbba773")
 	)
 	(label "OBUF0_1"
-		(at 78.74 218.44 0)
+		(at 48.26 218.44 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "e7ff1cd4-a915-4919-8571-6af195719549")
 	)
@@ -12212,12 +12212,12 @@
 		(uuid "f391d05f-19d1-4cdf-b90e-d843e75ead36")
 	)
 	(label "OBUF1_1"
-		(at 78.74 238.76 0)
+		(at 48.26 238.76 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "e9f50c55-e865-4bb7-bacb-c003db721756")
 	)
@@ -12233,22 +12233,22 @@
 	)
 	(global_label "BD17_BUS"
 		(shape bidirectional)
-		(at 144.78 218.44 180)
+		(at 175.26 218.44 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "c7d3d3fc-f08b-4063-a135-373e6a333c86")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 218.44 180)
+			(at 175.26 218.44 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12264,12 +12264,12 @@
 		(uuid "b2061535-1fbc-4382-8923-26ba8c2aba75")
 	)
 	(label "OBUF2_1"
-		(at 175.26 218.44 0)
+		(at 144.78 218.44 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "757cf8e6-1583-4161-a502-e65882edb326")
 	)
@@ -12285,22 +12285,22 @@
 	)
 	(global_label "BD2_BUS"
 		(shape bidirectional)
-		(at 48.26 220.98 180)
+		(at 78.74 220.98 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "aa0ac5cc-5d5f-4842-a5a9-620c9a3a81e4")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 220.98 180)
+			(at 78.74 220.98 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12317,22 +12317,22 @@
 	)
 	(global_label "BD10_BUS"
 		(shape bidirectional)
-		(at 48.26 241.3 180)
+		(at 78.74 241.3 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "f1cfe33e-ece6-45c9-a8c4-c66b453a641a")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 241.3 180)
+			(at 78.74 241.3 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12348,12 +12348,12 @@
 		(uuid "b3a2c564-00fe-43fe-9ca3-bfd44a941dda")
 	)
 	(label "OBUF0_2"
-		(at 78.74 220.98 0)
+		(at 48.26 220.98 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "a45f687b-d286-4bca-bff5-c96eb88ea2bb")
 	)
@@ -12368,12 +12368,12 @@
 		(uuid "26735c24-71b4-4694-a91c-bcbd4e25d232")
 	)
 	(label "OBUF1_2"
-		(at 78.74 241.3 0)
+		(at 48.26 241.3 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "2e9f0fa7-afd2-477a-ad2f-0d4c279ae325")
 	)
@@ -12389,22 +12389,22 @@
 	)
 	(global_label "BD18_BUS"
 		(shape bidirectional)
-		(at 144.78 220.98 180)
+		(at 175.26 220.98 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "eb4197a3-74fb-49d5-a53a-f149b281f66d")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 220.98 180)
+			(at 175.26 220.98 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12420,12 +12420,12 @@
 		(uuid "5e46217e-3cfe-413c-9552-4ed086b59174")
 	)
 	(label "OBUF2_2"
-		(at 175.26 220.98 0)
+		(at 144.78 220.98 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "93c98e2c-ac7e-44a7-93bc-d8fa8b74a8bd")
 	)
@@ -12441,22 +12441,22 @@
 	)
 	(global_label "BD3_BUS"
 		(shape bidirectional)
-		(at 48.26 223.52 180)
+		(at 78.74 223.52 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "b51b5ced-96f6-45f8-9da2-ce651ac76713")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 223.52 180)
+			(at 78.74 223.52 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12473,22 +12473,22 @@
 	)
 	(global_label "BD11_BUS"
 		(shape bidirectional)
-		(at 48.26 243.84 180)
+		(at 78.74 243.84 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "561a3535-52b7-4898-818b-c0e33bdb91fa")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 243.84 180)
+			(at 78.74 243.84 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12504,12 +12504,12 @@
 		(uuid "f737d129-1bb5-4a78-983e-b2832c276328")
 	)
 	(label "OBUF0_3"
-		(at 78.74 223.52 0)
+		(at 48.26 223.52 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "5b79df06-1882-472b-943e-9373c488c923")
 	)
@@ -12524,12 +12524,12 @@
 		(uuid "e8360455-9941-4024-a6ab-0a8e9a351466")
 	)
 	(label "OBUF1_3"
-		(at 78.74 243.84 0)
+		(at 48.26 243.84 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "025a658b-c789-4837-9291-1782ff19d403")
 	)
@@ -12545,22 +12545,22 @@
 	)
 	(global_label "BD19_BUS"
 		(shape bidirectional)
-		(at 144.78 223.52 180)
+		(at 175.26 223.52 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "1e0a5815-4e02-4261-aaa7-2590f7d61f93")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 223.52 180)
+			(at 175.26 223.52 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12576,12 +12576,12 @@
 		(uuid "6fdab0c2-a866-4e5f-a5c7-65ef395a02c1")
 	)
 	(label "OBUF2_3"
-		(at 175.26 223.52 0)
+		(at 144.78 223.52 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "00d5f5e9-2289-47c0-9855-815c9b0f2d49")
 	)
@@ -12597,22 +12597,22 @@
 	)
 	(global_label "BD4_BUS"
 		(shape bidirectional)
-		(at 48.26 226.06 180)
+		(at 78.74 226.06 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "99d4cb52-4b9f-4786-ba9a-9c3df92d4114")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 226.06 180)
+			(at 78.74 226.06 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12629,22 +12629,22 @@
 	)
 	(global_label "BD12_BUS"
 		(shape bidirectional)
-		(at 48.26 246.38 180)
+		(at 78.74 246.38 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "ed2671cc-5cc8-4bc4-903a-b732fccd1201")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 246.38 180)
+			(at 78.74 246.38 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12660,12 +12660,12 @@
 		(uuid "4d36c3c8-f1e7-40be-bb66-747be755633c")
 	)
 	(label "OBUF0_4"
-		(at 78.74 226.06 0)
+		(at 48.26 226.06 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "bcea25d5-d142-4ad5-acd9-a2406d98de1e")
 	)
@@ -12680,12 +12680,12 @@
 		(uuid "c60aa718-6a35-46da-917e-776b64bd0e9d")
 	)
 	(label "OBUF1_4"
-		(at 78.74 246.38 0)
+		(at 48.26 246.38 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "27875ee5-ccb8-403f-8603-e1e675b90ee5")
 	)
@@ -12701,22 +12701,22 @@
 	)
 	(global_label "BD20_BUS"
 		(shape bidirectional)
-		(at 144.78 226.06 180)
+		(at 175.26 226.06 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "842fbd88-c961-453d-be1b-a0b69dc6bbc5")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 226.06 180)
+			(at 175.26 226.06 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12732,12 +12732,12 @@
 		(uuid "2383c751-0c28-49bb-90ad-b78e3ea430b5")
 	)
 	(label "OBUF2_4"
-		(at 175.26 226.06 0)
+		(at 144.78 226.06 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "12c97f04-d7e6-47bb-a824-848d19c8d7a5")
 	)
@@ -12753,22 +12753,22 @@
 	)
 	(global_label "BD5_BUS"
 		(shape bidirectional)
-		(at 48.26 228.6 180)
+		(at 78.74 228.6 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "4a2c3efc-49ac-497b-b50a-2ad39f156668")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 228.6 180)
+			(at 78.74 228.6 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12785,22 +12785,22 @@
 	)
 	(global_label "BD13_BUS"
 		(shape bidirectional)
-		(at 48.26 248.92 180)
+		(at 78.74 248.92 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "47d0a6e4-7057-4e23-99c0-9a719264e528")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 248.92 180)
+			(at 78.74 248.92 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12816,12 +12816,12 @@
 		(uuid "1667af96-e6a0-4dcf-868e-0db402016dee")
 	)
 	(label "OBUF0_5"
-		(at 78.74 228.6 0)
+		(at 48.26 228.6 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "62894181-3dae-442f-b8d0-8197777b72c7")
 	)
@@ -12836,12 +12836,12 @@
 		(uuid "8c4a7c55-10d4-4d93-9412-2a98c8eec9b0")
 	)
 	(label "OBUF1_5"
-		(at 78.74 248.92 0)
+		(at 48.26 248.92 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "654a1aba-8268-4bfd-87f5-420a21ed3b75")
 	)
@@ -12857,22 +12857,22 @@
 	)
 	(global_label "BD21_BUS"
 		(shape bidirectional)
-		(at 144.78 228.6 180)
+		(at 175.26 228.6 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "9890b704-8e9f-42a7-ab78-36f1199fe6d8")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 228.6 180)
+			(at 175.26 228.6 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12888,12 +12888,12 @@
 		(uuid "419a7f75-eb8c-4852-b43a-290084e15405")
 	)
 	(label "OBUF2_5"
-		(at 175.26 228.6 0)
+		(at 144.78 228.6 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "7d4e808d-f30a-4bfd-8709-4fa3a0b295c2")
 	)
@@ -12909,22 +12909,22 @@
 	)
 	(global_label "BD6_BUS"
 		(shape bidirectional)
-		(at 48.26 231.14 180)
+		(at 78.74 231.14 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "7d33dc74-14d7-42a7-b015-a0ce2f20e395")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 231.14 180)
+			(at 78.74 231.14 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12941,22 +12941,22 @@
 	)
 	(global_label "BD14_BUS"
 		(shape bidirectional)
-		(at 48.26 251.46 180)
+		(at 78.74 251.46 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "519f50f3-8ad6-423b-a116-73780058456f")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 251.46 180)
+			(at 78.74 251.46 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -12972,12 +12972,12 @@
 		(uuid "4beb2416-a5ab-467c-b55e-122589a23722")
 	)
 	(label "OBUF0_6"
-		(at 78.74 231.14 0)
+		(at 48.26 231.14 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "a1aa860e-f260-47a0-b2fa-d05f0452370f")
 	)
@@ -12992,12 +12992,12 @@
 		(uuid "5e0a4ef2-d55a-4cd6-8fa6-78ea43c0b1d8")
 	)
 	(label "OBUF1_6"
-		(at 78.74 251.46 0)
+		(at 48.26 251.46 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "031d4191-6a63-4b16-a730-a087422f9b29")
 	)
@@ -13013,22 +13013,22 @@
 	)
 	(global_label "BD22_BUS"
 		(shape bidirectional)
-		(at 144.78 231.14 180)
+		(at 175.26 231.14 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "a64702eb-8be3-4fa3-82c9-97a0e26fe859")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 231.14 180)
+			(at 175.26 231.14 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -13044,12 +13044,12 @@
 		(uuid "a865def4-fd1a-467c-8345-e5f1ead6120b")
 	)
 	(label "OBUF2_6"
-		(at 175.26 231.14 0)
+		(at 144.78 231.14 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "964484b4-9c00-4fcf-8eb1-f7377f25e476")
 	)
@@ -13065,22 +13065,22 @@
 	)
 	(global_label "BD7_BUS"
 		(shape bidirectional)
-		(at 48.26 233.68 180)
+		(at 78.74 233.68 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "39fb2c87-5cf7-4c8a-8215-52a8cfc461a2")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 233.68 180)
+			(at 78.74 233.68 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -13097,22 +13097,22 @@
 	)
 	(global_label "BD15_BUS"
 		(shape bidirectional)
-		(at 48.26 254.0 180)
+		(at 78.74 254 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "1c9ab9d0-8283-422d-8daa-2a17dcbe88e4")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 48.26 254.0 180)
+			(at 78.74 254 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -13128,12 +13128,12 @@
 		(uuid "51b2a512-8191-4390-b4ae-bedd5c52eb04")
 	)
 	(label "OBUF0_7"
-		(at 78.74 233.68 0)
+		(at 48.26 233.68 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "3b986f98-dbf6-4487-81ea-d71beffdebc4")
 	)
@@ -13148,12 +13148,12 @@
 		(uuid "531f6d94-6d3c-447b-bfcf-324a55b17e3f")
 	)
 	(label "OBUF1_7"
-		(at 78.74 254.0 0)
+		(at 48.26 254 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "71071659-9225-46f8-8dc8-ca27b3e10178")
 	)
@@ -13169,22 +13169,22 @@
 	)
 	(global_label "BD23_BUS"
 		(shape bidirectional)
-		(at 144.78 233.68 180)
+		(at 175.26 233.68 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left)
 		)
 		(uuid "48e384fd-d8cf-4c6e-bdae-3eee531e00de")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 144.78 233.68 180)
+			(at 175.26 233.68 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 				(hide yes)
 			)
 		)
@@ -13200,12 +13200,12 @@
 		(uuid "1ca4ed9f-0cb7-4481-b0c5-b54927a1a518")
 	)
 	(label "OBUF2_7"
-		(at 175.26 233.68 0)
+		(at 144.78 233.68 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
 		(uuid "e0e942fc-f82d-44be-9e90-4ee2c07b18df")
 	)
@@ -13256,8 +13256,8 @@
 		(uuid "6fe7e5db-4f21-4c8c-b80c-24aec3b16173")
 	)
 	(symbol
-		(lib_id "power:+3V3")
-		(at 48.26 205.74 0)
+		(lib_id "power:GND")
+		(at 48.26 205.74 180)
 		(unit 1)
 		(in_bom yes)
 		(on_board yes)
@@ -13271,7 +13271,7 @@
 				)
 			)
 		)
-		(property "Value" "+3V3"
+		(property "Value" "GND"
 			(at 50.8 208.28 0)
 			(effects
 				(font
@@ -13297,7 +13297,7 @@
 				(hide yes)
 			)
 		)
-		(property "Description" "Power symbol creates a global label with name \"+3V3\""
+		(property "Description" "Power symbol creates a global label with name \"GND\""
 			(at 50.8 215.9 0)
 			(effects
 				(font
@@ -13430,8 +13430,8 @@
 		(uuid "473cdbdb-e757-498f-a2c1-853b9012a7e3")
 	)
 	(symbol
-		(lib_id "power:+3V3")
-		(at 144.78 205.74 0)
+		(lib_id "power:GND")
+		(at 144.78 205.74 180)
 		(unit 1)
 		(in_bom yes)
 		(on_board yes)
@@ -13445,7 +13445,7 @@
 				)
 			)
 		)
-		(property "Value" "+3V3"
+		(property "Value" "GND"
 			(at 147.32 208.28 0)
 			(effects
 				(font
@@ -13471,7 +13471,7 @@
 				(hide yes)
 			)
 		)
-		(property "Description" "Power symbol creates a global label with name \"+3V3\""
+		(property "Description" "Power symbol creates a global label with name \"GND\""
 			(at 147.32 215.9 0)
 			(effects
 				(font

@@ -6,14 +6,15 @@ cards (CPU mode, LOKI-CPU, a backplane), and what still has to be measured on re
 
 ## Board documents
 
-Made 2026-11-28 from `hardware/kicad/rev1/LOKI.kicad_pcb` (routed; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5; planes 1 mm inside
+Made 2026-12-15 from `hardware/kicad/rev1/LOKI.kicad_pcb` (re-placed and re-routed 2026-12-15; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5; planes 1 mm inside
 the edges; silkscreen text 1.0 mm) with KiCad 9.0.
 
-> **⚠ Do not order from these files yet (2026-11-30).** The schematic has changed after the board below was
-> made: the bus drivers were too weak for the backplane's termination and were replaced (control lines and
+> **Regenerated 2026-12-15.** The board was re-placed and re-routed on
+> 2026-12-15 for the 2026-11-30 schematic changes: the bus drivers were too weak for the backplane's termination and were replaced (control lines and
 > BINT10-13 by N-MOSFETs Q1-Q9, BD0-23 by two 74LVT16245B, U14 by a 74AHCT125 on 5V_BUS), BERROR is now read
-> on GPIO39 (LE_INT moved to GPIO3), and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, placement file and BOM in this folder are
-> from **before** that change and must be redone. Details: [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "LOKI rev1 - bus drive review".
+> on GPIO39 (LE_INT moved to GPIO3), and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, drill files, placement file, BOM
+> and interactive BOM are all from that board (DRC 0 violations, 0 warnings, 0 unconnected, schematic parity
+> clean). Details: [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "LOKI rev1 - bus drive review".
 
 | Document | What it is |
 |---|---|
@@ -54,8 +55,8 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 |---|---|
 | `LOKI-gerbers.zip` | The upload for the bare board: 4 copper layers, paste, silkscreen and mask for both sides, the outline, and the two drill files (plated, not plated) |
 | `gerbers/` | The same files unzipped, plus a drill map of each drill file |
-| `positions.csv` | Placement file in JLCPCB's columns (Designator, Mid X, Mid Y, Layer, Rotation), 95 parts, all on the top side |
-| `bom-jlcpcb.csv` | Bill of materials in JLCPCB's columns (Comment, Designator, Footprint, LCSC Part #), 27 rows: the parts that have a row in `positions.csv` |
+| `positions.csv` | Placement file in JLCPCB's columns (Designator, Mid X, Mid Y, Layer, Rotation), 110 parts, all on the top side |
+| `bom-jlcpcb.csv` | Bill of materials in JLCPCB's columns (Comment, Designator, Footprint, LCSC Part #), 31 rows: the parts that have a row in `positions.csv` (J10 is DNP) |
 | `LOKI.net` | The schematic's netlist the lists were made from |
 | `design-rules-check.json` | KiCad's check of the board the files were plotted from |
 
@@ -69,14 +70,15 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 |---|---|---|
 | Track width | 0.15 mm | 0.09 mm |
 | Clearance | 0.15 mm | 0.09 mm |
-| Via drill / diameter | 0.35 / 0.6 mm (502 vias) | 0.15 / 0.25 mm; no surcharge from 0.3 mm drill |
+| Via drill / diameter | 0.35 / 0.6 mm (862 vias) | 0.15 / 0.25 mm; no surcharge from 0.3 mm drill |
 | Via ring | 0.125 mm | 0.05 mm |
 | Plated pad ring | 0.275 mm (J1) | 0.15 mm |
-| Hole to hole | 0.44 mm | 0.2 mm |
-| Copper to board edge | 1.0 mm (inner planes, on all four sides) | 0.2 mm |
-| Silkscreen text height / line | 1.0 / 0.15 mm (all 123 texts) | 1.0 / 0.15 mm |
+| Hole to hole | 0.285 mm (two GND vias) | 0.2 mm |
+| Copper to board edge | 0.63 mm (J7 mounting pads), 0.93 mm (a via), 1.0 mm (inner planes, all four sides) | 0.2 mm |
+| Silkscreen text height / line | 1.0 / 0.15 mm | 1.0 / 0.15 mm |
 
-  Holes: 502 of 0.35 mm, 217 of 1.0 mm, 2 of 2.85 mm (not plated).
+  Holes: 862 of 0.35 mm, 214 of 1.0 mm, 2 of 2.85 mm (not plated). Limits re-read 2026-12-15 from
+  `jlcpcb.com/capabilities` (4 layers, 1 oz): unchanged.
 
 ## Before ordering
 
@@ -94,10 +96,11 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
      leave it off.
 3. **Rotation and position are not checked against JLCPCB's own part models.** `positions.csv` is KiCad's
    placement with JLCPCB's column names; no correction table is applied. Confirm in JLCPCB's placement
-   preview, package by package: SOIC-20W (U1–U9, U16), SOIC-14 (U10–U14), SOT-23-6 (U17, U18), the diodes
-   D1, D3, D4, D5, the LEDs LED1–LED4, J6 (placed 0.6 mm off the middle of its pads), J7, J1, J2–J5 and J8.
-4. **Stock**, read from JLCPCB's parts list on 2026-11-28: all 27 lines of `bom-jlcpcb.csv` are in stock
-   for 5 boards. Stock moves; the order page has the last word. The parts that were short were swapped
+   preview, package by package: SOIC-20W (U1–U3, U7–U9, U16), TSSOP-48 (U4, U5), SOIC-14 (U10–U12, U14),
+   SOT-523 (Q1–Q9), SOT-353 (U19), SOT-23-6 (U17, U18), the diodes D1, D3, D4, D5, the LEDs LED1–LED3, J6 (placed 0.6 mm off the middle of its pads), J7, J1, J2–J5 and J8.
+4. **Stock**, read from JLCPCB's parts list on 2026-11-28 for the 27 lines of that day; the parts added
+   since (74LVT16245B, DMG1012T, 74AHCT125, 74LVC1G86, 100 k, 100 pF) were checked when chosen. Not
+   re-read when the 31-line `bom-jlcpcb.csv` of 2026-12-15 was made. Stock moves; the order page has the last word. The parts that were short were swapped
    the same day:
 
    | Part | Was | Now | JLCPCB stock |
@@ -326,8 +329,11 @@ Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
 
 ### 4. BD bus drivers — Nexperia 74LVT16245B (U4 BD0–15, U5 BD16–23)
 
-**Does:** drives BD0–23 from the output latches, direction fixed A→B, enabled by BD_OE_BUS_n
-(R3, 4.7 k pull-up = off at power-up).
+**Does:** drives BD0–23 from the output latches, enabled by BD_OE_BUS_n (R3, 4.7 k pull-up = off at
+power-up). **B side = latches (OBUF), A side = bus (BD), DIR tied to GND (B→A)** since 2026-12-15: the
+two ports are identical in this part (same 64 mA drive, 5 V tolerance, IOFF, Nexperia datasheet), and
+this way round the bit order on the board runs straight from U7–U9 through U4/U5 to J1 with no
+crossing (A side wired to the latches reversed it twice). U5's unused second half: 2OE high, 2DIR GND.
 
 **Why this part** (datasheet, Nexperia Rev. 14)
 - **Strength:** VOL ≤ 0.5 V at 32 mA, ≤ 0.55 V at 64 mA (VCC 3.0 V). A BD line needs 38 mA at
@@ -347,7 +353,7 @@ Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
 |---|---|---|
 | Supply | 2.7–3.6 V operating | +3V3 |
 | Input / output voltage | −0.5 to 7 V abs. max. (outputs in Hi-Z or off) | BD lines rest at 3.0 V, other cards drive them to TTL highs up to 5 V |
-| VIH / VIL | ≥ 2.0 V / ≤ 0.8 V | A side is fed by the 74LVC574A latches (3.3 V) |
+| VIH / VIL | ≥ 2.0 V / ≤ 0.8 V | B side is fed by the 74LVC574A latches (3.3 V) |
 | Output low | VOL ≤ 0.5 V at 32 mA (typ. 0.3 V), ≤ 0.55 V at 64 mA (typ. 0.4 V), VCC 3.0 V | a BD line needs 38 mA at 0.5 V: worst case ≈ 0.51 V, typical ≈ 0.32 V, inside ND's 0–0.5 V |
 | Output current, recommended | IOL 32 mA continuous; 64 mA at ≤ 50 % duty and ≥ 1 kHz; IOH −32 mA (VOH ≥ 2.0 V) | 38 mA only while LOKI drives its own cycle: well under 50 % duty |
 | Output current, abs. max. | 128 mA low, −64 mA high per pin | 38 mA per line |
@@ -356,7 +362,7 @@ Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
 | Power-off leakage | IOFF ±100 µA (VCC = 0, pins 0–4.5 V) | with LOKI off, at most 0.1 mA per BD line against ND's 0.8 mA per slot |
 | Power-up | outputs 3-state while VCC ramps | plus /OE pulled up (R3, 4.7 k): no glitch onto BD at power-up |
 | Bus hold | none on the 74LVT16245B (the LVTH version has it: 75 µA hold, 500 µA overdrive) | the receive side does not load BD |
-| Propagation delay | A→B 1.0–3.3 ns, /OE→B (enable) ≤ 4.5 ns at 3.0–3.6 V | negligible next to the ~40 ns BD set-up ND's CPU needs |
+| Propagation delay | 1.0–3.3 ns either direction, /OE→output (enable) ≤ 4.5 ns at 3.0–3.6 V | negligible next to the ~40 ns BD set-up ND's CPU needs |
 
 **Options**
 
@@ -1071,9 +1077,30 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 0.2 mm copper to board edge. The board has 8.0 m of track (4.2 m front, 3.8 m back) and 502 vias:
 411 on signals, 61 from GND pads and 30 from +3V3 pads into the planes.
 
-> **2026-11-30:** the schematic now has new bus drivers (2× TSSOP-48 74LVT16245B instead of 3× SOIC-20W,
-> 9 SOT-523 MOSFETs, U13/U6/LED4/R37/J9 removed). The placement and routing described here are of the board
-> **before** that change; they must be redone. See `docs/BUS-INTERFACE-HW.md`.
+> **2026-12-15: the board was re-placed and routed again for the new bus drivers** (2× TSSOP-48
+> 74LVT16245B, 9 SOT-523 MOSFETs, U19, U6/U13/LED4/R37/J9 gone). What changed against the description
+> below:
+> - **Data path in columns:** U7–U9 output latches (x 137) → U4/U5 drivers (x 153) → U1–U3 input latches
+>   (x 170) → J8 → J1. U8 and U9 swapped places (U8 = OBUF1 feeds U4's lower half), U2 and U3 swapped
+>   (U2 = BD8–15 sits in the middle), so every bus runs in order with no crossing.
+> - **BD0–15 are laid by hand:** front copper from U4 to the input latch, one via beside each D pin,
+>   back copper under the latch body, two lines through each gap of J8, then into J1 (even bits to the
+>   C pin, odd bits through the C/B gap below their row to the A pin). OBUF0–23 and BD16–23's fan-out
+>   are also by hand; everything else by the grid search with rip-up.
+> - **Q1–Q9 / R38–R42 / R17–R20** sit below J8's shroud (y 92–103); their designators are replaced by the
+>   labels "Q1-5 R38-42", "Q6-9 R17-20" and "R25" at the board's rear edge.
+> - **Decoupling:** each 74LVC574A has its own 100 nF, but C10 (U1) sits below U1 and C11 (U3) beside U5;
+>   both reach their chip through the planes (about 14 and 19 mm away). U2, U4, U5, U7–U9, U19 have theirs
+>   next to the chip.
+> - **Edges:** no part pad in the 5 mm strips (U1's courtyard reaches 0.27 mm into the top strip, its body
+>   does not). Nearest copper 2.8 mm from the top edge (a via), track centres ≥ 2.9 mm from the bottom.
+>   **Behind J1** the 5 V trunk is still the only back-copper run beyond x 196.7, but signal tracks now
+>   use the front copper behind the A column up to x 197.7 (2.3 mm from the rear edge): needed to reach
+>   the A-column control pins.
+> - **Numbers:** 9.8 m of track, 862 vias (the old board: 8.0 m, 502). KiCad DRC with schematic parity:
+>   0 errors, 0 warnings, 0 unconnected, 0 parity differences, both planes filled.
+> - The manufacturing files in the repo (Gerber, drill, BOM, CPL, iBOM) are from the old board and must be
+>   generated again before ordering.
 
 #### Where copper is kept away from the edges
 
@@ -1129,7 +1156,7 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 
 - **Data bus DBUS0–7:** vertical trunks on the back under the two latch columns (U7/U9/U8 and
   U1/U3/U2), with a short front track and a via at each latch pin.
-- **BD0–23** (J1 → J8 → the 74LVC245 drivers of the routed board → input latches) and **OBUF** (output latches → those drivers; the schematic now has two 74LVT16245B, U4/U5, and this routing must be redone) run
+- **BD0–23** (J1 → J8 → the 74LVC245 drivers of the routed board → input latches) and **OBUF** (output latches → those drivers) run
   mostly left–right on the front and cross the data-bus trunks there.
 - Signal and supply tracks are 1.34 times as long in total as the shortest straight-line trees
   between their pads (about 7.9 m against 5.9 m).

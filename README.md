@@ -69,9 +69,9 @@ Only what has been checked:
   `NDM_BUS_PIO` (the PIO bus engine, for a real ND-100; simulated on the host only).
 - **Tang Nano 20K rig:** 33 wires between the Olimex module and an ND-120 in a Tang Nano 20K
   ([Tang rig](docs/TANG-RIG.md)). Nothing is wired yet.
-- **Board rev1:** routed in KiCad, but the schematic changed after routing (last schematic change
-  2026-12-01, last PCB change 2026-11-28). **Do not order** until the PCB is redone — see
-  [Hardware](docs/HARDWARE.md).
+- **Board rev1:** re-placed and re-routed in KiCad on 2026-12-15 for the current schematic
+  (DRC and schematic parity clean); gerber, drill, BOM and placement files regenerated the same day.
+  Not fabricated yet — see [Hardware](docs/HARDWARE.md) for what to confirm before ordering.
 
 ## Prerequisites
 
