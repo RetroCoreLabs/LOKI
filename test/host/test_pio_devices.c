@@ -39,7 +39,12 @@
 #include "test_pio_bus.c"
 
 #include "nd_devices.h"
+#include "nd_master_clear.h"
 #include "fixture_floppy_head.h"
+
+/* host_storage_stub.c */
+void host_storage_set_latency(int polls);
+bool host_storage_busy(void);
 
 /* ---- the firmware's bus-loop pass ------------------------------------- */
 static void firmware_pass(void)
@@ -48,6 +53,20 @@ static void firmware_pass(void)
     uint16_t level;
 
     nd_bus_pio_poll(nd_devices_bus_slave_dev());
+
+    /* master clear, as nd_busloop.c */
+    if (nd_bus_pio_take_master_clear())
+    {
+        nd_devices_master_clear();
+        nd_mcl_post();
+    }
+    if (nd_bus_pio_master_clear_held())
+    {
+        for (level = 10u; level <= 13u; level++)
+            nd_bus_pio_set_int(level, false);
+        return;
+    }
+
     nd_devices_tick();
     bits = nd_devices_int_bits();
     for (level = 10u; level <= 13u; level++)
@@ -349,6 +368,149 @@ static void test_floppy_1560(void)
     expect_clean("1560& + DMA");
 }
 
+/* ---- 5. master clear (BMCL~) in the middle of a floppy command -------- *
+ * The ND clears the bus while the floppy is reading a sector (the storage op
+ * is "on core 0") and the line printer holds BINT10 low. Afterwards: nothing
+ * of ours on the bus, every device in its power-on state, the abandoned
+ * storage op still finishes in the background - and until it has, no DMA
+ * word moves (it would fill the buffer the op is still writing). Then the
+ * same command again runs to its end, with the right data. */
+static void bmcl(ps_t width)
+{
+    at(W.now + NS(10), EV_LINE, L_BMCL, 0u);
+    at(W.now + NS(10) + width, EV_LINE, L_BMCL, 1u);
+}
+
+static void floppy_go(void)
+{
+    g_mem[072 + 0] = 007400u;                  /* read, format 3 (as test 4) */
+    g_mem[072 + 1] = 0u;
+    g_mem[072 + 2] = 0u;
+    g_mem[072 + 3] = 002000u;
+    g_mem[072 + 4] = 0100000u;
+    g_mem[072 + 5] = 02000u;
+    g_mem[072 + 6] = 0u;
+    CHECK(iox_write(01565u, 0u) && iox_write(01567u, 072u) && iox_write(01563u, 000400u),
+          "BMCL: GO answered");
+}
+
+static void test_devices_master_clear(void)
+{
+    nd_bus_pio_stats st0, st;
+    uint32_t mcl0, words_at_go, i;
+    uint16_t v = 0u;
+    unsigned n;
+    int guard, held_passes = 0;
+
+    printf("test_devices_master_clear\n");
+    /* Let the previous test's command finish its status write-back first: a
+     * fresh bus model cut under a DMA word in flight would leave the DMA
+     * engine waiting for it (a test artefact, not a bus event). */
+    run_cycles(50000u);
+    machine_reset();
+    nd_bus_pio_get_stats(&st0);
+    mcl0 = nd_mcl_count();
+
+    CHECK(iox_write(00433u, 0001u), "BMCL: lineprinter interrupt enabled");
+    CHECK(wait_mask(0x01u), "BMCL: BINT10 low before the clear");
+
+    host_storage_set_latency(3000);            /* the sector read takes ~600 us "on core 0" */
+    floppy_go();
+    for (n = 0u; n < 200000u && !host_storage_busy(); n++)
+        tick();
+    if (!host_storage_busy())
+    {
+        nd_bus_pio_get_stats(&st);
+        (void)iox_read(01562u, &v);
+        printf("    no sector read: dma words %u, floppy +2 %06o, cb status %06o\n",
+               (unsigned)(st.dma_words - st0.dma_words), (unsigned)v, (unsigned)g_mem[072 + 6]);
+    }
+    CHECK(host_storage_busy(), "BMCL: the floppy's sector read is in flight");
+    memset(&g_mem[02000], 0, 1024u * sizeof g_mem[0]);
+
+    bmcl(NS(300));
+    run_cycles(20u * g_poll_period);
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.master_clears - st0.master_clears, 1u, "BMCL: seen once by the driver");
+    CHECK_EQ(nd_mcl_count() - mcl0, 1u, "BMCL: posted once to core 0");
+    CHECK(all_idle(), "BMCL: nothing of ours on the bus");
+    CHECK(wait_mask(0x00u), "BMCL: BINT10 released (the lineprinter was reset)");
+    CHECK_EQ(nd_devices_int_bits(), 0u, "BMCL: no device wants an interrupt");
+    CHECK(iox_read(01562u, &v), "BMCL: floppy +2 answered right after");
+    CHECK_EQ(v, 0140000u, "BMCL: floppy +2 = its power-on word (not busy, not ready)");
+    CHECK(iox_read(00432u, &v), "BMCL: lineprinter +2 answered");
+    CHECK_EQ(v, 0010u, "BMCL: lineprinter +2 = its power-on word (ready, no interrupt enable)");
+    CHECK(host_storage_busy(), "BMCL: the abandoned sector read is still running in the background");
+
+    /* The same command again at once. Its storage op waits for the slot and
+     * no DMA word may move until the abandoned op has let go of the buffer. */
+    host_storage_set_latency(2);
+    nd_bus_pio_get_stats(&st);
+    words_at_go = st.dma_words;
+    floppy_go();
+    while (host_storage_busy() && S.error == NULL && held_passes < 100000)
+    {
+        nd_bus_pio_get_stats(&st);
+        if (st.dma_words != words_at_go)
+            break;
+        tick();
+        held_passes++;
+    }
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.dma_words, words_at_go, "BMCL: no DMA word while the abandoned op still owns the buffer");
+    CHECK(!host_storage_busy(), "BMCL: ... and the abandoned op did finish");
+
+    for (guard = 0; guard < 4000; guard++)
+    {
+        if (iox_read(01562u, &v) && (v & 0010u) != 0u)
+            break;
+        run_cycles(2000u);
+    }
+    CHECK_EQ(v, 0140010u, "BMCL: the command after the clear ends ready, no error");
+    for (i = 0u; i < 1024u; i++)
+    {
+        uint16_t want = (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]);
+        if (g_mem[02000u + i] != want)
+        {
+            CHECK_EQ(g_mem[02000u + i], want, "BMCL: word in memory matches the diskette (first bad one)");
+            break;
+        }
+    }
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.master_clears - st0.master_clears, 1u, "BMCL: still one clear");
+
+    /* a clear in the middle of the DMA words themselves */
+    floppy_go();
+    nd_bus_pio_get_stats(&st0);
+    for (n = 0u; n < 400000u; n++)
+    {
+        nd_bus_pio_get_stats(&st);
+        if (st.dma_words >= st0.dma_words + 200u)
+            break;
+        tick();
+    }
+    CHECK(st.dma_words >= st0.dma_words + 200u, "BMCL mid-DMA: the data words are moving");
+    bmcl(NS(150));
+    run_cycles(40u * g_poll_period);
+    CHECK(all_idle(), "BMCL mid-DMA: nothing of ours on the bus");
+    nd_bus_pio_get_stats(&st);
+    words_at_go = st.dma_words;
+    run_cycles(4000u);
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.dma_words, words_at_go, "BMCL mid-DMA: the rest of the transfer is not done");
+    CHECK(iox_read(01562u, &v) && v == 0140000u, "BMCL mid-DMA: floppy back to its power-on word");
+    W.violations = 0;                          /* the cut cycle itself is not a rule test */
+    floppy_go();
+    for (guard = 0; guard < 4000; guard++)
+    {
+        if (iox_read(01562u, &v) && (v & 0010u) != 0u)
+            break;
+        run_cycles(2000u);
+    }
+    CHECK_EQ(v, 0140010u, "BMCL mid-DMA: a new command runs to its end");
+    expect_clean("master clear");
+}
+
 int main(void)
 {
     g_hal = nd_bus_pio_dma_hal();
@@ -358,6 +520,7 @@ int main(void)
     test_ident_sweep();
     test_interrupt_ident();
     test_floppy_1560();
+    test_devices_master_clear();
 
     TD_DONE();
 }

@@ -96,9 +96,32 @@ static nd_spsc         g_stor_rsp;
 static uint32_t g_next_id    = 1;
 static uint32_t g_pending_id = 0;   /* 0 = idle */
 
+/* MASTER CLEAR (nd_master_clear.h). The op in flight was abandoned by its
+ * queue: core 0 may still be reading or writing the device's buffer, and its
+ * reply will still come. g_orphan_id holds its id; the slot stays taken
+ * (g_pending_id) until that reply has been taken off the ring here, so no
+ * new op can start - and the device layer holds its DMA - until core 0 has
+ * let go of the buffer. Core 1 only, like g_pending_id. */
+static uint32_t g_orphan_id = 0;    /* 0 = none */
+
+/* Take the abandoned op's reply if it has come. Only one op is ever
+ * outstanding, so the reply on the ring while an orphan exists is its own. */
+static void stor_reap_orphan(void)
+{
+    bridge_stor_rsp r;
+
+    if (g_orphan_id == 0)
+        return;
+    if (!nd_spsc_try_remove(&g_stor_rsp, &r))  /* core 1 CONSUMER */
+        return;
+    g_orphan_id  = 0;
+    g_pending_id = 0;
+}
+
 static bool stor_start(void *ctx, nd_storage_request *req)
 {
     bridge_stor_req m;
+    stor_reap_orphan();
     if (g_pending_id != 0)
         return false;               /* one at a time (GLOBAL - serialises the SD
                                      * across ALL controllers' queues) */
@@ -123,8 +146,8 @@ static bool stor_poll(void *ctx, nd_storage_request *req)
 {
     bridge_stor_rsp r;
     (void)ctx;
-    if (g_pending_id == 0)
-        return false;
+    if (g_pending_id == 0 || g_orphan_id != 0)
+        return false;               /* nothing of this queue's in flight */
     if (!nd_spsc_try_remove(&g_stor_rsp, &r))  /* core 1 CONSUMER */
         return false;               /* core 0 not done yet */
 
@@ -139,7 +162,20 @@ static bool stor_poll(void *ctx, nd_storage_request *req)
 static bool stor_busy(void *ctx)
 {
     (void)ctx;
+    stor_reap_orphan();
     return g_pending_id != 0;
+}
+
+void nd_core1_bridge_storage_abandon(void)
+{
+    if (g_pending_id != 0)
+        g_orphan_id = g_pending_id;
+}
+
+bool nd_core1_bridge_storage_settled(void)
+{
+    stor_reap_orphan();
+    return g_orphan_id == 0;
 }
 
 /* SRAM-only table lookups (no SD I/O) - safe to run on core 1. Routes by the

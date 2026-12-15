@@ -112,9 +112,22 @@ typedef struct nd_bus_gpio_stats
     uint32_t dma_stuck;     /* DMA words given up: granted, no BDRY~, no BERROR~    */
     uint32_t slave_berror;  /* IOX/IDENT cycles to us during which BERROR~ came:    *
                              * we answered too slowly for the CPU                   */
+    uint32_t master_clears;   /* BMCL~ seen: bus state and devices reset            */
+    uint32_t mcl_dma_dropped; /* DMA words dropped by a master clear                */
 } nd_bus_gpio_stats;
 
 void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out);
+
+/* ---- master clear (BMCL~), see nd_master_clear.h ------------------------- *
+ * The poll looks at BMCL~ (level, and the pad's edge latch for a short
+ * pulse) before anything else. On a new one: every driver released, BREQ~
+ * off, mask 0 into U16, both chains open, slave/arbiter/gates/DMA master
+ * back to their start, the DMA word in flight DROPPED (no completion: the
+ * caller resets the DMA engine). While BMCL~ is held the poll does nothing.
+ * take: true once per master clear - run nd_devices_master_clear() then.
+ * held: BMCL~ still asserted - do not tick the devices. */
+bool nd_bus_gpio_take_master_clear(void);
+bool nd_bus_gpio_master_clear_held(void);
 
 #ifdef __cplusplus
 }

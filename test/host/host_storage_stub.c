@@ -32,11 +32,33 @@ typedef struct
     uint8_t  ctrl;
     bool     pending;
     int      latency;
+    bool     orphan;            /* abandoned by a master clear, still "on core 0" */
+    nd_storage_request copy;    /* the op as started: an orphan still moves its bytes */
 } host_store;
+
+/* Polls an op takes from start to its reply. Tests raise it to keep an
+ * abandoned op "on core 0" for a while (host_storage_set_latency). */
+static int g_latency = 2;
+
+void host_storage_set_latency(int polls)
+{
+    g_latency = (polls < 1) ? 1 : polls;
+}
+
+static host_store g_store[NDM_CTRL_COUNT];
+
+/* An op started and not finished (abandoned ones included). */
+bool host_storage_busy(void)
+{
+    unsigned i;
+    for (i = 0u; i < (unsigned)NDM_CTRL_COUNT; i++)
+        if (g_store[i].pending)
+            return true;
+    return false;
+}
 
 static uint8_t    g_floppy_image[HOST_IMAGE_BYTES];
 static bool       g_floppy_loaded = false;
-static host_store g_store[NDM_CTRL_COUNT];
 static nd_storage_dev g_sdev[NDM_CTRL_COUNT];
 
 static bool unit_attached(const host_store *s, uint8_t unit)
@@ -44,37 +66,48 @@ static bool unit_attached(const host_store *s, uint8_t unit)
     return s->ctrl == (uint8_t)NDM_CTRL_FLOPPY && unit == 0u;
 }
 
+static bool any_orphan(void);
+
 static bool hs_start(void *ctx, nd_storage_request *req)
 {
     host_store *s = (host_store *)ctx;
-    (void)req;
-    if (s->pending)
-        return false;
+    if (s->pending || any_orphan())
+        return false;           /* the bridge has ONE slot: an orphan holds it */
     s->pending = true;
-    s->latency = 2;
+    s->latency = g_latency;
+    s->copy    = *req;
+    return true;
+}
+
+/* Move the bytes of an op, as core 0 does - into or out of the buffer it
+ * was started with, whoever owns that buffer now. */
+static bool do_op(const host_store *s, const nd_storage_request *req)
+{
+    if (!unit_attached(s, req->unit) ||
+        req->position + req->byte_count > HOST_IMAGE_BYTES)
+        return false;
+    if (req->op == ND_STORAGE_READ_BLOCK)
+        memcpy(req->buffer, g_floppy_image + req->position, req->byte_count);
+    else
+        memcpy(g_floppy_image + req->position, req->buffer, req->byte_count);
     return true;
 }
 
 static bool hs_poll(void *ctx, nd_storage_request *req)
 {
     host_store *s = (host_store *)ctx;
-    if (!s->pending)
+    if (!s->pending || s->orphan)
         return false;
     if (--s->latency > 0)
         return false;
     s->pending = false;
 
-    if (!unit_attached(s, req->unit) ||
-        req->position + req->byte_count > HOST_IMAGE_BYTES)
+    if (!do_op(s, req))
     {
         req->error  = true;
         req->result = -1;
         return true;
     }
-    if (req->op == ND_STORAGE_READ_BLOCK)
-        memcpy(req->buffer, g_floppy_image + req->position, req->byte_count);
-    else
-        memcpy(g_floppy_image + req->position, req->buffer, req->byte_count);
     req->result = (int32_t)req->byte_count;
     return true;
 }
@@ -82,6 +115,49 @@ static bool hs_poll(void *ctx, nd_storage_request *req)
 static bool hs_busy(void *ctx)
 {
     return ((host_store *)ctx)->pending;
+}
+
+/* ---- master clear: the abandoned op (nd_core1_bridge.h) ------------------ */
+static bool any_orphan(void)
+{
+    unsigned i;
+    for (i = 0u; i < (unsigned)NDM_CTRL_COUNT; i++)
+        if (g_store[i].orphan)
+            return true;
+    return false;
+}
+
+void nd_core1_bridge_storage_abandon(void)
+{
+    unsigned i;
+    for (i = 0u; i < (unsigned)NDM_CTRL_COUNT; i++)
+        if (g_store[i].pending)
+            g_store[i].orphan = true;
+}
+
+/* One call = one poll's worth of "core 0" time for an orphan. When it is
+ * done its bytes have moved (into the old buffer) and the slot is free. */
+bool nd_core1_bridge_storage_settled(void)
+{
+    unsigned i;
+    bool settled = true;
+
+    for (i = 0u; i < (unsigned)NDM_CTRL_COUNT; i++)
+    {
+        host_store *s = &g_store[i];
+
+        if (!s->orphan)
+            continue;
+        if (--s->latency > 0)
+        {
+            settled = false;
+            continue;
+        }
+        (void)do_op(s, &s->copy);
+        s->orphan  = false;
+        s->pending = false;
+    }
+    return settled;
 }
 
 static bool hs_info(void *ctx, uint8_t unit, uint64_t *sz, bool *ro, bool *att)
@@ -105,6 +181,7 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
     }
     g_store[ctrl].ctrl    = ctrl;
     g_store[ctrl].pending = false;
+    g_store[ctrl].orphan  = false;
     g_sdev[ctrl].start = hs_start;
     g_sdev[ctrl].poll  = hs_poll;
     g_sdev[ctrl].busy  = hs_busy;

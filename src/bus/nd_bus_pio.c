@@ -182,6 +182,10 @@ static struct
     uint32_t dma_cycle_polls;
     uint64_t polls;
 
+    /* master clear (BMCL~) */
+    bool     mcl_held;          /* BMCL~ asserted at the last look             */
+    bool     mcl_taken;         /* a master clear the caller has not taken yet */
+
     nd_bus_pio_stats stats;
 } g;
 
@@ -280,10 +284,7 @@ static void chain_open_now(void)
  * its cycle was over. A DMA word that was queued is queued again. */
 static void engine_reset(void)
 {
-    unsigned sm;
-
-    for (sm = 0u; sm < NDB_SM_COUNT; sm++)
-        g.ll->restart(g.ll->ctx, (ndb_sm)sm);
+    g.ll->reset_all(g.ll->ctx);                                 /* flags too: see nd_bus_pio_ll */
     g.ll->release_bus(g.ll->ctx);
     g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR_ARM);
     g.ll->flag_clear(g.ll->ctx, NDB_FLAG_BERR);
@@ -302,6 +303,64 @@ static void engine_reset(void)
     g.int_bus    = 0u;
     mask_write(0u);
     g.sl = SL_WAIT_QUIET;
+}
+
+/* ---- master clear (BMCL~) --------------------------------------------------- *
+ * ND's master clear returns every card to its power-on state; the 3207 does
+ * it with a one-shot that clears its logic, not by restarting anything. Here:
+ * the engine reset above (state machines restarted, bus released, mask 0,
+ * chain open, slave and gate machines new), and the DMA word dropped
+ * outright - engine_reset() alone would queue it again. The interrupt wishes
+ * go too: the devices are being reset, and their new state arrives with the
+ * next nd_bus_pio_set_int(). */
+static void master_clear(void)
+{
+    if (g.dma_busy)
+        g.stats.mcl_dma_dropped++;
+    engine_reset();
+    g.dma_busy        = false;
+    g.dma_queued      = false;
+    g.dma_cycle_done  = false;
+    g.dma_have_data   = false;
+    g.dma_acked       = false;
+    g.dma_err         = false;
+    g.dma_cycle_polls = 0u;
+    g.answer_raw      = 0u;
+    g.script_polls    = 0u;
+    g.int_want        = 0u;
+    g.mcl_taken       = true;
+    g.stats.master_clears++;
+}
+
+/* Look at BMCL~: the level now, and the pad's edge latch for a pulse that
+ * came and went between two passes. A new master clear is acted on at once.
+ * An edge counts as "held" for this pass too, so the same assertion is not
+ * cleared a second time when the level is seen in the next pass (the level
+ * may be read just before the edge lands, the latch just after). An edge
+ * while held means BMCL~ went away and came back between two passes: a new
+ * master clear. @return true while BMCL~ is held. */
+static bool mcl_service(void)
+{
+    const bool level = g.ll->pin(g.ll->ctx, NDB_PIN_BMCL_IN);
+    const bool edge  = (g.ll->mcl_latched != NULL) && g.ll->mcl_latched(g.ll->ctx);
+
+    if (edge || (level && !g.mcl_held))
+        master_clear();
+    g.mcl_held = level || edge;
+    return g.mcl_held;
+}
+
+bool nd_bus_pio_take_master_clear(void)
+{
+    const bool taken = g.mcl_taken;
+
+    g.mcl_taken = false;
+    return taken;
+}
+
+bool nd_bus_pio_master_clear_held(void)
+{
+    return g.mcl_held;
 }
 
 /* ---- init ------------------------------------------------------------------ */
@@ -832,6 +891,15 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
         g.dev = dev;
     }
     g.polls++;
+
+    /* BMCL~ first: a master clear beats everything else in this pass. While
+     * it is held only the engine's own bookkeeping runs (the mask write of
+     * the reset finishing): nothing is driven, nothing is started. */
+    if (mcl_service())
+    {
+        take_results();
+        return;
+    }
 
     take_results();
     dma_service();

@@ -52,7 +52,7 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (19 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (21 tests, all `TB_RESULT: PASS`)
 
 | Test | Exercises | Firmware source on host |
 |---|---|---|
@@ -61,10 +61,12 @@ ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 | `host_bus_slave` | the ND-100 bus-slave IOX/IDENT handshake FSM | `nd_bus_slave.c` |
 | `host_bus_master` | the DMA bus master FSM vs a BCU+memory model (incl. read skew) | `nd_bus_master.c` |
 | `host_bus_master_hal` | a device DMA word through the master into the shared `nd_ndmem` | `nd_bus_master_hal.c`, `nd_bus_master.c`, `nd_ndmem.c` |
-| `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, the CAPTURE strobe that fetches the data word of an IOX write (address read first, one strobe, none for a read or a foreign address), IDENT chain block before an interrupt line is asserted, grant chain block before BREQ; the DMA master on the pins against a bus control unit + memory model (read, write, word 0, slow memory, a grant that is not ours at every alignment of BMEM, IOX answered while waiting, BERROR as a level and as a pulse shorter than a poll in the data and in the address phase, a foreign BERROR while waiting, a timeout of a cycle to us, memory that never answers) and the order of BD against the strobes inside a poll | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c`, `nd_bus_grant_gate.c`, `nd_bus_master.c` |
+| `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, the CAPTURE strobe that fetches the data word of an IOX write (address read first, one strobe, none for a read or a foreign address), IDENT chain block before an interrupt line is asserted, grant chain block before BREQ; the DMA master on the pins against a bus control unit + memory model (read, write, word 0, slow memory, a grant that is not ours at every alignment of BMEM, IOX answered while waiting, BERROR as a level and as a pulse shorter than a poll in the data and in the address phase, a foreign BERROR while waiting, a timeout of a cycle to us, memory that never answers) and the order of BD against the strobes inside a poll; master clear (BMCL~ as a pulse between two polls in the middle of our DMA write with an interrupt line low: all released in that poll, chains open, the word dropped and not requested again; BMCL~ held: nothing goes out, one clear; afterwards a DMA word and an IOX read) | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c`, `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
 | `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
-| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs. How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
+| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs; master clear in our DMA cycle, as a 60 ns pulse between two passes, and held (§7.7). How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
+| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, no DMA word until the abandoned read has let go of the buffer, the same command again ends with the right data) and in the middle of its DMA words | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_master_clear` | master clear's queue helpers against the genuine NDDeviceCore DMA, storage and character queues (every request dropped as done + error with no callback, a started storage op reported, a character request in flight polled to its end, the same requests submitted again and completed), and the core 1 → core 0 event (one report per clear, none lost, none twice) | `nd_master_clear.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
 | `host_media_parse` | the `/ndm.cfg` line parser | `ndm_media_parse.c` |
@@ -253,6 +255,7 @@ driver's counters are right and it had nothing to recover from.
 | `test_ident_slow_bus` | the same on a slow bus: the search reaches our slot 0.8 µs or 1.2 µs after BAPR rises; we raise level 12 at 121 moments from before BAPR through the pulse and the gap into the search, at three loop speeds; who answers must follow from what C had asked for at the search's BAPR edge |
 | `test_dma_during_cycle` | a DMA word asked for at every 23 ns through an IOX read, an IOX write and an IDENT to us |
 | `test_cpu_gives_up`, `test_script_abort` | the bus loop far too slow; a CPU that never gives BINACK |
+| `test_master_clear` | BMCL~ in the middle of our DMA read with BINT12 low (everything released within 1 µs, the word dropped, the bus loop told once; afterwards an IOX read, a write, an interrupt + IDENT and a DMA word); a 60 ns BMCL~ pulse with one pass every 2 µs (caught by the pad latch); BMCL~ held for 12 µs while an interrupt and a DMA word are asked for (nothing goes out until it is released, then both do). The test plays BMCL~ itself: the bus model's CPU does not clear its own state |
 
 The sweeps are the point. A fault in bus timing usually shows only when two things happen within
 a few nanoseconds of each other, so each scenario is repeated with one event moved in small steps
@@ -327,6 +330,10 @@ to do nothing, and it was taken out.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.
+- **Master clear: only LOKI's side.** The model's CPU and bus control unit do not take part in a
+  master clear; the test drives BMCL~ and lets the model's bus timer end the round that was cut.
+  What a real ND does on the bus around BMCL~ (how long it is, whether a cycle can still be
+  running) is not known from ND's documents.
 - **Only the programs and the driver are in the test.** The bus loop that calls the driver
   (`nd_busloop.c`), the devices behind it (`nd_devices.c`) and a device's DMA engine are not: the
   test has a small device of its own and calls the driver itself.

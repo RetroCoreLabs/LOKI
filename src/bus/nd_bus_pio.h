@@ -64,6 +64,15 @@ typedef struct nd_bus_pio_ll
     /* Back to the first instruction, FIFOs and shift registers empty. */
     void (*restart)(void *ctx, ndb_sm sm);
 
+    /* The whole engine back to its idle state: every state machine stopped
+     * FIRST, then every IRQ flag of the three blocks cleared, then each one
+     * back to its first instruction with empty FIFOs, then all started again.
+     * Restarting one by one is not enough after an abort in the middle of a
+     * DMA cycle: a "go" flag set for the next block (PIO0 flag 0, ndb_load)
+     * and not yet taken would be taken by the restarted program at once,
+     * and the next DMA word would put its DATA on the bus as the address. */
+    void (*reset_all)(void *ctx);
+
     /* Load a waiting state machine's X register (only used for ndb_dbus). */
     void (*set_x)(void *ctx, ndb_sm sm, uint32_t value);
 
@@ -90,6 +99,12 @@ typedef struct nd_bus_pio_ll
     /* Every bus pin the PIO drives back to its idle level (after an abort,
      * with the state machines that drive them restarted). */
     void (*release_bus)(void *ctx);
+
+    /* BMCL~ (master clear) asserted since the last call: the pad's rising-
+     * edge latch on NDB_PIN_BMCL_IN (behind the 74LVC14, so BMCL~ falling
+     * on the bus is a rising edge at the pin), read AND cleared. A pulse
+     * shorter than a pass is not lost. NULL: only the level is looked at. */
+    bool (*mcl_latched)(void *ctx);
 } nd_bus_pio_ll;
 
 /** Bind to a PIO and put everything into its idle state. The state machines
@@ -108,6 +123,18 @@ void nd_bus_pio_set_int(uint16_t level, bool assert);
 /** DMA: the nd_bus_hal for a device's DMA engine. One word per dma_start. */
 const nd_bus_hal *nd_bus_pio_dma_hal(void);
 
+/** Master clear (BMCL~, nd_master_clear.h). The poll looks at BMCL~ first
+ *  of all, and on a new one: every state machine restarted, everything of
+ *  ours off the bus, interrupt mask 0, both chains open, the DMA word in
+ *  flight DROPPED (not re-queued, not completed - the caller resets the
+ *  DMA engine: nd_devices_master_clear). While BMCL~ stays asserted the
+ *  poll drives nothing and starts nothing.
+ *  take: true once per master clear (then the caller must run
+ *  nd_devices_master_clear() before the devices are ticked again).
+ *  held: BMCL~ is still asserted - do not tick the devices. */
+bool nd_bus_pio_take_master_clear(void);
+bool nd_bus_pio_master_clear_held(void);
+
 typedef struct nd_bus_pio_stats
 {
     uint32_t iox_answered;      /* IOX cycles to us, answered                      */
@@ -119,6 +146,8 @@ typedef struct nd_bus_pio_stats
     uint32_t cmd_timeouts;      /* a DBUS command never came back: engine restarted */
     uint32_t script_aborts;     /* an answer began after its cycle was over (the    *
                                  * CPU had given up): engine restarted              */
+    uint32_t master_clears;     /* BMCL~ seen: engine and devices reset             */
+    uint32_t mcl_dma_dropped;   /* DMA words dropped by a master clear              */
 } nd_bus_pio_stats;
 
 void nd_bus_pio_get_stats(nd_bus_pio_stats *out);

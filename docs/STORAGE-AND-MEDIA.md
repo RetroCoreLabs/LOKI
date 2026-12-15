@@ -318,6 +318,13 @@ wrapper over the same `ndm_media` calls: `MSG_MEDIA_LIST{ctrl}`,
 `MSG_MEDIA_EJECT{ctrl,unit}`. Because the logic is all in `ndm_media`, the ESP32
 handler is ~one switch — no device or FAT code is touched to add remote swap.
 
+Bus events go the other way, unasked: `MSG_BUS_MASTER_CLEAR{count}` when the ND raised
+BMCL~ (master clear). Every emulated device is back in its power-on state and every
+transfer was dropped, so a client drops or re-syncs its session (a terminal over TCP, a
+media view). The RP2350 does not restart, so the link stays up. Source of the event:
+`nd_mcl_listen()` in `src/bus/nd_master_clear.h`; see `docs/PIO-BUS-ENGINE.md`,
+"Master clear (BMCL~)".
+
 ### 4.8 Open decisions (from the original design)
 
 1. Winchester unit count (`wd0..wd3` = 4?) — confirm.

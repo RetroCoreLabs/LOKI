@@ -44,6 +44,17 @@ void nd_core1_bridge_init(void);
  * share the single core-0 SD worker (one op in flight), so the SD stays
  * serialised while info()/read/write route to the right image. */
 const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl);
+
+/** CORE 1, master clear (nd_master_clear.h): the storage queues dropped their
+ *  requests, but the op core 0 may be working on cannot be called back - it
+ *  is reading or writing a device's block buffer. Abandon it: its reply is
+ *  taken and thrown away when it comes, and until then no new op starts. */
+void nd_core1_bridge_storage_abandon(void);
+
+/** CORE 1: true when no abandoned op is left, i.e. core 0 has let go of
+ *  every device buffer. Until then the device layer must not let anything
+ *  (DMA) write those buffers. Also takes the abandoned op's reply. */
+bool nd_core1_bridge_storage_settled(void);
 #endif
 
 /** CORE 1: hand a printed byte to core 0 for display. Non-blocking (drops on

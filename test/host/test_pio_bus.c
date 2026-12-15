@@ -141,12 +141,12 @@ static ps_t pick(span s)
 typedef struct { int v; ps_t t; } sig;      /* a wire: level and when it last changed */
 
 enum { L_BAPR, L_BDAP, L_BINPUT, L_BREQ, L_BDRY, L_BERROR, L_BMEM, L_INGRANT,
-       L_BIOXE, L_BINACK, L_INIDENT, L_COUNT };
+       L_BIOXE, L_BINACK, L_INIDENT, L_BMCL, L_COUNT };
 /* which GPIO reads which line (through a 74LVC14: pin = NOT line) */
 static const int k_line_gpio[L_COUNT] = {
     NDB_PIN_BAPR_IN, NDB_PIN_BDAP_IN, NDB_PIN_BINPUT_IN, -1,
     NDB_PIN_BDRY_IN, NDB_PIN_BERROR_IN, NDB_PIN_BMEM_IN, NDB_PIN_INGRANT_IN,
-    NDB_PIN_BIOXE_IN, NDB_PIN_BINACK_IN, NDB_PIN_INIDENT_IN
+    NDB_PIN_BIOXE_IN, NDB_PIN_BINACK_IN, NDB_PIN_INIDENT_IN, NDB_PIN_BMCL_IN
 };
 
 /* A wired-OR line is low while anybody pulls it. */
@@ -200,6 +200,7 @@ typedef struct
     bool     pulls[L_COUNT][SRC_COUNT];
     sig      line[L_COUNT];
     sig      in_pad[L_COUNT];               /* the receivers' outputs */
+    bool     mcl_edge;                      /* the BMCL_IN pad's rising-edge latch (IO_BANK0 INTR) */
     bool     mem_drives;                    /* memory or another card drives BD */
     uint32_t mem_bd;
     bool     cpu_drives;
@@ -912,6 +913,8 @@ static void dispatch(const event *e)
     case EV_INPAD:
         W.in_pad[e->a].v = (int)e->b;
         W.in_pad[e->a].t = W.now;
+        if (e->a == L_BMCL && e->b == 1u)
+            W.mcl_edge = true;
         if (e->a == L_BAPR)
             at(W.now + W.d_xor, EV_LATCHCLK, 0, (uint32_t)(W.in_pad[L_BAPR].v ^ W.capture.v));
         if (e->a == L_BAPR && e->b == 1u)
@@ -1373,6 +1376,22 @@ static void ll_restart(void *ctx, ndb_sm sm)
     pio_sim_sm_start(&S, k_sm_block[sm], k_sm_index[sm]);
 }
 
+/* As the RP2350 ll: nothing runs in the simulator while C is in here, so
+ * the order (stop, clear the flags, restart) is the same thing as one step. */
+static void ll_reset_all(void *ctx)
+{
+    unsigned sm, b;
+
+    (void)ctx;
+    for (b = 0u; b < 3u; b++)
+    {
+        S.blk[b].irq = 0u;
+        memset(S.blk[b].irq_set_pipe, 0, sizeof S.blk[b].irq_set_pipe);
+    }
+    for (sm = 0u; sm < NDB_SM_COUNT; sm++)
+        pio_sim_sm_start(&S, k_sm_block[sm], k_sm_index[sm]);
+}
+
 static void ll_set_x(void *ctx, ndb_sm sm, uint32_t value)
 {
     (void)ctx;
@@ -1429,18 +1448,30 @@ static void ll_release_bus(void *ctx)
     pins_idle();
 }
 
+/* The BMCL_IN pad's edge latch, read and cleared (as nd_bus_pio_hw.c). */
+static bool ll_mcl_latched(void *ctx)
+{
+    const bool seen = W.mcl_edge;
+
+    (void)ctx;
+    W.mcl_edge = false;
+    return seen;
+}
+
 static const nd_bus_pio_ll g_ll = {
     .ctx         = NULL,
     .tx_put      = ll_tx_put,
     .rx_get      = ll_rx_get,
     .restart     = ll_restart,
+    .reset_all   = ll_reset_all,
     .set_x       = ll_set_x,
     .flag        = ll_flag,
     .flag_clear  = ll_flag_clear,
     .pin         = ll_pin,
     .chain_request = ll_chain_request,
     .chain_open_now = ll_chain_open_now,
-    .release_bus = ll_release_bus
+    .release_bus = ll_release_bus,
+    .mcl_latched = ll_mcl_latched
 };
 
 /* ---- the devices behind the driver --------------------------------------- *
@@ -1526,6 +1557,7 @@ static bool     g_polling     = true;
  * the PIO driver with the device registry, nd_devices_tick(), hand the levels
  * over (nd_busloop.c). NULL = the stub device above. */
 static void (*g_pass_hook)(void) = NULL;
+static int g_mcl_taken = 0;                 /* master clears the "bus loop" took */
 
 static void poll_driver(void)
 {
@@ -1541,6 +1573,13 @@ static void poll_driver(void)
     for (level = 10u; level <= 13u; level++)
         nd_bus_pio_set_int((uint16_t)level, ((bits >> level) & 1u) != 0u);
     nd_bus_pio_poll(&g_dev);
+
+    /* as nd_busloop.c: a master clear resets the devices in the same pass */
+    if (nd_bus_pio_take_master_clear())
+    {
+        memset(D.pending, 0, sizeof D.pending);
+        g_mcl_taken++;
+    }
 }
 
 /* One cycle of the system clock. */
@@ -1630,12 +1669,15 @@ static void world_reset(corner c, uint32_t seed, unsigned sync_stages, unsigned 
     W.d_bd_pd  = pick(D_245_PD);
     W.d_bd_en  = pick(D_245_EN);
     W.d_bd_dis = pick(D_245_DIS);
-    for (i = 0; i < L_COUNT; i++)
+    for (i = 0; i < L_BMCL; i++)
     {
         W.d_rx[i]  = pick(D_RX);
         W.d_on[i]  = pick(D_DRV_ON);
         W.d_off[i] = pick(D_DRV_OFF);
     }
+    /* BMCL~ came last and draws nothing from the random stream, so every
+     * other test sees the same delays as before it was added. Received only. */
+    W.d_rx[L_BMCL] = NS(5);
     W.d_u16 = pick(D_574_CQ);
     W.d_xor = pick(D_XOR);
     W.d_u14_pd  = pick(D_125_PD);
@@ -3086,6 +3128,122 @@ static void test_script_abort(void)
     CHECK(W.violations == 0 && all_idle(), "hung answer: no rule broken after the recovery");
 }
 
+/* ---- master clear (BMCL~) ------------------------------------------------------ *
+ * BMCL~ resets the card's bus side, not the firmware: everything of ours off
+ * the bus at once, the DMA word in flight dropped, interrupt lines released,
+ * both chains open; nothing driven while BMCL~ stays low; afterwards every
+ * kind of cycle works again. BMCL~ is driven by the test (the CPU's master
+ * clear), not by the bus model's CPU, which keeps its own state. */
+static void bmcl_pulse(ps_t from_now, ps_t width)
+{
+    at(W.now + from_now, EV_LINE, L_BMCL, 0u);
+    at(W.now + from_now + width, EV_LINE, L_BMCL, 1u);
+}
+
+static void test_master_clear(void)
+{
+    nd_bus_pio_stats st;
+    word_result r;
+    unsigned n;
+    int taken_before;
+
+    printf("test_master_clear\n");
+
+    /* (a) in the middle of our own DMA read, with an interrupt line low */
+    g_poll_period = 30u;
+    world_reset(CORNER_TYP, 31u, 2u, 1u, 777);
+    irq_raise(12u);
+    CHECK(wait_mask(0x04u), "BMCL: BINT12 is low before the clear");
+    run_cycles(3u * g_poll_period);
+    taken_before = g_mcl_taken;
+    W.mem_dead = true;                       /* memory never answers: the cycle is surely ours when BMCL~ comes */
+    W.bcu_timeout_on = true;                 /* the model's BCU ends its round by itself (it has no BMCL) */
+    dma_begin(0200100u, false, 0u);
+    while (W.t_grant < 0 && S.cycle < 40000u)
+        tick();
+    run_cycles(2u * g_poll_period);
+    CHECK(W.line[L_BAPR].v == 0 || W.line[L_BDAP].v == 0 || W.bd_ours,
+          "BMCL: our DMA cycle is on the bus when BMCL comes");
+    bmcl_pulse(NS(10), NS(200));
+    for (n = 0u; n < 20u * g_poll_period && !all_idle(); n++)
+        tick();
+    CHECK(all_idle(), "BMCL: everything of ours off the bus");
+    CHECK((ps_t)n * T_CLK < NS(1000), "BMCL: ... within 1 us");
+    CHECK(wait_mask(0x00u), "BMCL: interrupt line released");
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.master_clears, 1u, "BMCL: counted once");
+    CHECK_EQ(st.mcl_dma_dropped, 1u, "BMCL: the DMA word in flight was dropped");
+    CHECK_EQ(g_mcl_taken - taken_before, 1, "BMCL: the bus loop is told exactly once");
+    CHECK(!g_hal->dma_busy(NULL), "BMCL: the DMA hal is free again (no completion, no re-queue)");
+    run_cycles(20u * g_poll_period);
+    CHECK(all_idle() && W.line[L_BREQ].v == 1, "BMCL: the dropped word is not requested again");
+
+    /* afterwards: a read, a write, an interrupt + IDENT, a DMA word. The
+     * model's BCU first ends the round it was in (its 8 us timer). */
+    run_cycles(1500u);
+    W.mem_dead = false;
+    W.bcu_timeout_on = false;
+    W.violations = 0;
+    run_cycles(200u);
+    CHECK(cpu_cycle(CPU_IOX_READ, DEV_READ_ADDR, 0u, false) && W.cpu_got == D.read_value,
+          "BMCL: an IOX read is answered afterwards");
+    CHECK(cpu_cycle(CPU_IOX_WRITE, DEV_WRITE_ADDR, 0x3C3Cu, false) && D.w_data == 0x3C3Cu,
+          "BMCL: an IOX write is answered afterwards");
+    irq_raise(11u);
+    CHECK(wait_mask(0x02u), "BMCL: an interrupt goes out again");
+    run_cycles(3u * g_poll_period);
+    CHECK(cpu_cycle(CPU_IDENT, k_level_code[1], 0u, false) && W.cpu_got == IDENT_CODE(11u),
+          "BMCL: and its search is answered");
+    dma_begin(0200200u, true, 0x5A5Au);
+    r = dma_finish(6000u);
+    if (!(r.done && !r.berror && W.mem_addr == 0200200u && W.mem_data == 0x5A5Au))
+        printf("    DMA after BMCL: done=%d berror=%d addr=%o data=%04x cycles=%d round=%d tail=%d grant=%d breq=%d\n",
+               (int)r.done, (int)r.berror, (unsigned)W.mem_addr, (unsigned)W.mem_data, W.mem_cycles,
+               (int)W.bcu_round, (int)W.bus_tail, (int)(W.t_grant >= 0), W.line[L_BREQ].v);
+    CHECK(r.done && !r.berror && W.mem_addr == 0200200u && W.mem_data == 0x5A5Au,
+          "BMCL: a DMA word goes through afterwards");
+    run_cycles(300u);
+    if (W.violations != 0)
+        printf("    first rule broken: %s\n", W.first_violation);
+    CHECK(W.violations == 0 && all_idle(), "BMCL: no rule broken after the clear");
+
+    /* (b) a pulse far shorter than a pass: the pad latch catches it */
+    g_poll_period = 300u;                    /* one pass every 2 us */
+    world_reset(CORNER_TYP, 32u, 2u, 1u, 888);
+    irq_raise(10u);
+    CHECK(wait_mask(0x01u), "short BMCL: BINT10 low before");
+    run_cycles(3u * g_poll_period);
+    taken_before = g_mcl_taken;
+    bmcl_pulse(NS(100), NS(60));
+    run_cycles(3u * g_poll_period);
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.master_clears, 1u, "short BMCL: a 60 ns pulse between two passes is not lost");
+    CHECK_EQ(g_mcl_taken - taken_before, 1, "short BMCL: the bus loop is told once");
+    CHECK(wait_mask(0x00u) && all_idle(), "short BMCL: line released, nothing of ours on the bus");
+
+    /* (c) BMCL~ held: nothing is driven and nothing starts until it goes */
+    g_poll_period = 30u;
+    world_reset(CORNER_TYP, 33u, 2u, 1u, 999);
+    at(W.now + NS(10), EV_LINE, L_BMCL, 0u);
+    run_cycles(4u * g_poll_period);
+    CHECK(nd_bus_pio_master_clear_held(), "held BMCL: seen as held");
+    irq_raise(13u);
+    dma_begin(0200300u, true, 0x1234u);
+    run_cycles(60u * g_poll_period);
+    CHECK(bus_mask() == 0u && all_idle() && W.line[L_BREQ].v == 1,
+          "held BMCL: no interrupt line, no BREQ, nothing driven while it is held");
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.master_clears, 1u, "held BMCL: one clear for one assertion, however long");
+    at(W.now + NS(10), EV_LINE, L_BMCL, 1u);
+    r = dma_finish(8000u);
+    CHECK(!nd_bus_pio_master_clear_held(), "held BMCL: released");
+    CHECK(r.done && !r.berror && W.mem_data == 0x1234u,
+          "held BMCL: a word asked for during the hold goes out after it");
+    CHECK(wait_mask(0x08u), "held BMCL: an interrupt raised after the reset goes out after it");
+    run_cycles(300u);
+    CHECK(W.violations == 0 && no_recovery(), "held BMCL: no rule broken, nothing to recover");
+}
+
 /* test_pio_devices.c includes this file for its bus and board model and has
  * its own main(). */
 #ifndef TEST_PIO_BUS_NO_MAIN
@@ -3153,6 +3311,7 @@ int main(void)
     test_dma_during_cycle();
     test_cpu_gives_up();
     test_script_abort();
+    test_master_clear();
 
     TD_DONE();
 }

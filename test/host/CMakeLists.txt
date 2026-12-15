@@ -76,6 +76,10 @@ ndm_host_test(host_ndmem test_ndmem.c ${SRC_BUS}/nd_ndmem.c)
 #     driven with the same scripted sequences as nd_bus_slave_tb.v.
 ndm_host_test(host_bus_slave test_bus_slave.c ${SRC_BUS}/nd_bus_slave.c)
 
+# 2b2. Master clear (BMCL~): the queue-dropping helpers and the core-1 -> core-0
+#      event (nd_master_clear.c), against the genuine NDDeviceCore queues.
+ndm_host_test(host_master_clear test_master_clear.c ${SRC_BUS}/nd_master_clear.c)
+
 # 2c. The ND-100 DMA bus master (port of ND_DMA_MASTER.v), co-simulated against
 #     a BCU+memory model mirroring nd_dma_master_tb.v.
 ndm_host_test(host_bus_master test_bus_master.c ${SRC_BUS}/nd_bus_master.c)
@@ -162,6 +166,7 @@ target_include_directories(host_blockcache PRIVATE ${REPO_ROOT}/src/fs)
 add_executable(host_dispatch
     test_dispatch.c
     ${SRC_BUS}/nd_devices.c
+    ${SRC_BUS}/nd_master_clear.c
     ${SRC_BUS}/nd_terminal_backend.c
     host_stubs.c
 )
@@ -184,6 +189,7 @@ add_executable(host_bus_integration
     test_bus_integration.c
     ${SRC_BUS}/nd_bus_slave.c
     ${SRC_BUS}/nd_devices.c
+    ${SRC_BUS}/nd_master_clear.c
     ${SRC_BUS}/nd_terminal_backend.c
     host_stubs.c
 )
@@ -250,6 +256,7 @@ if(NDM_PIOASM)
         ${SRC_BUS}/nd_bus_ident_gate.c
         ${SRC_BUS}/nd_intmap.c
         ${SRC_BUS}/nd_devices.c
+        ${SRC_BUS}/nd_master_clear.c
         ${SRC_BUS}/nd_terminal_backend.c
         ${SRC_BUS}/nd_ndmem.c
         host_stubs.c

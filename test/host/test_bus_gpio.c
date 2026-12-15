@@ -1168,6 +1168,96 @@ int main(void)
     CHECK(!chain_blocked(), "multi: chain passes again, nothing pending");
     g_active = &g_dev;
 
+    /* =================== MASTER CLEAR (BMCL~) =========================== *
+     * Not a reboot: the bus side goes back to its start (see
+     * nd_master_clear.h), the firmware keeps running. */
+    {
+        const nd_bus_hal *hal = nd_bus_gpio_dma_hal();
+        nd_bus_gpio_stats before, after;
+        uint16_t rd = 0u;
+        bool err = false;
+        int i, passes;
+
+        nd_bus_gpio_get_stats(&before);
+        CHECK(!nd_bus_gpio_take_master_clear(), "bmcl: nothing to take before any BMCL");
+
+        /* an interrupt line low and our DMA write stuck on the bus */
+        nd_bus_gpio_set_int(12u, true);
+        idle_poll();
+        idle_poll();
+        CHECK_EQ(gm_int_bus(), 0x4u, "bmcl: BINT12 low before the clear");
+        bus_reset();
+        g_bus.never_answer = true;
+        CHECK(hal->dma_start(NULL, MEM_ADDR, true, 0x7E7Eu), "bmcl: a DMA word started");
+        for (i = 0; i < 40 && gm_ctrl(NDB_PIN_BDAP_OUT) != 0; i++)
+            dma_pass();
+        CHECK(gm_ctrl(NDB_PIN_BDAP_OUT) == 0 && gm_bus_driven(), "bmcl: our write is on the bus (BDAP, BD)");
+
+        /* a BMCL~ pulse that comes and goes between two polls */
+        gm_set_pin(NDB_PIN_BMCL_IN, 1);
+        gm_set_pin(NDB_PIN_BMCL_IN, 0);
+        bus_force_idle();
+        g_bus.parked = true;
+        nd_bus_gpio_poll(g_active);
+        CHECK(bus_all_released(), "bmcl: everything of ours off the bus in the same poll");
+        CHECK_EQ(gm_int_bus(), 0x0u, "bmcl: interrupt lines released");
+        CHECK(!chain_blocked() && !grant_blocked(), "bmcl: both chains pass");
+        CHECK(!hal->dma_busy(NULL), "bmcl: the DMA word is dropped (no completion)");
+        CHECK(nd_bus_gpio_take_master_clear(), "bmcl: the bus loop is told");
+        CHECK(!nd_bus_gpio_take_master_clear(), "bmcl: ... once");
+        nd_bus_gpio_get_stats(&after);
+        CHECK_EQ(after.master_clears - before.master_clears, 1u, "bmcl: counted once");
+        CHECK_EQ(after.mcl_dma_dropped - before.mcl_dma_dropped, 1u, "bmcl: the dropped word is counted");
+        /* the devices were reset by the bus loop: no interrupt wanted any more */
+        nd_bus_gpio_set_int(12u, false);
+        idle_poll();
+        idle_poll();
+        CHECK(bus_all_released() && gm_int_bus() == 0x0u && !breq_asserted(),
+              "bmcl: still nothing on the bus a poll later (the word is not requested again)");
+
+        /* BMCL~ held: nothing goes out while it is low, one clear for it */
+        gm_set_pin(NDB_PIN_BMCL_IN, 1);
+        idle_poll();
+        CHECK(nd_bus_gpio_master_clear_held(), "bmcl held: seen as held");
+        CHECK(nd_bus_gpio_take_master_clear(), "bmcl held: a new clear");
+        nd_bus_gpio_set_int(10u, true);
+        CHECK(hal->dma_start(NULL, MEM_ADDR, false, 0u), "bmcl held: a DMA word asked for");
+        for (i = 0; i < 5; i++)
+            idle_poll();
+        CHECK(gm_int_bus() == 0x0u && !breq_asserted() && bus_all_released(),
+              "bmcl held: no interrupt line, no BREQ, nothing driven");
+        CHECK(!nd_bus_gpio_take_master_clear(), "bmcl held: no second clear for the same assertion");
+        gm_set_pin(NDB_PIN_BMCL_IN, 0);
+        idle_poll();
+        idle_poll();
+        CHECK(!nd_bus_gpio_master_clear_held(), "bmcl held: released");
+        CHECK_EQ(gm_int_bus(), 0x1u, "bmcl held: a line raised after the reset goes out after it");
+
+        /* and the word asked for during the hold goes through after it */
+        bus_reset();
+        for (passes = 1; passes <= 60; passes++)
+        {
+            dma_pass();
+            if (hal->dma_poll(NULL, &rd, &err))
+                break;
+        }
+        CHECK(passes <= 60 && !err && rd == MEM_WORD && g_bus.addr == MEM_ADDR,
+              "bmcl: a DMA word goes through afterwards");
+        nd_bus_gpio_set_int(10u, false);
+        idle_poll();
+        idle_poll();
+
+        /* and an IOX read is answered */
+        poll_cycle(ASR, REL, REL, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, ASR, REL, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, ASR, ASR, REL, INV(DEV_RD_ADDR));
+        CHECK(gm_bus_driven() && gm_ctrl(NDB_PIN_BDRY_OUT) == 0 &&
+              gm_output_latch() == INV(DEV_RD_DATA), "bmcl: an IOX read is answered afterwards");
+        poll_cycle(REL, REL, ASR, REL, INV(DEV_RD_ADDR));
+        poll_cycle(REL, REL, REL, REL, 0xFFFFFFu);
+        CHECK(bus_all_released(), "bmcl: released after that read");
+    }
+
     CHECK_EQ(gm_order_violations(), 0, "order: still none at the end of the run");
 
     TD_DONE();

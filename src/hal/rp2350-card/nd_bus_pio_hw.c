@@ -18,6 +18,7 @@
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/structs/io_bank0.h"   /* the raw edge bits: BMCL~ latch */
 
 #include "nd_bus_pio_hw.h"
 #include "nd_bus_pio.h"
@@ -80,6 +81,35 @@ static void ll_restart(void *ctx, ndb_sm sm)
     else
         pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start));
     pio_sm_set_enabled(s->pio, s->sm, true);
+}
+
+/* The whole engine back to idle (see nd_bus_pio_ll.reset_all). Stopped
+ * first, so no state machine can set or take a flag while the flags are
+ * cleared; restarted as ll_restart() does each one; started last. */
+static void ll_reset_all(void *ctx)
+{
+    static const PIO blocks[3] = { PIO_DATA, PIO_GRANT, PIO_CYCLE };
+    unsigned i, f;
+
+    (void)ctx;
+    for (i = 0u; i < NDB_SM_COUNT; i++)
+        pio_sm_set_enabled(g_sm[i].pio, g_sm[i].sm, false);
+    for (i = 0u; i < 3u; i++)
+        for (f = 0u; f < 8u; f++)
+            pio_interrupt_clear(blocks[i], f);
+    for (i = 0u; i < NDB_SM_COUNT; i++)
+    {
+        const sm_slot *s = &g_sm[i];
+
+        pio_sm_clear_fifos(s->pio, s->sm);
+        pio_sm_restart(s->pio, s->sm);
+        if (i == (unsigned)NDB_SM_DBUS)
+            pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start) | pio_encode_sideset(1u, 1u));   /* LE_INT stays high */
+        else
+            pio_sm_exec(s->pio, s->sm, pio_encode_jmp(s->start));
+    }
+    for (i = 0u; i < NDB_SM_COUNT; i++)
+        pio_sm_set_enabled(g_sm[i].pio, g_sm[i].sm, true);
 }
 
 /* X of a state machine that is waiting (ndb_dbus at "wait 1 irq 1", with an
@@ -162,18 +192,40 @@ static void ll_release_bus(void *ctx)
                 pio_encode_mov_not(pio_pins, pio_null) | pio_encode_sideset_opt(1u, 1u));
 }
 
+/* BMCL~ since the last call. The pad's edge detector keeps a rising edge in
+ * the RAW interrupt register (IO_BANK0 INTR) until a 1 is written to it,
+ * whether or not an interrupt is enabled; none is enabled for this pin, so
+ * the SDK's shared GPIO handler never acknowledges it behind our back. The
+ * pin is behind the 74LVC14: BMCL~ falling on the bus = rising at the pin.
+ * Read, then cleared: two edges between two calls count as one, which is
+ * what a master clear is anyway. Same mechanism as the polled backend's
+ * BERROR~ latch (nd_bus_gpio.c). */
+#define BMCL_INTR_WORD   (NDB_PIN_BMCL_IN / 8u)
+#define BMCL_INTR_BIT    ((uint32_t)GPIO_IRQ_EDGE_RISE << (4u * (NDB_PIN_BMCL_IN % 8u)))
+
+static bool ll_mcl_latched(void *ctx)
+{
+    (void)ctx;
+    if ((io_bank0_hw->intr[BMCL_INTR_WORD] & BMCL_INTR_BIT) == 0u)
+        return false;
+    gpio_acknowledge_irq(NDB_PIN_BMCL_IN, GPIO_IRQ_EDGE_RISE);
+    return true;
+}
+
 static const nd_bus_pio_ll g_ll = {
     .ctx           = NULL,
     .tx_put        = ll_tx_put,
     .rx_get        = ll_rx_get,
     .restart       = ll_restart,
+    .reset_all     = ll_reset_all,
     .set_x         = ll_set_x,
     .flag          = ll_flag,
     .flag_clear    = ll_flag_clear,
     .pin           = ll_pin,
     .chain_request = ll_chain_request,
     .chain_open_now = ll_chain_open_now,
-    .release_bus   = ll_release_bus
+    .release_bus   = ll_release_bus,
+    .mcl_latched   = ll_mcl_latched
 };
 
 /* ---- set-up ---------------------------------------------------------------- */
@@ -219,6 +271,9 @@ void nd_bus_pio_hw_init(void)
      *    on only after "no interrupt" has been written (step 6). */
     for (i = 0u; i < sizeof inputs / sizeof inputs[0]; i++)
         input_pin(inputs[i]);
+    /* Forget a BMCL~ edge from before we were listening. A BMCL~ that is
+     * still asserted is seen by its level in the first poll. */
+    gpio_acknowledge_irq(NDB_PIN_BMCL_IN, GPIO_IRQ_EDGE_RISE);
     gpio_init(NDB_PIN_OE_INT);
     gpio_put(NDB_PIN_OE_INT, 1);
     gpio_set_dir(NDB_PIN_OE_INT, GPIO_OUT);

@@ -298,6 +298,7 @@ if(NDM_ENABLE_BUSSIM)
         src/bus/nd_core1_bridge.c        # Phase D: core-1<->core-0 storage+char bridge
         src/bus/nd_terminal_backend.c    # console-multiplexed terminal rx/tx bridge
         src/bus/nd_devices.c
+        src/bus/nd_master_clear.c        # BMCL~: drop queued work, reset devices, tell core 0
         src/bus/nd_busloop.c
         src/bus/nd_intmap.c              # interrupt_bits -> logger sum/level (host-tested)
         src/bus/nd_watchpoint.c          # task #4: self-hosted DWT write-watchpoint

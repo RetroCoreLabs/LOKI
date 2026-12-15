@@ -138,7 +138,9 @@
  * gpio_get; the PIO bus engine waits on them directly.) */
 #define NDB_PIN_BMEM_IN       33u   /* 1 = BMEM~ asserted    (a memory / DMA round runs) */
 #define NDB_PIN_BINACK_IN     34u   /* 1 = BINACK~ asserted  (CPU is off BD)             */
-#define NDB_PIN_BMCL_IN       35u   /* 1 = BMCL~ asserted    (master clear)              */
+#define NDB_PIN_BMCL_IN       35u   /* 1 = BMCL~ asserted    (master clear). Read as level *
+                                     * AND as the pad's rising-edge latch (a pulse between *
+                                     * two passes is kept): src/bus/nd_master_clear.h      */
 #define NDB_PIN_BINPUT_IN     36u   /* 1 = BINPUT~ asserted                              */
 #define NDB_PIN_INGRANT_IN    37u   /* 1 = INGRANT~ asserted (a grant is at our slot)    */
 #define NDB_PIN_INIDENT_IN    38u   /* 1 = INIDENT~ asserted (a search is at our slot)   */

@@ -140,8 +140,26 @@ static inline bool berror_latch_seen(void)
            (gpio_get(NDB_PIN_BERROR_IN) != 0);
 }
 
+/* --- BMCL~ (master clear): the same pad latch ---------------------------- *
+ * Master clear may be a short pulse too (the panel's MCL, IOC bit 5); the
+ * level alone could miss it between two polls. Rising edge at the pin =
+ * BMCL~ falling on the bus. See nd_master_clear.h for what is cleared. */
+#define BMCL_INTR_WORD   (NDB_PIN_BMCL_IN / 8u)
+#define BMCL_INTR_BIT    ((uint32_t)GPIO_IRQ_EDGE_RISE << (4u * (NDB_PIN_BMCL_IN % 8u)))
+
+/* BMCL~ since the last call (read, then cleared). */
+static inline bool bmcl_latch_take(void)
+{
+    if ((io_bank0_hw->intr[BMCL_INTR_WORD] & BMCL_INTR_BIT) == 0u)
+        return false;
+    gpio_acknowledge_irq(NDB_PIN_BMCL_IN, GPIO_IRQ_EDGE_RISE);
+    return true;
+}
+
 static nd_bus_gpio_stats g_stats;
 static bool              g_slave_was_busy = false;   /* a cycle of ours last poll */
+static bool              g_mcl_held  = false;        /* BMCL~ asserted at the last look */
+static bool              g_mcl_taken = false;        /* a master clear not yet taken    */
 
 void nd_bus_gpio_get_stats(nd_bus_gpio_stats *out)
 {
@@ -332,8 +350,15 @@ void nd_bus_gpio_init(void)
     g_stats.dma_berror   = 0u;
     g_stats.dma_stuck    = 0u;
     g_stats.slave_berror = 0u;
+    g_stats.master_clears   = 0u;
+    g_stats.mcl_dma_dropped = 0u;
     init_in(NDB_PIN_BERROR_IN);
     berror_latch_clear();
+    /* Forget a BMCL~ edge from before we were listening; one still held is
+     * seen by its level in the first poll. */
+    gpio_acknowledge_irq(NDB_PIN_BMCL_IN, GPIO_IRQ_EDGE_RISE);
+    g_mcl_held  = false;
+    g_mcl_taken = false;
 }
 
 /* --- the poll: pins -> nd_bus_slave -> pins ----------------------------- *
@@ -537,6 +562,77 @@ const nd_bus_hal *nd_bus_gpio_dma_hal(void)
     return &g_dma_hal;
 }
 
+/* --- master clear (BMCL~), see nd_master_clear.h ------------------------ *
+ * Everything of ours off the bus in a safe order (strobes, then BD), BREQ~
+ * released, interrupt mask 0 into U16, both chains open (pass through), and
+ * every machine back to its start: slave, arbiter, both chain gates, the DMA
+ * master. The DMA word in flight is DROPPED: no completion - the caller
+ * resets the DMA engine (nd_devices_master_clear). */
+static void gpio_master_clear(const nd_bus_slave_dev *dev)
+{
+    apply_bus(false, BD_RELEASED, true, true, true, true);
+    gpio_put(NDB_PIN_BREQ_OUT, 1);
+
+    g_int_want = 0u;
+    g_int_mask = 0u;
+    int_latch_flush();
+
+    gpio_put(NDB_PIN_OE_DAISY_IDENT, 0);
+    gpio_put(NDB_PIN_OE_DAISY_GRANT, 0);
+    g_chain_blocked = false;
+    g_grant_blocked = false;
+    g_ident_shown   = false;
+    nd_bus_ident_gate_init(&g_gate);
+    nd_bus_grant_gate_init(&g_grant_gate);
+    g_gate_ready = true;
+
+    nd_bus_slave_init(&g_slave, dev);
+    nd_bus_arbiter_init(&g_arb);
+    g_slave_ready    = true;
+    g_slave_was_busy = false;
+
+    if (g_dma.busy)
+        g_stats.mcl_dma_dropped++;
+    dma_master_reset();
+    g_dma.busy        = false;
+    g_dma.acked       = false;
+    g_dma.start_pulse = false;
+    g_dma.go          = false;
+    g_dma.grant_ours  = false;
+    g_dma.berror      = false;
+    g_dma.stuck_polls = 0u;
+
+    g_mcl_taken = true;
+    g_stats.master_clears++;
+}
+
+/* BMCL~: the level now, and the pad latch for a pulse between two polls.
+ * An edge counts as held for this poll, so one assertion is not cleared
+ * twice; an edge while held is a new assertion. True while held. */
+static bool gpio_mcl_service(const nd_bus_slave_dev *dev)
+{
+    const bool level = trig_active(NDB_PIN_BMCL_IN);
+    const bool edge  = bmcl_latch_take();
+
+    if (edge || (level && !g_mcl_held))
+        gpio_master_clear(dev);
+    g_mcl_held = level || edge;
+    return g_mcl_held;
+}
+
+bool nd_bus_gpio_take_master_clear(void)
+{
+    const bool taken = g_mcl_taken;
+
+    g_mcl_taken = false;
+    return taken;
+}
+
+bool nd_bus_gpio_master_clear_held(void)
+{
+    return g_mcl_held;
+}
+
 void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
 {
     nd_bus_slave_in   in;
@@ -566,6 +662,11 @@ void __not_in_flash_func(nd_bus_gpio_poll)(const nd_bus_slave_dev *dev)
     if (!g_dma.ready)
         dma_master_reset();
     g_dma.polls++;
+
+    /* BMCL~ first. While it is held nothing of ours goes on the bus and no
+     * cycle is answered or started (gpio_master_clear released it all). */
+    if (gpio_mcl_service(dev))
+        return;
 
     /* Sample the bus control inputs. nd_bus_slave wants the WIRE level (1 =
      * released/high, 0 = asserted/low). The GPIOs sit behind the 74LVC14

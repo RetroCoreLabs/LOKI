@@ -48,16 +48,21 @@
 #define nd_real_bus_init()            nd_bus_pio_hw_init()
 #define nd_real_bus_poll(dev)         nd_bus_pio_poll(dev)
 #define nd_real_bus_set_int(lvl, on)  nd_bus_pio_set_int((lvl), (on))
+#define nd_real_bus_take_mcl()        nd_bus_pio_take_master_clear()
+#define nd_real_bus_mcl_held()        nd_bus_pio_master_clear_held()
 #elif NDM_ENABLE_BUSGPIO
 #define nd_real_bus_init()            nd_bus_gpio_init()
 #define nd_real_bus_poll(dev)         nd_bus_gpio_poll(dev)
 #define nd_real_bus_set_int(lvl, on)  nd_bus_gpio_set_int((lvl), (on))
+#define nd_real_bus_take_mcl()        nd_bus_gpio_take_master_clear()
+#define nd_real_bus_mcl_held()        nd_bus_gpio_master_clear_held()
 #endif
 #include "nd_devices.h"
 #include "nd_intmap.h"             /* interrupt_bits -> logger sum/level (host-tested) */
 #include "nd_core1_bridge.h"
 #include "nd_terminal_backend.h"   /* drain terminal TX -> console (core 0) */
 #include "nd_watchpoint.h"         /* task #4: arm this core's DWT watchpoint */
+#include "nd_master_clear.h"       /* BMCL~: devices reset, event to core 0 */
 
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
@@ -238,6 +243,32 @@ static void busloop_task(void *pv)
         }
         nd_real_bus_poll(slave_dev);
         g_core1_sampled++;
+
+        /* MASTER CLEAR (BMCL~, nd_master_clear.h). The poll has already
+         * taken everything of ours off the bus and dropped its DMA word. Now
+         * the devices: queued work dropped, every device to its power-on
+         * state - in this pass, before they are ticked again. The firmware
+         * itself keeps running (USB console, ESP32 link); core 0 is told. */
+        if (nd_real_bus_take_mcl())
+        {
+            C1_STAGE(22);
+            nd_devices_master_clear();
+            nd_mcl_post();
+        }
+        /* While BMCL~ is held the cards stay cleared: no device tick, no
+         * interrupt line (the backend drives nothing either). */
+        if (nd_real_bus_mcl_held())
+        {
+            uint16_t level;
+
+            for (level = 10u; level <= 13u; level++)
+                nd_real_bus_set_int(level, false);
+            prev_bits = 0u;
+            C1_STAGE(50);
+            g_core1_hb++;
+            tight_loop_contents();
+            continue;
+        }
 #else
         /* Drain all injected cycles: dispatch to the device, drive the reply. */
         while (t->sample(t->ctx, &c))
@@ -306,6 +337,7 @@ static void busloop_service_task(void *pv)
     {
         nd_core1_bridge_service();      /* SD I/O for core-1 storage + char printf */
         nd_terminal_backend_service();  /* terminal TX -> connected console line */
+        nd_mcl_service();               /* BMCL~ seen by core 1: console + listeners */
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 }

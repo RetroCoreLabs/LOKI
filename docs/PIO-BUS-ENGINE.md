@@ -251,7 +251,76 @@ Faults the simulation found in the first versions, now fixed:
 
 Counters (`nd_bus_pio_get_stats()`): IOX and IDENT answered, DMA words, DMA words ended by BERROR~,
 DMA cycles that never ended, cycles that were over before their address was read, commands that
-never came back, answers taken back.
+never came back, answers taken back, master clears, DMA words dropped by a master clear.
+
+## Master clear (BMCL~)
+
+BMCL~ (C connector b20, active low, received on GPIO35 `BMCL_IN`, 1 = asserted) is ND's master
+clear. The CPU raises it at power-up, from the panel's MCL and from software (IOC bit 5 on the
+ND-120), so it can come at any moment, also in the middle of a disk transfer. Every card goes back
+to its power-on state. ND's 3207 does it with a one-shot (74LS123) that clears its logic; nothing
+on the card restarts.
+
+LOKI does the same in firmware and does **not** restart the RP2350: the USB console stays up, so
+the status can be read while the ND is cleared, and the ESP32 link stays up, so its clients can be
+told. Implemented 2026-12-15, in both back ends.
+
+**How it is seen.** At the top of every bus-loop pass the back end looks at BMCL~ twice: the level
+at the pin, and the pad's rising-edge latch (IO_BANK0 raw interrupt register, the same mechanism
+as the BERROR~ latch of the polled back end; no interrupt is enabled, the bit is read and cleared).
+Behind the 74LVC14 a falling BMCL~ is a rising edge at the pin. So a pulse that comes and goes
+between two passes is still seen, and one long assertion is cleared once, not once per pass. An
+edge seen while BMCL~ is held means it went away and came back: a new master clear.
+
+**What is cleared, in this order, in the same pass:**
+
+1. **The bus side** (`nd_bus_pio.c` / `nd_bus_gpio.c`). Everything of ours off the bus: strobes
+   released, BD drivers off, BREQ~ released, mask 0 written to U16 (all BINT lines released), both
+   daisy chains open (pass through). PIO back end: the whole engine reset (below). Polled back end:
+   slave, arbiter, both chain gates and the DMA master back to their start. The DMA word in flight
+   is **dropped**: not completed, not queued again (an ordinary engine reset would queue it again).
+2. **The devices** (`nd_devices_master_clear()`, called by the bus loop when the back end reports the
+   clear). Every request queued in the DMA engine, the two storage queues and the two character
+   queues is dropped **without** its completion callback: the devices are about to be reset, and a
+   late callback into a reset device would restart the command that was just cleared. Then every
+   device's own `reset()` (NDDeviceCore's "master clear, power-on state"), which also drops its
+   interrupt. Nothing is re-created, so the corruption guard's pointers do not change.
+3. **The storage op on core 0.** A sector read or write that core 0 is doing (FatFs on the SD card)
+   cannot be called back: it is reading or writing the device's block buffer. It is abandoned
+   (`nd_core1_bridge_storage_abandon()`): its reply is thrown away when it comes, and until then no
+   new storage op starts and **no DMA word moves**. A new command after the clear would otherwise
+   DMA into the very buffer the abandoned read is still filling, and the next disk write would carry
+   the old sector. The wait is one SD access, a few ms; IOX is answered all the time.
+4. **Core 0 is told.** The bus loop counts the clear (`nd_mcl_post()`); the core-0 service task prints
+   `[BUS] master clear (BMCL) #n` on the console and calls every registered listener
+   (`nd_mcl_listen()`). The ESP32 link registers one when it exists and sends
+   `MSG_BUS_MASTER_CLEAR {count}` unasked, so a client can drop or re-sync its session (a terminal
+   over TCP, an attached-media view). The message is reserved in `docs/STORAGE-AND-MEDIA.md` §4.7;
+   the link itself is not written yet.
+
+**While BMCL~ is held** nothing of ours is driven and nothing starts: the back end only finishes its
+own mask write; the bus loop does not tick the devices and holds every interrupt line released. A
+DMA word asked for meanwhile goes out after the release.
+
+**A bug found on the way (fixed).** The engine reset restarted the state machines one by one. Cut in
+the middle of a DMA cycle, a "go" flag for the next block (PIO0 flag 0, ndb_load) could be left set;
+the restarted ndb_load took it at once, and the next DMA word put its DATA on the bus as the
+address. The same reset is used for a command that never came back, a stuck DMA cycle and an answer
+taken back, so those paths had it too. Now `reset_all()` in the ll stops every state machine,
+clears every IRQ flag of the three blocks, restarts them and starts them again
+(`src/hal/rp2350-card/nd_bus_pio_hw.c`).
+
+**Tests** (`docs/TESTING.md` §7.3): `host_master_clear` (the queue helpers against the real
+NDDeviceCore queues, and the event), `host_bus_gpio` (polled back end: a pulse between polls in the
+middle of our DMA write with an interrupt line low; BMCL~ held), `host_pio_bus`
+`test_master_clear` (the PIO engine: in our DMA read, a 60 ns pulse at one pass per 2 µs, held
+BMCL~; afterwards read, write, IDENT and a DMA word), `host_pio_devices` test 5 (the real devices:
+a clear while the floppy's sector read is on "core 0", then the same command again, and a clear in
+the middle of its DMA words).
+
+**Not covered:** a hung core 1 does not see BMCL~ (a watchdog is planned, not in the code); the
+console has no command that prints the master-clear count yet (`src/app/commands.c` has other
+uncommitted work in it); not run on hardware.
 
 ## Open points
 
@@ -292,7 +361,8 @@ never came back, answers taken back.
 8. **An answer that begins just before the CPU gives up runs to its end.** A script cannot be
    stopped half-way. If C is so slow that the answer starts within about 0.4 µs before the 8 µs run
    out, BD and BDRY~ are driven for up to 0.3 µs after the CPU ended the cycle.
-9. **Master clear (BMCL~) is not handled** by this backend, and a slave-side BERROR~ is not counted.
+9. **A slave-side BERROR~ is not counted** by this backend. (Master clear is handled since
+   2026-12-15: see "Master clear (BMCL~)" above.)
 10. **Reads take BD0–15 only.** There is no room in PIO0 for the third latch; an IOX or DMA word is
     16 bits. BD16–23 are driven high (released) in answers.
 11. **The system clock must be 150 MHz.** Every delay is counted in cycles. At another clock the

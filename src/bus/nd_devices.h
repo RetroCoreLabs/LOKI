@@ -43,6 +43,14 @@ const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 /** Advance every device one tick (and their byte/DMA backends). Non-blocking. */
 void nd_devices_tick(void);
 
+/** BMCL~ (master clear): drop every queued DMA, storage and character request
+ *  without its completion, then reset every device to its power-on state
+ *  (vt->reset). Call on core 1 right after the bus backend reported the
+ *  master clear (it has already released the bus and dropped its DMA word),
+ *  before the next nd_devices_tick(). The firmware keeps running. See
+ *  nd_master_clear.h. */
+void nd_devices_master_clear(void);
+
 /** Aggregated interrupt state: bit N set = level N asserted across all devices. */
 uint16_t nd_devices_int_bits(void);
 

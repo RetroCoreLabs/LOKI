@@ -30,6 +30,7 @@
 #include "nd_devices.h"
 #include "nd_core1_bridge.h"   /* char-out + storage marshalled to core 0 (Phase D) */
 #include "nd_watchpoint.h"     /* task #4: self-hosted DWT write-watchpoint */
+#include "nd_master_clear.h"   /* BMCL: drop queued work, reset every device */
 
 #if NDM_ENABLE_FAT
 #include "nd_dma.h"
@@ -598,6 +599,16 @@ void nd_devices_tick(void)
     nd_char_queue_tick(&g_term_q);     /* advance the terminal rx/tx byte backend */
 
 #if NDM_ENABLE_FAT
+    /* After a master clear core 0 may still be working on an abandoned
+     * storage op, in or out of a device's block buffer. No DMA word moves
+     * until it has let go: a new command's DMA would fill that same buffer
+     * (nd_devices_master_clear). Usually one SD access, a few ms. */
+    if (!nd_core1_bridge_storage_settled())
+    {
+        DEV_STAGE(1999);
+        return;
+    }
+
     /* DMA is SRAM (nd_ndmem) and completes same-tick, so drain it fully this
      * pass. STORAGE is now ASYNC across cores (the bridge marshals to core 0),
      * so it does NOT complete same-tick - advance it ONE step and let the tight
@@ -626,6 +637,39 @@ void nd_devices_tick(void)
     nd_storage_queue_tick(&g_smd_q);      /* queue (both single-slot the SD)    */
 #endif
     DEV_STAGE(1999);
+}
+
+/* BMCL~: see nd_master_clear.h. The bus backend has already taken
+ * everything of ours off the bus and dropped its DMA word; this does the
+ * rest, in this order:
+ *   1. drop every queued request (DMA, storage, characters) without its
+ *      completion callback - a late callback into a reset device would
+ *      restart the command that was just cleared;
+ *   2. abandon the storage op core 0 may be working on (it cannot be
+ *      called back); nd_devices_tick() holds DMA until it is done;
+ *   3. every device's own master clear (vt->reset: power-on state, its
+ *      interrupt released).
+ * Nothing is re-created and no pointer changes, so the corruption guard's
+ * invariants (device and vtable pointers, the DMA engine's hal) still hold. */
+void nd_devices_master_clear(void)
+{
+    int i;
+
+#if NDM_ENABLE_FAT
+    nd_mcl_abort_dma(&g_dma_engine);
+    (void)nd_mcl_abort_storage(&g_floppy_q);
+    (void)nd_mcl_abort_storage(&g_smd_q);
+    nd_core1_bridge_storage_abandon();
+#endif
+    nd_mcl_abort_char(&g_paper_q);
+    nd_mcl_abort_char(&g_term_q);
+
+    for (i = 0; i < g_dev_count; i++)
+    {
+        nd_device *d = g_devs[i].dev;
+
+        d->vt->reset(d);
+    }
 }
 
 uint16_t nd_devices_int_bits(void)

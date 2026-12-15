@@ -252,7 +252,7 @@ low again failed it. Not run on hardware.
 | Finding | Firmware solution | Risk that remains |
 |---|---|---|
 | BD drivers have no hardware interlock | A PIO program owns the BD enable: it opens only inside the BINACK~ window (never on BIOXE~ alone), closes when BIOXE~ goes high, and needs a fresh "go" from the C code for every cycle. A hung C program leaves nothing driven. | A bug in the PIO program itself |
-| BMCL~ (master clear) | GPIO interrupt clears the card state. Watchdog on: a hung firmware is reset, the pins float and the pull-ups turn every driver off. | A hung firmware keeps an interrupt line asserted until the watchdog fires |
+| BMCL~ (master clear) | Done in firmware (2026-12-15), both back ends: the top of every bus-loop pass looks at `BMCL_IN` - the level and the pad's rising-edge latch, so a pulse between two passes is not lost - and on a new one takes everything of ours off the bus, drops the DMA word in flight and resets every emulated device. The RP2350 is **not** restarted: the USB console and the ESP32 link stay up. Details: `docs/PIO-BUS-ENGINE.md`, "Master clear". A watchdog is planned, not in the code. | A hung core 1 does not see BMCL~: what it left on the bus (BREQ~, a BINT line) stays until the RP2350 is reset. An answer script still ends by itself. |
 | Chain may pass and answer in one cycle | Block the chain **before** asserting the interrupt or BREQ~, not when the cycle arrives. PIO changes the block only while the chain input is idle. If an IDENT is for a level LOKI is not interrupting on, pass it on late (passing late is safe, blocking late is not). | About 15 ns in which a change can clip a chain pulse; a hardware latch would make it about 2 ns |
 | BERROR~ is a ~76 ns pulse | Never sampled: taken from a latch. Polled backend: the pin's edge bit in the RP2350 (raw interrupt register), cleared at our grant. PIO engine: its own latch, armed by the grant. | – |
 | BDRY~ ~100 ns after the data | A PIO delay | – |
@@ -778,7 +778,8 @@ the RP2350's pins float. Values read from the rev1 schematic (netlist exported w
 - R17–R20 and R46 sit on outputs of U16, not on RP2350 pins, so E9 does not apply to them.
 - **Master clear (BMCL), the rule from the original design:** on BMCL, turn every driver off
   (`BD_OE_BUS_n` high, GPIO41–45 high, mask 0 into U16), reset the device state, and drive again only
-  after BMCL is released. Not implemented yet: today the firmware only reads `BMCL_IN`
-  (`src/bus/nd_bus_gpio.c`).
+  after BMCL is released. Implemented 2026-12-15 in both back ends (`src/bus/nd_bus_pio.c`,
+  `src/bus/nd_bus_gpio.c`) and the device layer (`src/bus/nd_master_clear.c`); the firmware keeps
+  running. See `docs/PIO-BUS-ENGINE.md`, "Master clear (BMCL~)". Host-tested, not run on hardware.
 - Because every enable has a resistor holding it off, an RP2350 that has crashed or is held in
   reset leaves the bus released, as long as `LE_INT` is not strobed (see its row above).
