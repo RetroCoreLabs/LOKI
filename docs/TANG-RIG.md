@@ -506,6 +506,13 @@ whatever is on DBUS. Handled as on the card: **cable 33 carries `/OE_INT` from P
 to ball 80** (pull-up, idle 1). While it is high every BINT is released (and, in nd-120's
 card model, CAP_STROBE is held low); `nd_bus_gpio.c` drives it low only after it has
 flushed a cleared mask. nd-120 `rig/nd120_rig_card.v` models it and its unit test checks it.
+  The pull-up that matters is on the Tang board: ball 80 is the microSD slot's DAT2 and has
+  a 10 k pull-up to 3.3 V there (R53, Tang Nano 20K schematic), like the card's R11. Against
+  the RP2350's pull-down during reset (about 50 k) that gives roughly 2.75 V, a valid high,
+  so no extra resistor is needed on the wire. The Gowin `PULL_MODE=UP` only adds to it. Read
+  from the schematic, not measured; if the wire reads low while the Pico is in reset, add
+  10 k from the wire to the Pico's 3.3 V. Like ball 85: a rig top with the CPU in it must not
+  also place `sd_dat2` on ball 80.
 - **2–3 GND jumpers** between the boards (mandatory common return).
 - Both sides are **3.3 V** — no level shifters.
 
