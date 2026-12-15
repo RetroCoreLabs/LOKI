@@ -369,6 +369,42 @@ Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
 | 74ABT16245 on 5 V | Redesign | Same 64 mA class; needs a 5 V domain and its /OE must be held off while 3.3 V is still rising |
 | 74F244 / 74S240 on 5 V (ND's own choice) | Redesign | 64 mA; 5 V domain, TTL input currents from 3.3 V logic |
 
+
+**Compared with ND's own SCSI/floppy controller (3207)**
+
+The 3207 meets BD0–23 with two sets of 74S240 and a set of 74S374 (3207 readings; SCSI half 5A/6A/7A
+drive, floppy half 3A/6C/7C). LOKI does the same jobs with fewer chips:
+
+| Job | 3207 | LOKI |
+|---|---|---|
+| BD in | 74S240, always on, inverting, then a 74S374 latch on its outputs | U1–U3 74LVC574A straight off BD, clocked by `LATCH_CLK` (BAPR, or the CAPTURE strobe) |
+| BD out | a second set of 74S240, three-state, inverting | U4, U5 74LVT16245B, direction fixed toward the bus, on only in LOKI's own cycles |
+| Load on each BD line | one 74S240 input | one 74LVC574A input (≤ 5 µA) plus U4/U5's switched-off output |
+| Inversion (BD is active low) | in the 74S240s | in firmware (`~` on the word read or written) |
+
+- **Why the 3207 needs a buffer before its latch and LOKI does not:** a 74S374 input is a real TTL
+  load, so ND buffered BD to one input per line and inverted it to positive logic at the same time.
+  The 74LVC574A inputs accept 5 V and draw almost nothing, so each BD line still sees one light input.
+  The '374 and the '574 are the same function (eight rising-edge D flip-flops, three-state outputs);
+  the '574 has inputs and outputs on opposite sides, which routes better.
+- **Input hysteresis:** the '240 family has a little on its inputs; the 74LVC574A has none. On BD this
+  matters little, because LOKI samples a BD line only at a clock edge, while the sender holds it
+  steady. The strobes and control lines, where ND recommends hysteresis (ND-06.016.01 App. F), reach
+  LOKI through the 74LVC14A Schmitt inputs (§5).
+- **Drive strength:** both drivers are 64 mA parts. That size is set by the backplane termination,
+  not by the receivers: ND's termination sheet (30 June 1988, `NDInsight/SINTRAN/Devices/BusSignals/
+  ND-100-BUS-TERMINATION.md`) gives BD0–23 220 Ω / 330 Ω at each end of the backplane, so a BD line
+  rests at 3.0 V and a driver must sink about 38 mA to hold it at 0.5 V. The CPU board's 74AS648 sits
+  directly on BD with no resistor of its own; the termination is on the backplane. This is from the
+  sheet and photos of the 322650 backwiring's resistor packs, not measured on our crate: a BD pin at
+  about 3.0 V with the bus idle confirms it. If a backplane had no BD termination, the 74LVT16245B
+  would still work.
+- **Where LOKI differs on purpose:** a 74S240 runs on 5 V, has no protection when the card is
+  unpowered (its outputs can load the live bus through the supply), and carries 8 × 38 mA through one
+  ground pin. Bipolar parts of that time gave no ground-pin rating; the 3.3 V octal 74LVT245 does
+  (onsemi: 128 mA), hence the 16-bit part with 8 ground pins. The 74LVT16245B stays off and leaks
+  ≤ 0.1 mA per line with LOKI unpowered.
+
 ---
 
 ### 5. Bus receivers — Nexperia 74LVC14A (U10, U11)
