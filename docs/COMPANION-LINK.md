@@ -1,0 +1,347 @@
+# LOKI companion link — RP2350 ↔ ESP32-S3 over SPI (DRAFT v1)
+
+Status 2026-12-16: **draft**. The RP2350 side exists as a stub (`src/link/`, build option
+`NDM_ENABLE_LINK`, default OFF): SPI0 master with DMA, REQ/RDY handshake, and a host-tested
+frame/retransmission core. Nothing has run on hardware and there is no ESP32 firmware yet.
+
+## 1. What the link is for
+
+The companion is a WEMOS/LOLIN S3 mini (ESP32-S3, 4 MB flash, 2 MB PSRAM) on sockets J4/J5. It is
+LOKI's network side. The RP2350 keeps everything that touches the ND bus (emulated devices, SD card,
+USB console); the ESP never sees the bus and the RP2350 never sees TCP.
+
+| ESP32 job | Network side | Over the link to the RP2350 |
+|---|---|---|
+| **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `TERM_*`: plain bytes to and from an emulated terminal line |
+| **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
+| **HDLC line, internal XMSG node** | the ESP runs libxmsg (LAPB + XMSG node, as XMSGGW does); users `CONNECT <node>` from the same menu to a TAD session in SINTRAN | the same `HDLC_*` frames: to SINTRAN it is a cable to another XMSG machine |
+| **FTP** | port 21: SINTRAN files over XMSG/COSMOS (internal node route), and LOKI's SD card (disk images, config) | `FILE_*` for the SD card; SINTRAN files travel as ordinary HDLC frames |
+| **Clock, status** | NTP; push events to connected clients | `CLOCK_SET`, `BUS_MASTER_CLEAR` |
+
+One HDLC channel has one route at a time (LAPB is point to point). The RP2350 does not know or care
+which route is active: it only moves `HDLC_FRAME`s.
+
+## 2. Wires (LOKI rev1)
+
+| RP2350 (Olimex) | Net | ESP32-S3 (S3 mini) | Direction | On LOKI |
+|---|---|---|---|---|
+| GPIO7 SPI0_TX | `SPI_MOSI` | IO11 (FSPID) | RP → ESP | direct |
+| GPIO4 SPI0_RX | `SPI_MISO` | IO13 (FSPIQ) | ESP → RP | R31 470 Ω in series |
+| GPIO6 SPI0_SCK | `SPI_SCK` | IO12 (FSPICLK) | RP → ESP | direct |
+| GPIO5 (plain GPIO) | `SPI_CSn` | IO10 (FSPICS0) | RP → ESP | direct |
+| GPIO0 | `INT_BB48R` = **REQ** | IO7 | RP → ESP | R21 4.7 k to GND |
+| GPIO1 | `INT_FROM_ESP` = **RDY** | IO8 | ESP → RP | R32 470 Ω in series, R22 4.7 k to GND |
+| GPIO2 | `ESP_RESET_n` | EN | RP → ESP | R30 1 k in series; Olimex 2.2 k pull-up on GPIO2 |
+
+- IO10–IO13 are the ESP32-S3's FSPI IO-MUX pins (no GPIO matrix needed). None of IO7, IO8,
+  IO10–IO13 is a strapping pin.
+- REQ and RDY have pull-downs on LOKI: while either chip is in reset or booting they read 0 =
+  "nothing to do", so no transfer starts by accident.
+- The RP2350 is the **SPI master**; the ESP32-S3 is the slave (ESP-IDF `spi_slave`, DMA).
+- Firmware names: `NDB_PIN_LINK_*`, `NDB_PIN_ESP_RESET_N` in `src/hal/rp2350-card/nd_bus_pins.h`.
+
+## 3. SPI settings
+
+| Setting | v1 value | Why / to check |
+|---|---|---|
+| Mode | SPI mode 0 (CPOL 0, CPHA 0), MSB first, 8-bit | ESP-IDF lists no DMA restriction for modes 0/2 on the S3 |
+| Clock | **start at 10 MHz**, raise after measuring (target 20–40 MHz) | ESP-IDF: S3 slave up to 60 MHz. RP2350 PL022 at 150 MHz clk_peri: 75 / 37.5 / 25 / … MHz |
+| CS | RP2350 drives it as a plain GPIO, low for the whole frame | the PL022 pulses its own CS between bytes in mode 0 |
+| CS setup / hold | ≥ 2 µs before the first clock, ≥ 2 µs after the last | margin for the slave's DMA start; measure and shorten |
+| Transfer | always exactly one frame of **512 bytes**, full duplex | ESP DMA needs word-aligned buffers and a length that is a multiple of 4 |
+| DMA | both ends: RP2350 two channels paced by SPI0's DREQs, completion interrupt; ESP `spi_slave` with `SPI_DMA_CH_AUTO` and `MALLOC_CAP_DMA` buffers | the CPU only prepares and checks frames |
+
+At 10 MHz one frame takes \(512 \times 8 / 10\,\text{MHz} \approx 410\,\mu\text{s}\) of clocking,
+so at most about 1.2 MB/s each way before handshake overhead. The highest HDLC load in sight is
+MEGALINK at 983 kbit/s ≈ 123 kB/s per direction (HDLCGW measured 626-byte frames at that rate over
+TCP). Bandwidth is not the limit; CPU time per exchange is, hence DMA.
+
+## 4. Handshake: who may clock, and when
+
+The ESP-IDF slave can only answer if its transaction is queued **before** the master starts
+clocking. RDY says "queued"; REQ says "the RP2350 wants a transfer".
+
+- **REQ** (RP → ESP, level): high while the RP2350 has a frame the ESP has not acknowledged, or owes
+  the ESP an acknowledgement.
+- **RDY** (ESP → RP, level): the ESP queues a slave transaction and raises RDY when **it** has data,
+  owes an acknowledgement, **or** sees REQ high. Raised in `post_setup_cb` (transaction loaded),
+  dropped in `post_trans_cb` (transaction ended).
+- **The RP2350 clocks a frame only while RDY is high.** After CS goes high it waits for RDY to go
+  low (2 ms timeout → counted, then it waits for RDY high again). A stale RDY can never start a
+  transfer against an unarmed slave.
+- Idle link: REQ = 0, RDY = 0, no clock. Keep-alive: after 1 s with nothing sent, the RP2350
+  queues a `PING`.
+
+```
+RP2350: REQ  ____/‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾\______________      (wants to send)
+ESP32:  RDY  _________/‾‾‾‾‾‾‾\_______/‾‾‾‾‾‾‾\_______      (armed; drops after each frame)
+RP2350: CSn  ‾‾‾‾‾‾‾‾‾‾‾\_____/‾‾‾‾‾‾‾‾‾\_____/‾‾‾‾‾‾      one 512-byte frame per CS-low
+```
+
+## 5. Frame (512 bytes, identical in both directions)
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | `SYNC0` | 0x4C ('L') |
+| 1 | 1 | `SYNC1` | 0x4B ('K') |
+| 2 | 1 | `VERSION` | 0x10 = protocol 1.0 (high nibble major, low nibble minor) |
+| 3 | 1 | `FLAGS` | reserved, send 0, ignore on receive |
+| 4 | 1 | `SESSION` | the sender's session id, 1–255, random at every boot |
+| 5 | 1 | `ACK_SESSION` | the peer session that `ACK` refers to (0 = none yet) |
+| 6 | 1 | `SEQ` | 0 = no data in this frame; 1–255 = data frame number (255 wraps to 1) |
+| 7 | 1 | `ACK` | last data `SEQ` received in order from `ACK_SESSION` (0 = none) |
+| 8 | 2 | `LEN` | payload bytes in use, little-endian, 0–496 |
+| 10 | 2 | reserved | send 0 |
+| 12 | 496 | payload | zero or more messages (§6); bytes after `LEN` are 0 |
+| 508 | 4 | `CRC` | CRC-32 (IEEE 802.3: reflected, poly 0xEDB88320, init and final XOR 0xFFFFFFFF) over bytes 0–507, little-endian |
+
+The frame size is one constant on both ends (`NDM_LINK_FRAME_SIZE`). A received frame is
+**dropped** (no state change, counted) if the sync bytes, the major version, `LEN` or the CRC is
+wrong. Sync bytes 00 00 or FF FF mean the slave was not armed (a master-side bug), counted apart.
+
+### Delivery: go-back-N with a window of 2
+
+Full duplex means the acknowledgement for frame *n* can only travel in the exchange **after** *n*;
+a window of two keeps the link busy.
+
+- **Sending.** Up to 2 data frames may be unacknowledged. Each exchange sends the next unsent data
+  frame; if there is none, a frame with `SEQ = 0` (it still carries `ACK`).
+- **Acknowledgement is cumulative**: `ACK` = the last `SEQ` accepted in order. It counts only if
+  `ACK_SESSION` equals the sender's own current `SESSION`.
+- **Receiving.** A data frame is accepted only if (a) its `ACK_SESSION` is the receiver's own
+  current `SESSION`, i.e. the sender has already seen this boot of the receiver, and (b) its `SEQ`
+  is the next expected (1 for the first frame of a pairing). Anything else is dropped and the last
+  `ACK` is sent again.
+- **Retransmission.** After 3 exchanges with unacknowledged frames and no progress, the sender goes
+  back to the oldest unacknowledged frame.
+- **New session = the peer (re)booted.** Expect `SEQ` 1 next, drop every queued and unacknowledged
+  frame, number our own frames from 1 again, tell the application (it starts again with `HELLO`).
+  After both chips boot, the first exchange only swaps sessions; the `HELLO`s go in the second.
+
+Host test (`test/host/test_link_proto.c`): clean link, a link with about 1 frame in 7 corrupted in
+each direction, and a reboot in the middle of a stream; every message arrives exactly once, in order.
+
+## 6. Messages
+
+The payload holds messages back to back:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `TYPE` |
+| 1 | 1 | `TAG`: 0 = unsolicited; 1–255 = request number, echoed in the reply |
+| 2 | 2 | `LEN`: data bytes, little-endian, 0–492 |
+| 4 | `LEN` | data |
+
+A message never spans two frames; larger items are split by the message group that needs it
+(`HDLC_FRAME` pieces, `FILE_READ`/`FILE_WRITE` offsets). Unknown `TYPE`s are skipped by `LEN`. All
+integers are little-endian; strings are not NUL-terminated (their length is what is left of `LEN`).
+When the ESP fills a frame it puts **terminal bytes first**, then HDLC pieces, then file data, so a
+bulk transfer never delays typing echo.
+
+Error codes (`ERROR` message and the `status` byte of every `*_RESULT`): 0 ok, 1 unknown type,
+2 bad data, 3 busy, 4 failed, 5 in use, 6 not found, 7 read-only.
+
+### 6.1 Link
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x01 | `HELLO` | both | u8 major, u8 minor, u8 role (1 RP2350, 2 ESP32), u8 0, u16 max payload, build string. First data message after every boot and every new peer session; another major version → no other traffic |
+| 0x02 | `PING` | both | u32 cookie |
+| 0x03 | `PONG` | both | u32 cookie (copied) |
+| 0x04 | `ERROR` | both | u8 code. Reply (same `TAG`) to a request that cannot be answered |
+| 0x10 | `BUS_MASTER_CLEAR` | RP → ESP | u32 count since boot (`nd_mcl_listen()`) |
+| 0x20 | `CLOCK_SET` | ESP → RP | i64 Unix seconds UTC, u8 source (1 NTP, 2 user). Sets `tk_set_calendar`; reply `ERROR` only on failure |
+
+### 6.2 Media (unit attach/eject, same calls as the console's `floppy` shell)
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x30 | `MEDIA_LIST` | ESP → RP | u8 ctrl → `MEDIA_ENTRY`s, then `MEDIA_RESULT` |
+| 0x31 | `MEDIA_ENTRY` | RP → ESP | u8 ctrl, u8 index, name |
+| 0x32 | `MEDIA_STATUS` | ESP → RP | u8 ctrl, u8 unit → `MEDIA_UNIT` |
+| 0x33 | `MEDIA_UNIT` | RP → ESP | u8 ctrl, u8 unit, u8 flags (bit 0 present, 1 read-only, 2 active), u32 size, name |
+| 0x34 | `MEDIA_ATTACH` | ESP → RP | u8 ctrl, u8 unit, name → `MEDIA_RESULT` |
+| 0x35 | `MEDIA_EJECT` | ESP → RP | u8 ctrl, u8 unit → `MEDIA_RESULT` |
+| 0x3F | `MEDIA_RESULT` | RP → ESP | u8 status, u8 count |
+
+`ctrl` = `ndm_ctrl` in `src/fs/ndm_media.h`: 0 floppy, 1 smd, 2 scsi, 3 wd.
+
+### 6.3 Terminal lines (§7)
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x44 | `TERM_LIST` | ESP → RP | – → one `TERM_LINE` per line, then `TERM_RESULT` |
+| 0x45 | `TERM_LINE` | RP → ESP | u8 line, u8 state (0 free, 1 ESP session, 2 USB console, 3 not available), u16 IOX base address, name (e.g. "TERM 1") |
+| 0x40 | `TERM_OPEN` | ESP → RP | u8 line → `TERM_RESULT` (0 ok, 5 in use, 6 not found) |
+| 0x41 | `TERM_CLOSE` | both | u8 line, u8 reason (0 client gone, 1 taken by the USB console, 2 line removed) |
+| 0x42 | `TERM_DATA` | both | u8 line, bytes (ESP → RP: typed by the user; RP → ESP: output of the ND) |
+| 0x43 | `TERM_CREDIT` | both | u8 line, u16 bytes: how many more `TERM_DATA` bytes the sender of the credit will take. 256 each way implied at a successful `TERM_OPEN` |
+| 0x46 | `TERM_BREAK` | ESP → RP | u8 line (telnet BREAK) |
+| 0x4F | `TERM_RESULT` | RP → ESP | u8 status, u8 line or count |
+
+### 6.4 HDLC (§8)
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x50 | `HDLC_FRAME` | both | u8 channel, u8 flags (bit 0 first piece, 1 last piece, 2 abort, 3 FCS was bad on the TCP line), up to 490 bytes of the frame |
+| 0x51 | `HDLC_LINK` | ESP → RP | u8 channel, u8 state (0 down, 1 up), u8 route (0 off, 1 TCP server, 2 TCP client, 3 internal XMSG node) |
+| 0x52 | `HDLC_CREDIT` | both | u8 channel, u8 frames: how many more complete frames the sender of the credit will take |
+| 0x53 | `HDLC_CONFIG` | RP → ESP | u8 channel, u8 route, u16 TCP port, host name or address (client route) → `HDLC_RESULT`. Stored by the ESP |
+| 0x5F | `HDLC_RESULT` | ESP → RP | u8 status |
+
+### 6.5 Files on LOKI's SD card (§9)
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x70 | `FILE_LIST` | ESP → RP | path → `FILE_ENTRY`s, then `FILE_RESULT` |
+| 0x71 | `FILE_ENTRY` | RP → ESP | u8 flags (bit 0 folder, 1 read-only, 2 attached as a unit, 3 active), u32 size, u32 Unix time, name |
+| 0x72 | `FILE_OPEN` | ESP → RP | u8 mode (1 read, 2 write new / replace), path → `FILE_HANDLE` or `FILE_RESULT` with an error |
+| 0x73 | `FILE_HANDLE` | RP → ESP | u8 handle, u32 size |
+| 0x74 | `FILE_READ` | ESP → RP | u8 handle, u32 offset, u16 length (≤ 487) → `FILE_DATA` |
+| 0x75 | `FILE_DATA` | RP → ESP | u8 handle, u32 offset, bytes (none = end of file) |
+| 0x76 | `FILE_WRITE` | ESP → RP | u8 handle, u32 offset, bytes → `FILE_RESULT` |
+| 0x77 | `FILE_CLOSE` | ESP → RP | u8 handle → `FILE_RESULT` |
+| 0x78 | `FILE_DELETE` | ESP → RP | path → `FILE_RESULT` |
+| 0x79 | `FILE_RENAME` | ESP → RP | u8 length of the old path, old path, new path → `FILE_RESULT` |
+| 0x7F | `FILE_RESULT` | RP → ESP | u8 status, u8 count |
+
+Reserved: 0x60–0x6F LOKI console over the network, 0xE0–0xFF experiments (never in a release).
+
+## 7. Terminal server
+
+- The ESP listens for telnet on port 23 (later also SSH). After login it shows the gateway console
+  (users and PBKDF2 passwords as in XMSGGW) with, among others:
+  - `TERMINALS`: the list from `TERM_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
+  - `CONNECT-TERM <n>`: `TERM_OPEN`; on success raw bytes flow until the user's escape key or a
+    disconnect, then `TERM_CLOSE`;
+  - `CONNECT <node>`: XMSG TAD session (internal node route, §8).
+  Optionally one TCP port per line (2300 + n) straight onto a line, without the menu.
+- **The RP2350 owns the lines.** The USB console's `connect` uses the same lines, so the RP2350
+  answers `TERM_OPEN` with "in use" when a line is taken, and sends `TERM_CLOSE` (reason 1) if the
+  USB console is allowed to take a line over.
+- Telnet is handled on the ESP only: option negotiation (WILL ECHO, WILL SGA, BINARY), CR/NUL,
+  IAC escapes removed. The RP2350 sees plain bytes. Flow control: the ESP stops reading a client's
+  socket when it has no `TERM_CREDIT` left, so TCP holds a fast typist back, not a dropped byte.
+- Master clear: sessions stay connected; the ESP prints `*** ND master clear ***` to each.
+
+## 8. HDLC
+
+- **TCP route.** The ESP is the RFC 1662 end: `7E` flags, `7D` escape with XOR `20`, 16-bit FCS,
+  as HDLCGW on USB and TCP. It listens (default port 1362, as HDLCGW's `TCP SERVER`) or dials out
+  (`TCP CLIENT <host> <port>`). Peers: HDLCGW, nd100x, the RetroCore ND-100 emulator (byte-stuffed
+  HDLC per its specification; exact framing to confirm), another LOKI.
+- **Internal XMSG node route.** The ESP runs libxmsg as XMSGGW does (LAPB, XMSG node, sessions in
+  PSRAM). libxmsg's line seam (`line_write()` out, `on_frame()` in) becomes `HDLC_FRAME` instead of
+  HDLCGW's bit-stuffing synchronous line. SINTRAN sees a neighbour node (e.g. D101). Users get
+  `CONNECT <node>` / TAD from the menu, and FTP to SINTRAN files (§9).
+- **Frames on the link** are address + control + information, **without FCS** (the TCP route checks
+  and adds it; the internal route has none). A frame longer than one message is sent in pieces:
+  first piece with flag 0, last with flag 1 (a short frame is one piece with both). Abort drops a
+  frame half received. A frame whose FCS failed on the TCP line is dropped and counted by default;
+  with flag 3 it can be passed on so the emulated controller reports a CRC error as the real card.
+- **`HDLC_LINK`** up/down (TCP connected, or the internal node running) is what the emulated HDLC
+  controller shows the ND driver as carrier / line ready.
+- **`HDLC_CREDIT`**: the RP2350 grants frames as the ND has receive buffers set up in the emulated
+  controller; the ESP grants as its TCP or node queue has room. No frame is sent without credit.
+- **Configuration**: route, port and host per channel are ESP settings, set on the ESP's console or
+  from LOKI's USB console through `HDLC_CONFIG`. One channel per emulated HDLC controller.
+- Master clear resets the emulated controller; LAPB re-establishes the link by itself. The TCP
+  connection (or internal node) stays.
+
+## 9. FTP
+
+One FTP user at a time, port 21, passive data port 2121, same gateway users as telnet (as XMSGGW).
+
+```
+/D100/SYSTEM/...      SINTRAN files over XMSG/COSMOS (internal node route; XMSGGW's FTP code)
+/LOKI/floppy/...      LOKI's SD card through FILE_* (images and ndm.cfg)
+/LOKI/smd/...
+```
+
+- `/D100/...` adds nothing to the SPI link: COSMOS travels in HDLC frames. XMSGGW's limits carry
+  over: a listing runs at SINTRAN's ~0.2 s per file; an upload is buffered whole in PSRAM (≤ 1 MB).
+- `/LOKI/...` uses the `FILE_*` group; the RP2350 owns the SD card (FatFs on core 0). File access
+  runs through the same core-0 service that does the emulated disks' SD I/O, so FatFs is never
+  entered twice at once.
+- **Safety rule, enforced by the RP2350:** a file attached as an emulated unit
+  (`ndm_media_attached()`) cannot be opened for writing, replaced, renamed or deleted (status 5,
+  "in use"): eject it first (`MEDIA_EJECT`). Reading an attached image is refused while the unit is
+  active and writable (`ndm_media_active()`), because the copy could be torn.
+- Speed: one `FILE_DATA` per frame, several reads outstanding (tags): up to about 1 MB/s at 10 MHz
+  before SD and Wi-Fi limits. A floppy image takes seconds, a large SMD image minutes.
+
+## 10. Start-up and reset
+
+1. Both chips boot independently; REQ and RDY rest low (pull-downs).
+2. Each side picks a random `SESSION` and queues `HELLO`. The first exchange swaps sessions (the
+   `HELLO`s in it are dropped as stale and queued again); the second carries both `HELLO`s.
+3. The link is **up** when a `HELLO` with the same major version has arrived.
+4. `ESP_RESET_n`: the RP2350 drives GPIO2 low ≥ 20 ms (the S3 mini has its own RC on EN), then
+   **releases** it (input; the Olimex 2.2 k pull-up takes it high). Never driven high. v1 resets the
+   ESP only on request (console), never by itself: the ESP may be being flashed over its own USB.
+5. An ND master clear does not touch the link (the RP2350 does not restart): `BUS_MASTER_CLEAR`.
+
+## 11. ESP32 firmware
+
+- Proposed home: a new target in the HDLCGW repository, next to HDLCGW and XMSGGW, sharing libxmsg,
+  libhdlc (RFC 1662), the gateway console, users, settings, telnet and FTP. **Not decided.**
+  XMSGGW is an Arduino-on-ESP-IDF build for the S2 mini; it builds for the S3 with the board
+  settings below (checked 2026-12-16).
+- **Required S3 board settings** (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
+
+  | Setting | Value | fqbn option | Why |
+  |---|---|---|---|
+  | USB Mode | **USB-OTG (TinyUSB)** | `USBMode=default` | the S3 mini defaults to "Hardware CDC and JTAG" (`HWCDC`); XMSGGW's USB console uses TinyUSB's `USBCDC` (`onEvent`, line coding/state callbacks), as on the S2 mini, and does not build against `HWCDC` |
+  | USB CDC On Boot | **Enabled** | `CDCOnBoot=cdc` | default is Disabled, which makes `Serial` a UART; the S2 mini has it enabled |
+  | Partition Scheme | **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)** | `PartitionScheme=min_spiffs` | room for XMSGGW + SSH with OTA kept (below) |
+
+  `arduino-cli compile --fqbn esp32:esp32:lolin_s3_mini:PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=default .`
+- XMSGGW's ESP32-S2 synchronous-line driver (`libhdlc/esp32s2`: SPI line tasks, line log) is
+  compiled out on the S3, but XMSGGW still calls it. In the LOKI port the SPI link to the RP2350
+  takes its place (libxmsg's `line_write()` / `on_frame()` seam); the size test used empty stand-ins.
+- `spi_slave_initialize(SPI2_HOST, …)`: MOSI IO11, MISO IO13, SCLK IO12, CS IO10, mode 0,
+  `queue_size = 2`, `SPI_DMA_CH_AUTO`, two 512-byte `MALLOC_CAP_DMA`, word-aligned buffers.
+  `post_setup_cb` sets IO8 (RDY) high, `post_trans_cb` sets it low, both in IRAM. IO7 (REQ): rising
+  edge interrupt wakes the link task. The frame/delivery core `src/link/ndm_link_proto.c` is plain
+  C11 and builds unchanged in the ESP project.
+- **Room: measured 2026-12-16** by test builds for the LOLIN S3 Mini (core 3.3.12, settings above,
+  app slot 1 966 080 bytes). The SSH server is LibSSH-ESP32 5.10.0 (libssh on the core's mbedTLS),
+  built with a complete server path: Ed25519 host key, key exchange, password login, shell channel.
+
+  | Build | Flash | Static RAM |
+  |---|---|---|
+  | Wi-Fi + TCP server (small baseline) | 860 310 B (43.8 %) | 45 820 B |
+  | Same + SSH server | 1 180 174 B (60.0 %) | 47 260 B |
+  | XMSGGW as it is (Wi-Fi, telnet, FTP, libxmsg, COSMOS) | 1 119 027 B (56.9 %) | 87 140 B |
+  | **XMSGGW + SSH server, one image** | **1 430 955 B (72.8 %)** | **88 564 B (27 %)** |
+
+  - SSH costs ≈ 312 KB of flash inside XMSGGW (320 KB alone; ≈ 8 KB is shared) and ≈ 1.4 KB of
+    static RAM.
+  - Left for LOKI's own parts (SPI link, terminal server, RFC 1662/TCP route, FILE/FTP for the SD
+    card, estimated ≈ 0.1 MB): 535 125 bytes. Expected total ≈ 78 % with OTA kept; "Huge APP"
+    (3 MB, no OTA) remains as a fallback.
+  - Not measured yet (needs the module on the bench): RAM per SSH session at run time, key-exchange
+    time, throughput. 2 MB PSRAM as on the S2 mini, more internal RAM (512 KB against 320 KB) and
+    two cores; allow fewer SSH sessions at once than telnet's 8, by measurement.
+  - Licence: libssh is LGPL-2.1. Linking it statically is fine as long as users can rebuild with a
+    changed libssh, which full public source allows; say so in the ESP firmware's README.
+  - The test sketches and build outputs are working files, not in the repository.
+
+## 12. Phases
+
+1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
+2. Terminal server: telnet, menu, `TERM_*`, line ownership.
+3. HDLC TCP route (server and client), `HDLC_*`.
+4. `FILE_*` and FTP `/LOKI` (SD images), with the in-use rule.
+5. Internal XMSG node (XMSGGW's node on the SPI line): `CONNECT <node>` / TAD, FTP `/D100`.
+6. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
+
+## 13. Open points
+
+- Highest reliable SPI clock on the real board.
+- The RetroCore ND-100 emulator's TCP framing: confirm it is exactly HDLCGW's (flags, escape, FCS).
+- Can the internal node also route XMSG between the SPI line and a TCP line (libxmsg routing)?
+- Whether the ESP should only connect out when the ND side has enabled the emulated controller.
+- Mapping of terminal lines and HDLC channels to the emulated controllers in the device layer.
+- CRC in hardware (RP2350 DMA sniffer, `esp_rom_crc32_le`) once both ends work in software.
+- Whether the RP2350 should reset a silent ESP automatically, and after how long.
