@@ -301,6 +301,28 @@ void handle_info(const char *args)
             printf("FAULT     none live (scratch0=0x%08lx) - a frozen core 1 is a HANG, "
                    "not a fault\r\n", (unsigned long)f[0]);
     }
+    /* Task #4: PREVIOUS-boot fault, captured from the watchdog scratch at reset
+     * and kept in RAM (main.c s_boot_panic/s_fault_pc). Unlike the LIVE scratch
+     * above (cleared at boot), this SURVIVES a fault-triggered reboot - so if the
+     * repeated-floppytest race REBOOTS the board (silent, USB drops) instead of
+     * freezing, this line still shows the faulting PC to addr2line. The boot
+     * banner also prints it once, but that scrolls past / is lost across the USB
+     * re-enumeration; querying it from `info` is robust. */
+    {
+        extern const char *ndm_boot_panic_str(void);
+        extern void ndm_boot_fault_detail(uint32_t *pc, uint32_t *cfsr, uint32_t *bfar);
+        const char *why = ndm_boot_panic_str();
+        if (why != NULL)
+        {
+            uint32_t pc = 0, cfsr = 0, bfar = 0;
+            ndm_boot_fault_detail(&pc, &cfsr, &bfar);
+            printf("LASTBOOT  crashed: %s  pc=0x%08lx  cfsr=0x%08lx  bfar=0x%08lx"
+                   "  <-- addr2line this pc\r\n", why,
+                   (unsigned long)pc, (unsigned long)cfsr, (unsigned long)bfar);
+        }
+        else
+            printf("LASTBOOT  clean (no fault on the previous boot)\r\n");
+    }
 #endif
     printf("\r\n");
 }
