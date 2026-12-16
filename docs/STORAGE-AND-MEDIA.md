@@ -312,6 +312,9 @@ is the driver's business (SMD 1024 B/sector; floppy 512 vs 1024 by image size).
 
 ### 4.7 ESP32-over-SPI front-end (future)
 
+The link itself (wires, frames, delivery, the full message table) is drafted in
+[COMPANION-LINK.md](COMPANION-LINK.md); the media messages below are its 0x30 group.
+
 Rides the same SPI mux as terminals/HDLC. Reserve media message types, each a thin
 wrapper over the same `ndm_media` calls: `MSG_MEDIA_LIST{ctrl}`,
 `MSG_MEDIA_STATUS{ctrl}`, `MSG_MEDIA_ATTACH{ctrl,unit,name}`,

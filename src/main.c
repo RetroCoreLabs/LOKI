@@ -90,6 +90,9 @@ void ndm_live_fault_scratch(uint32_t out[4])
 #if NDM_ENABLE_BUSSIM
 #include "nd_busloop.h"
 #endif
+#if NDM_ENABLE_LINK
+#include "ndm_link_spi.h"
+#endif
 
 /*
  * The on-board LED (GPIO25, "User_Led" per the BB48R user manual -
@@ -145,6 +148,13 @@ int main(void)
      * transport. Injected IOX/IDENT cycles drive the REAL device cores with NO
      * pins (docs/TESTING.md (was VIRTUAL-BUS-HARNESS.md)). Pin-free, so safe by default. */
     nd_busloop_start();
+#endif
+
+#if NDM_ENABLE_LINK
+    /* Companion link to the ESP32-S3 (SPI0 + REQ/RDY, GPIO0-7; core 0). STUB:
+     * see docs/COMPANION-LINK.md. Touches no ND bus pin. After the bus loop so
+     * its master-clear listener registration finds the table ready. */
+    ndm_link_start();
 #endif
 
     /* On-board LED: keepalive heartbeat that switches to disk-I/O activity on the

@@ -202,6 +202,15 @@ if(NDM_DMA_VIA_PINS AND NDM_DMA_VIA_MASTER)
 endif()
 # Embed the norskdata-ndfs library (submodule) as an optional module: `ndfs <file>`
 # opens a FAT image as an ND filesystem over the block-IO seam. Requires FAT.
+# Companion link to the ESP32-S3 (SPI0 master + REQ/RDY handshake, GPIO0-7).
+# Default OFF: a STUB - the protocol core is host-tested (test/host/
+# test_link_proto.c), the SPI0 side has never run on hardware and there is no
+# ESP32 firmware yet. docs/COMPANION-LINK.md.
+option(NDM_ENABLE_LINK "Companion link to the ESP32-S3 over SPI0 (STUB, UNVALIDATED)" OFF)
+if(NDM_ENABLE_LINK AND NOT NDM_HAL STREQUAL "card")
+    message(FATAL_ERROR "NDM_ENABLE_LINK=ON needs NDM_HAL=card (the link is wired on the LOKI board)")
+endif()
+
 option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
 if(NDM_ENABLE_NDFS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_NDFS=ON requires NDM_ENABLE_FAT=ON (ndfs rides FatFs)")
@@ -383,6 +392,15 @@ if(NDM_ENABLE_NDFS)
     )
 endif()
 
+if(NDM_ENABLE_LINK)
+    target_sources(ndmodule_core PRIVATE
+        src/link/ndm_link_proto.c        # portable frames/messages/go-back-N (host-tested)
+        src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
+    )
+    target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/link)
+    target_link_libraries(ndmodule_core PUBLIC hardware_spi pico_rand)
+endif()
+
 target_include_directories(ndmodule_core PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
     ${CMAKE_CURRENT_LIST_DIR}/src/app
@@ -407,6 +425,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_DMA_VIA_PINS=$<BOOL:${NDM_DMA_VIA_PINS}>
     NDM_BUS_PIO=$<BOOL:${NDM_BUS_PIO}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
+    NDM_ENABLE_LINK=$<BOOL:${NDM_ENABLE_LINK}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC

@@ -130,6 +130,12 @@ ndm_host_test(host_bus_arbiter_integration test_bus_arbiter_integration.c
 ndm_host_test(host_media_parse test_media_parse.c ${REPO_ROOT}/src/fs/ndm_media_parse.c)
 target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)
 
+# 2d2. Companion link core (RP2350 <-> ESP32-S3 SPI frames, messages, go-back-N
+#      delivery): two end points against each other with corrupted frames and a
+#      reboot in the middle. docs/COMPANION-LINK.md.
+ndm_host_test(host_link_proto test_link_proto.c ${REPO_ROOT}/src/link/ndm_link_proto.c)
+target_include_directories(host_link_proto PRIVATE ${REPO_ROOT}/src/link)
+
 # 2e. SD CSD capacity decode (pure v1/v2 bit-math extracted from sd_spi.c).
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)

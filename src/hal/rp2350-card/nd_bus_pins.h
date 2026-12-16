@@ -308,6 +308,41 @@
 #define NDB_PIN_OE_DAISY_GRANT 46u  /* 0 = INGRANT~ passes to OUTGRANT~, 1 = blocked */
 #define NDB_PIN_OE_DAISY_IDENT 47u  /* 0 = INIDENT~ passes to OUTIDENT~, 1 = blocked */
 
+/* ---- Companion link: ESP32-S3 (LOLIN S3 mini on J4/J5) ----------------- *
+ * NOT an ND bus signal: board-internal, 3.3 V on both ends, no inverters.
+ * SPI0 with the RP2350 as master, plus two handshake lines and the ESP's
+ * reset. Protocol: docs/COMPANION-LINK.md. Driver: src/link/ndm_link_spi.c
+ * (build option NDM_ENABLE_LINK, default OFF).
+ *
+ *   GPIO  net           ESP32-S3   level meaning
+ *   0     INT_BB48R     IO7        REQ: 1 = RP2350 wants a transfer (R21 4.7k to GND)
+ *   1     INT_FROM_ESP  IO8        RDY: 1 = ESP has a slave transaction armed
+ *                                  (through R32 470R, R22 4.7k to GND)
+ *   2     ESP_RESET_n   EN         0 = ESP held in reset. Drive LOW to reset,
+ *                                  RELEASE (input) to run: the Olimex 2.2k
+ *                                  pull-up and the S3 mini's own EN RC take it
+ *                                  high. Never drive it high. (R30 1k in series)
+ *   4     SPI_MISO      IO13       SPI0 RX (through R31 470R)
+ *   5     SPI_CSn       IO10       chip select, driven as a PLAIN GPIO, low for a
+ *                                  whole 512-byte frame (the PL022's own CS would
+ *                                  pulse between bytes in SPI mode 0)
+ *   6     SPI_SCK       IO12       SPI0 SCK
+ *   7     SPI_MOSI      IO11       SPI0 TX
+ *
+ * REQ and RDY rest LOW through the board's pull-downs while either chip is in
+ * reset or booting: "nothing to do", so no transfer starts by accident. The
+ * master clocks a frame ONLY while RDY is 1 (the ESP-IDF slave must have its
+ * transaction queued before the first clock edge).
+ * GPIO0/1 are the module's UART0 pins: stdio UART stays OFF (CMakeLists.txt). */
+#define NDB_LINK_SPI_INDEX      0u  /* SPI0 (spi0 in the pico-sdk)                     */
+#define NDB_PIN_LINK_REQ        0u  /* INT_BB48R    out: 1 = RP2350 wants a transfer   */
+#define NDB_PIN_LINK_RDY        1u  /* INT_FROM_ESP in:  1 = ESP armed / has data      */
+#define NDB_PIN_ESP_RESET_N     2u  /* ESP_RESET_n  0 = ESP in reset; release to run   */
+#define NDB_PIN_LINK_MISO       4u  /* SPI_MISO     SPI0 RX                            */
+#define NDB_PIN_LINK_CSN        5u  /* SPI_CSn      plain GPIO, active low             */
+#define NDB_PIN_LINK_SCK        6u  /* SPI_SCK      SPI0 SCK                           */
+#define NDB_PIN_LINK_MOSI       7u  /* SPI_MOSI     SPI0 TX                            */
+
 /* ---- Convenience masks -------------------------------------------------- */
 #define NDB_DBUS_MASK   (0xFFu << NDB_PIN_DBUS_BASE)   /* GPIO12..19 as a gpio mask */
 
