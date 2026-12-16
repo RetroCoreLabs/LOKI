@@ -19,3 +19,13 @@ compile_commands.json
 *-backups/
 *.kicad_prl
 fp-info-cache
+
+# KiCad autosave (the editor writes it while a board has unsaved changes)
+_autosave-*
+
+# Working files in the rev1 working folder (prints, checks, previews, prompts)
+hardware/kicad/rev1/vector-rev1/*.pdf
+hardware/kicad/rev1/vector-rev1/*.csv
+hardware/kicad/rev1/vector-rev1/*.png
+hardware/kicad/rev1/vector-rev1/PROMPT-*.md
+hardware/kicad/rev1/vector-rev1/schematic-views/
