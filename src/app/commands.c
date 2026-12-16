@@ -41,6 +41,9 @@ static uint32_t sram_heap_free(void)
 #include "timekeep.h"
 #include "buildinfo.h"
 #include "ndm_led.h"          /* `led` command: on-board LED mode machine */
+#if NDM_ENABLE_HWTEST
+#include "hwtest.h"           /* `hwtest`: bench test of a new LOKI board */
+#endif
 
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
@@ -100,6 +103,9 @@ static const command ROOT_COMMANDS[] = {
     { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard, true },
 #endif
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
+#if NDM_ENABLE_HWTEST
+    { "hwtest", "bench test of a new LOKI board: hwtest help",  handle_hwtest, true },
+#endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };
 

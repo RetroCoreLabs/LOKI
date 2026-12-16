@@ -170,6 +170,22 @@ front and back with every part, track and net.
 Gerbers, placement file and BOM for JLCPCB:
 [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/).
 
+### Testing a new board (`hwtest`)
+
+Power a new board up step by step with the [power-up checklist](docs/BRINGUP-REV1.md) first. Then,
+**on the bench only** (never in a running ND), test the logic from the USB console with the default
+firmware:
+
+```
+advanced on        hwtest is an advanced command
+hwtest bench       allow the tests that drive the board (once per boot)
+hwtest all         BD loopback (all 24 bits, latches and drivers) + control lines: PASS/FAIL
+hwtest help        the single tests: pins, watch, loop, ctl, bd, assert, int, daisy, esp
+```
+
+Put 1 kΩ to 5 V on J1 A20 (BAPR) for `hwtest loop`, and on A18, A19, A20 and C18 for `hwtest ctl`.
+Failures are reported per bit or line with the J1 pin to look at.
+
 ## About the ND-100 bus
 
 The ND-100 bus is asynchronous: a cycle must finish within **8 µs** (the bus controller's
@@ -192,6 +208,7 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 | [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |
 | [Console reference](docs/CONSOLE-REFERENCE.md) | every console command |
 | [Testing](docs/TESTING.md) | host tests, bus harness, hardware tests, driving the board |
+| [First-board bring-up](docs/BRINGUP-REV1.md) | power-up checklist for a new board and the `hwtest` bench tests |
 | [Tang rig](docs/TANG-RIG.md) | the Tang Nano 20K bring-up rig |
 | [Facts and sources](docs/FACTS-AND-SOURCES.md) | checked facts with their proof, the bench, where outside sources live |
 | [KiCad projects](hardware/kicad/README.md) | how the KiCad folders are laid out |

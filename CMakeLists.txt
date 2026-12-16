@@ -211,6 +211,15 @@ if(NDM_ENABLE_LINK AND NOT NDM_HAL STREQUAL "card")
     message(FATAL_ERROR "NDM_ENABLE_LINK=ON needs NDM_HAL=card (the link is wired on the LOKI board)")
 endif()
 
+# Bench test of a new LOKI board: console `hwtest` (advanced). Drives the
+# latches, BD drivers and control lines only when a test runs, so it may only
+# be built when no real-pins bus back end owns those pins.
+option(NDM_ENABLE_HWTEST "Console 'hwtest': bench test of a new LOKI board" ON)
+if(NDM_ENABLE_HWTEST AND (NDM_ENABLE_BUSGPIO OR NDM_BUS_PIO OR NOT NDM_HAL STREQUAL "card"))
+    message(STATUS "NDModulE: hwtest left out (a real-pins bus back end owns the pins, or not the card HAL)")
+    set(NDM_ENABLE_HWTEST OFF)
+endif()
+
 option(NDM_ENABLE_NDFS "Embed norskdata-ndfs: 'ndfs <file>' to inspect/manage ND images" ON)
 if(NDM_ENABLE_NDFS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_NDFS=ON requires NDM_ENABLE_FAT=ON (ndfs rides FatFs)")
@@ -392,6 +401,10 @@ if(NDM_ENABLE_NDFS)
     )
 endif()
 
+if(NDM_ENABLE_HWTEST)
+    target_sources(ndmodule_core PRIVATE src/app/hwtest.c)   # bench board test (`hwtest`)
+endif()
+
 if(NDM_ENABLE_LINK)
     target_sources(ndmodule_core PRIVATE
         src/link/ndm_link_proto.c        # portable frames/messages/go-back-N (host-tested)
@@ -426,6 +439,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_BUS_PIO=$<BOOL:${NDM_BUS_PIO}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
     NDM_ENABLE_LINK=$<BOOL:${NDM_ENABLE_LINK}>
+    NDM_ENABLE_HWTEST=$<BOOL:${NDM_ENABLE_HWTEST}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC
