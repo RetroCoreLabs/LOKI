@@ -69,6 +69,30 @@ Contract (unchanged in meaning):
   and prove agreement for BOTH values. RTL is hardware truth; where RTL and C differ, the
   RTL wins and the C core is corrected.
 
+### RTL split the strap into TWO knobs (contract note for the equivalence gate)
+
+The boot hang was root-caused to exactly this axis: the mass-storage microcode writes the
+word counter **once**, but a 15 MHz card needs **two** writes (HI then LO), so it loaded a
+zero count → zero-length boot → hang. The single-write (ECC) card loads the full 1024 and
+boots. That is why the default is now no-flip-flop in BOTH C and Verilog.
+
+While reconciling this, the RTL (`ND_SMD.v`) grew a **second** knob, so it now has two:
+- `HAS_WC_FLIPFLOP` — governs the **core address** (`+1`) load/read AND the card-id
+  discriminator bit (seek-condition b12, ECC-pattern b14).
+- `HAS_WCNT_FLIPFLOP` — governs the **word counter** (`+7`) load/read. Default
+  `= HAS_WC_FLIPFLOP`, overridable only via `-DND120_SMD_WCNT_SINGLE` (`ND120_CORE`'s
+  `SMD_WCNT_FLIPFLOP`).
+
+The C core (`nd_smd`) has a **single** `has_flipflops` covering both registers. So:
+- **Shipping / default configs stay aligned** — both RTL knobs default to the same value,
+  which equals the C `has_flipflops` (0 = ECC).
+- The RTL can represent a **hybrid** the C core cannot (core-address flip-flop ON, word-counter
+  single-write). Per the Verilog author this hybrid is an **experiment only, never shipped** —
+  the PROM microcode listing showed the boot device is simply a single-access card.
+- **Equivalence-gate rule:** drive the two RTL knobs **equal** to each other and to the C
+  `has_flipflops`. Do NOT gate the hybrid against C — it has no C counterpart by design. If we
+  ever decide the hybrid is real, the C core must grow a second field to match.
+
 **Booting the SMD image needs no edit now** — a plain build defaults to the single-write
 card. `ND120_CORE.v` exposes a top-level `SMD_HAS_FLIPFLOP` (default 0, `-DND120_SMD_15MHZ`
 → 1) that it passes to the instance. NB: the C firmware side (`src/bus/nd_devices.c`) still
