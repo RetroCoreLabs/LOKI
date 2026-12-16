@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="490" viewBox="0 0 960 490" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <!-- Source for nddevicecore-layers.png (README). One portable C core, three places it runs. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c3aed"/><stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="sim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0e7490"/><stop offset="1" stop-color="#155e75"/>
+    </linearGradient>
+    <linearGradient id="rig" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b45309"/><stop offset="1" stop-color="#92400e"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#047857"/><stop offset="1" stop-color="#065f46"/>
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <marker id="ar" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#cbd5e1"/>
+    </marker>
+  </defs>
+  <rect width="960" height="490" rx="18" fill="url(#bg)"/>
+
+  <!-- the portable core -->
+  <rect x="230" y="30" width="500" height="130" rx="14" fill="url(#core)" filter="url(#sh)"/>
+  <text x="480" y="70" text-anchor="middle" fill="#fff" font-size="26" font-weight="700">NDDeviceCore</text>
+  <text x="480" y="94" text-anchor="middle" fill="#e0e7ff" font-size="14">lib/NDDeviceCore · its own repo · portable C99</text>
+  <text x="480" y="120" text-anchor="middle" fill="#fff" font-size="15" font-family="Consolas, monospace">nd_tape400.c · nd_floppy_dma.c · nd_smd.c</text>
+  <text x="480" y="144" text-anchor="middle" fill="#c4b5fd" font-size="13" font-style="italic">no pico-sdk · no FreeRTOS · no stdio</text>
+
+  <!-- arrows -->
+  <path d="M400,160 C330,200 190,220 170,282" fill="none" stroke="#cbd5e1" stroke-width="2.5" marker-end="url(#ar)"/>
+  <line x1="480" y1="160" x2="480" y2="282" stroke="#cbd5e1" stroke-width="2.5" marker-end="url(#ar)"/>
+  <path d="M560,160 C630,200 770,220 790,282" fill="none" stroke="#cbd5e1" stroke-width="2.5" marker-end="url(#ar)"/>
+
+  <!-- the seam -->
+  <line x1="60" y1="210" x2="900" y2="210" stroke="#a78bfa" stroke-width="2" stroke-dasharray="10 7"/>
+  <rect x="380" y="196" width="200" height="28" rx="14" fill="#0f172a" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="480" y="215" text-anchor="middle" fill="#ddd6fe" font-size="14" font-weight="600">the bus HAL seam</text>
+
+  <!-- three targets -->
+  <g filter="url(#sh)">
+    <rect x="40" y="290" width="260" height="165" rx="12" fill="url(#sim)"/>
+    <rect x="350" y="290" width="260" height="165" rx="12" fill="url(#rig)"/>
+    <rect x="660" y="290" width="260" height="165" rx="12" fill="url(#card)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle">
+    <text x="170" y="328" font-size="20" font-weight="700">nd-120 simulation</text>
+    <text x="480" y="328" font-size="20" font-weight="700">rig HAL (Tang)</text>
+    <text x="790" y="328" font-size="20" font-weight="700">card HAL (this board)</text>
+  </g>
+  <g fill="#f1f5f9" text-anchor="middle" font-size="15">
+    <text x="170" y="372" font-family="Consolas, monospace">ND_BUS_SLAVE</text>
+    <text x="170" y="398" font-family="Consolas, monospace">ND_DMA_MASTER</text>
+    <text x="170" y="424">real CPU + RAM (Verilator)</text>
+    <text x="480" y="372">direct pins</text>
+    <text x="480" y="398">3.3 V, no latches</text>
+    <text x="480" y="424">Tang Nano 20K</text>
+    <text x="790" y="372">PIO + 74LVC574 latches</text>
+    <text x="790" y="398">+ 5 V bus drivers</text>
+    <text x="790" y="424">real ND-100 backplane</text>
+  </g>
+</svg>

@@ -31,18 +31,9 @@ keeps the media as image files on a microSD card.
 The device logic is written **once**, in portable C, and proven against the real ND-120 CPU (in
 Verilog, in simulation) *before* it touches hardware:
 
-```
-        NDDeviceCore  (lib/NDDeviceCore, its own repo)
-        nd_tape400.c · nd_floppy_dma.c · nd_smd.c
-        no pico-sdk, no FreeRTOS, no stdio
-   ──────────────── the bus HAL seam ────────────────
-   ┌──────────────┬────────────────────┬────────────────────┐
-   ▼              ▼                    ▼
- nd-120 sim    rig HAL (Tang)      card HAL (this board)
- ND_BUS_SLAVE  direct pins,        PIO + 74LVC574 latches
- ND_DMA_MASTER 3.3V, no latches    + 5V bus drivers
- real CPU+RAM  Tang Nano 20K       real ND-100 backplane
-```
+<p align="center">
+  <img alt="NDDeviceCore: one portable C core above the bus HAL seam, running in the nd-120 simulation, on the Tang rig and on this card" src="assets/nddevicecore-layers.png" width="820">
+</p>
 
 The C core sits **above** the bus plumbing, where a real ND card's logic sits above its bus driver
 chips and handshake PAL — a Z80 on a real 3106 doesn't wiggle BAPR either. That is what lets the
