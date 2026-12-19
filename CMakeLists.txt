@@ -225,6 +225,27 @@ if(NDM_ENABLE_NDFS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_NDFS=ON requires NDM_ENABLE_FAT=ON (ndfs rides FatFs)")
 endif()
 
+# Memory card: the NDDeviceCore nd_memcard core (ND ECC, ECCR at IOX 100115)
+# with its words in PSRAM (1M words = 2 MB of ND memory; 16 data + 6 check
+# bits per word, kept as 3 bytes = 3 MB of PSRAM). Default OFF. The core and
+# its storage are built and registered; the bus side that answers real memory
+# cycles (BMEM~, BDAP~, BDRY~) is NOT written yet - nd_bus_slave still ignores
+# memory cycles. Console `memcard` runs the self-test on the board.
+option(NDM_ENABLE_MEMCARD "ND memory card core with 2 MB of ND memory in PSRAM (bus side not done)" OFF)
+set(NDM_MEMCARD_LL_UNITS 0200 CACHE STRING "memory card lower limit, octal units of 16K words (0200 = 2M words = 4 MB)")
+if(NDM_ENABLE_MEMCARD AND NOT NDM_ENABLE_BUSSIM)
+    message(FATAL_ERROR "NDM_ENABLE_MEMCARD=ON requires NDM_ENABLE_BUSSIM=ON (the device registry lives there)")
+endif()
+
+# Run the whole firmware from SRAM: the boot copies every function and constant
+# from flash into SRAM before main(), so nothing is ever fetched from flash while
+# running. Why: flash and PSRAM share the one QSPI memory bus (QMI), so a flash
+# fetch on either core can hold up a PSRAM access that a memory-card cycle is
+# waiting for. Costs SRAM: code + constants (about 240 KB) join the data.
+# `tools/check_ram_image.py` proves an image built this way has no code left in
+# flash and reports the SRAM margin.
+option(NDM_RUN_FROM_RAM "Copy the whole firmware into SRAM at boot (no flash fetches while running)" OFF)
+
 if(NDM_ENABLE_DOS AND NOT NDM_ENABLE_FAT)
     message(FATAL_ERROR "NDM_ENABLE_DOS=ON requires NDM_ENABLE_FAT=ON (dos IS the FAT shell)")
 endif()
@@ -405,6 +426,12 @@ if(NDM_ENABLE_HWTEST)
     target_sources(ndmodule_core PRIVATE src/app/hwtest.c)   # bench board test (`hwtest`)
 endif()
 
+if(NDM_ENABLE_MEMCARD)
+    target_sources(ndmodule_core PRIVATE
+        src/bus/nd_memcard_psram.c       # the card's words in PSRAM + `memcard` self-test
+    )
+endif()
+
 if(NDM_ENABLE_LINK)
     target_sources(ndmodule_core PRIVATE
         src/link/ndm_link_proto.c        # portable frames/messages/go-back-N (host-tested)
@@ -440,6 +467,9 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
     NDM_ENABLE_LINK=$<BOOL:${NDM_ENABLE_LINK}>
     NDM_ENABLE_HWTEST=$<BOOL:${NDM_ENABLE_HWTEST}>
+    NDM_ENABLE_MEMCARD=$<BOOL:${NDM_ENABLE_MEMCARD}>
+    NDM_MEMCARD_LL_UNITS=${NDM_MEMCARD_LL_UNITS}
+    NDM_RUN_FROM_RAM=$<BOOL:${NDM_RUN_FROM_RAM}>
 )
 
 target_link_libraries(ndmodule_core PUBLIC
@@ -488,5 +518,22 @@ target_compile_definitions(ndmodule PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=100
 # feed - without this override it stays 0 and any __in_psram/__uninitialised_psram
 # data (e.g. the debug-log ring) fails to link ("region PSRAM overflowed").
 pico_override_psram_size(ndmodule 8388608)   # 8 * 1024 * 1024
+
+if(NDM_RUN_FROM_RAM)
+    # pico-sdk's copy_to_ram binary type: the image stays in flash, the boot
+    # copies it into SRAM and runs it there (memmap_copy_to_ram.ld).
+    pico_set_binary_type(ndmodule copy_to_ram)
+    message(STATUS "NDModulE: whole firmware runs from SRAM (copy_to_ram)")
+    # Every link is checked: no firmware code left in flash, the drivers linked
+    # in SRAM, and the SRAM margin. A failing check fails the build.
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    get_filename_component(NDM_TOOLCHAIN_BIN ${CMAKE_C_COMPILER} DIRECTORY)
+    add_custom_command(TARGET ndmodule POST_BUILD
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/tools/check_ram_image.py
+                $<TARGET_FILE:ndmodule> --tools ${NDM_TOOLCHAIN_BIN}
+        COMMENT "Checking that the image runs from SRAM (tools/check_ram_image.py)"
+        VERBATIM
+    )
+endif()
 
 pico_add_extra_outputs(ndmodule)

@@ -510,6 +510,57 @@ recordings. A figure that differs from the tables goes into "What the models ass
 points" of `docs/PIO-BUS-ENGINE.md`, and into the model in `test_pio_bus.c`, so that the
 simulation is run again with the real figure.
 
+## 7.9 The memory card test build: every driver running from SRAM
+
+LOKI as an ND memory card keeps the ND words in the module's PSRAM. Flash and PSRAM share the one
+QSPI memory bus, so a flash fetch on either core can hold up a PSRAM access that a memory cycle is
+waiting for. The test build therefore runs the whole firmware from SRAM, with the memory card,
+floppy, SMD and terminal drivers all built in.
+
+**Build** (a separate build folder; nothing else changes, both options are off by default):
+
+```powershell
+cmake -S . -B build-ram -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNDM_ENABLE_MEMCARD=ON -DNDM_RUN_FROM_RAM=ON
+& "$env:USERPROFILE/.pico-sdk/ninja/v1.13.2/ninja.exe" -C build-ram
+```
+
+- `NDM_ENABLE_MEMCARD` builds the NDDeviceCore memory-card core (`nd_memcard`: ND ECC, ECCR at IOX
+  100115) with 1M words (2 MB of ND memory) in PSRAM, kept as 3 bytes a word (3 MB), at lower limit
+  `NDM_MEMCARD_LL_UNITS` (default 0200 = 2M words). It registers the card for its ECCR write and
+  adds the console command `memcard` (advanced).
+- `NDM_RUN_FROM_RAM` uses pico-sdk's `copy_to_ram` binary type: the boot copies the image into
+  SRAM and nothing is fetched from flash while running.
+
+**Check at every link.** With `NDM_RUN_FROM_RAM` the build runs `tools/check_ram_image.py` on the
+image and fails if it does not pass. It checks that:
+- no firmware function is in flash; only `.flashtext` (the boot entry, the copy loop, the default
+  "unhandled interrupt" stubs) may be there, at most 1 KB;
+- the memory card, floppy, SMD, terminal and bus-loop code is linked and in SRAM;
+- main SRAM (512 KB) keeps at least 16 KB free, and PSRAM fits.
+
+The script runs on any ELF: `python tools/check_ram_image.py build-ram/ndmodule.elf`. A normal
+flash build fails it (code in flash, the memory card missing), which is how the check was shown
+to fail.
+
+Measured on the first build (host tools only, no board): 446,408 of 524,288 bytes of main SRAM used
+(76 KB free), 492 bytes left in flash, 7.375 MB of the 8 MB PSRAM used.
+
+**On the board:** `advanced on`, then `memcard` for the status and `memcard test` for the self-test.
+The self-test wipes the card's memory. It:
+- writes and reads back all 1M words through the real core;
+- runs the ECC checks on PSRAM words: the SINTRAN probe, the never-written pattern, and each of the
+  22 single stored-bit faults;
+- times one core read and write at 200,000 random addresses with the cycle counter, and reports the
+  average and the worst case against the ND bus time-out of 8 us;
+- says whether its own code runs from SRAM.
+
+It ends with `TB_RESULT: PASS` or `TB_RESULT: FAIL`. **Not yet run on a board.**
+
+**Not done:** the bus side. `nd_bus_slave` still ignores memory cycles (BMEM~), so the card answers
+no real ND memory cycle yet, and the core has no RTL-equivalence gate in nd-120 yet. The core's
+host test is NDDeviceCore `test_memcard` (122 checks, the same expected values as the Verilog
+card's testbench).
+
 ## 2. Bus harness
 
 *(Was `docs/firmware/02-bus-harness.md`.)*

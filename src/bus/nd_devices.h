@@ -27,6 +27,13 @@ extern "C" {
 /** Construct + register the enabled device cores. Call once at boot. */
 void nd_devices_init(void);
 
+/**
+ * The memory card instance (NDM_ENABLE_MEMCARD), or NULL when the card is not
+ * built. Used by the `memcard` console command and, later, the bus side.
+ */
+struct nd_memcard;
+struct nd_memcard *nd_devices_memcard(void);
+
 /** Route one decoded cycle to the claiming device, filling the response. */
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r);
 

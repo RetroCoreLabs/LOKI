@@ -44,6 +44,9 @@ static uint32_t sram_heap_free(void)
 #if NDM_ENABLE_HWTEST
 #include "hwtest.h"           /* `hwtest`: bench test of a new LOKI board */
 #endif
+#if NDM_ENABLE_MEMCARD
+#include "nd_memcard_psram.h" /* `memcard`: memory card status + self-test */
+#endif
 
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
@@ -105,6 +108,9 @@ static const command ROOT_COMMANDS[] = {
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
 #if NDM_ENABLE_HWTEST
     { "hwtest", "bench test of a new LOKI board: hwtest help",  handle_hwtest, true },
+#endif
+#if NDM_ENABLE_MEMCARD
+    { "memcard", "memory card status; memcard test = self-test (wipes it)", handle_memcard, true },
 #endif
     { "reset", "reboot into BOOTSEL (USB mass storage)",         handle_reset },
 };

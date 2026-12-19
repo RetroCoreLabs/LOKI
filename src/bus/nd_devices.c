@@ -51,8 +51,16 @@
 #endif
 #endif
 
+#if NDM_ENABLE_MEMCARD
+#include "nd_memcard.h"
+#include "nd_memcard_psram.h"    /* the card's words in PSRAM */
+#endif
+
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
+/* The memory card's only IOX cycle is the ECCR write; the logger has no
+ * memory class, so it is tagged as a plain bus event. */
+#define MEMCARD_DEVCLASS NDM_DEV_BUS
 #define LP_DEVCLASS      NDM_DEV_LINEPRINTER
 #define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
 #define SMD_DEVCLASS     NDM_DEV_SMD
@@ -62,6 +70,7 @@
 #define FLOPPY_DEVCLASS  1u
 #define SMD_DEVCLASS     2u
 #define TERM_DEVCLASS    4u
+#define MEMCARD_DEVCLASS 0u
 #endif
 
 #define ND_MAX_DEVICES 8
@@ -235,6 +244,23 @@ static nd_smd           g_smd;
 
 #endif /* NDM_ENABLE_FAT */
 
+/* ====================================================================== *
+ *  Memory card (NDM_ENABLE_MEMCARD): 1M words in PSRAM, ECCR at 100115   *
+ * ====================================================================== */
+#if NDM_ENABLE_MEMCARD
+static nd_memcard g_memcard;
+
+nd_memcard *nd_devices_memcard(void)
+{
+    return &g_memcard;
+}
+#else
+struct nd_memcard *nd_devices_memcard(void)
+{
+    return NULL;   /* the card is not built in */
+}
+#endif
+
 /* --- corruption guard implementation (see the state block up top) ------- */
 
 /* Snapshot the invariants. Call AFTER all devices are registered. */
@@ -401,6 +427,22 @@ void nd_devices_init(void)
     {
         g_devs[g_dev_count].dev      = nd_smd_device(&g_smd);
         g_devs[g_dev_count].dev_type = SMD_DEVCLASS;
+        g_devs[g_dev_count].unit     = 0;
+        g_dev_count++;
+    }
+#endif
+
+#if NDM_ENABLE_MEMCARD
+    /* Memory card: 64 units of 16K words (1M words) at LL NDM_MEMCARD_LL_UNITS.
+     * Registered for its one IOX cycle, the ECCR write at 100115; memory
+     * cycles do not go through this table (and are not wired yet). */
+    nd_memcard_init(&g_memcard, &g_hal, NULL, nd_memcard_psram_store(),
+                    (uint16_t)(NDM_MEMCARD_LL_UNITS),
+                    (uint16_t)(NDM_MEMCARD_WORDS / ND_MEMCARD_UNIT_WORDS));
+    if (g_dev_count < ND_MAX_DEVICES)
+    {
+        g_devs[g_dev_count].dev      = &g_memcard.base;
+        g_devs[g_dev_count].dev_type = MEMCARD_DEVCLASS;
         g_devs[g_dev_count].unit     = 0;
         g_dev_count++;
     }
