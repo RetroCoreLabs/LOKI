@@ -12,7 +12,7 @@ USB console); the ESP never sees the bus and the RP2350 never sees TCP.
 
 | ESP32 job | Network side | Over the link to the RP2350 |
 |---|---|---|
-| **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `TERM_*`: plain bytes to and from an emulated terminal line |
+| **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
 | **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
 | **HDLC line, internal XMSG node** | the ESP runs libxmsg (LAPB + XMSG node, as XMSGGW does); users `CONNECT <node>` from the same menu to a TAD session in SINTRAN | the same `HDLC_*` frames: to SINTRAN it is a cable to another XMSG machine |
 | **FTP** | port 21: SINTRAN files over XMSG/COSMOS (internal node route), and LOKI's SD card (disk images, config) | `FILE_*` for the SD card; SINTRAN files travel as ordinary HDLC frames |
@@ -166,18 +166,50 @@ Error codes (`ERROR` message and the `status` byte of every `*_RESULT`): 0 ok, 1
 
 `ctrl` = `ndm_ctrl` in `src/fs/ndm_media.h`: 0 floppy, 1 smd, 2 scsi, 3 wd.
 
-### 6.3 Terminal lines (§7)
+### 6.3 Character ports (§7) - implemented, host-tested
+
+Every emulated character controller (terminal lines, line printer, paper tape reader and punch,
+later any other serial controller) offers one or more **ports**. The RP2350 numbers them 1..N at
+start-up from its port table; the ESP never sees controller internals. It lists the ports, opens
+one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
+`test/host/test_link_char.c`.
 
 | Type | Name | Dir | Data |
 |---|---|---|---|
-| 0x44 | `TERM_LIST` | ESP → RP | – → one `TERM_LINE` per line, then `TERM_RESULT` |
-| 0x45 | `TERM_LINE` | RP → ESP | u8 line, u8 state (0 free, 1 ESP session, 2 USB console, 3 not available), u16 IOX base address, name (e.g. "TERM 1") |
-| 0x40 | `TERM_OPEN` | ESP → RP | u8 line → `TERM_RESULT` (0 ok, 5 in use, 6 not found) |
-| 0x41 | `TERM_CLOSE` | both | u8 line, u8 reason (0 client gone, 1 taken by the USB console, 2 line removed) |
-| 0x42 | `TERM_DATA` | both | u8 line, bytes (ESP → RP: typed by the user; RP → ESP: output of the ND) |
-| 0x43 | `TERM_CREDIT` | both | u8 line, u16 bytes: how many more `TERM_DATA` bytes the sender of the credit will take. 256 each way implied at a successful `TERM_OPEN` |
-| 0x46 | `TERM_BREAK` | ESP → RP | u8 line (telnet BREAK) |
-| 0x4F | `TERM_RESULT` | RP → ESP | u8 status, u8 line or count |
+| 0x44 | `CHAR_LIST` | ESP → RP | – → one `CHAR_PORT` per port (same `TAG`), then `CHAR_RESULT` (status, count) |
+| 0x45 | `CHAR_PORT` | RP → ESP | u8 port, u8 class, u8 unit, u8 line, u8 state, u8 caps, u16 IOX base, name (e.g. "TERM 1") |
+| 0x40 | `CHAR_OPEN` | ESP → RP | u8 port, u8 flags (bit 0: take it from the USB console) → `CHAR_RESULT` (status, port): 0 ok, 5 in use, 6 not found, 2 bad data |
+| 0x41 | `CHAR_CLOSE` | both | u8 port, u8 reason (0 client gone, 1 taken by the USB console, 2 port removed) |
+| 0x42 | `CHAR_DATA` | both | u8 port, bytes (ESP → RP: typed by the user / tape input; RP → ESP: output of the ND) |
+| 0x43 | `CHAR_CREDIT` | both | u8 port, u16 bytes: how many more `CHAR_DATA` bytes the sender of the credit will take |
+| 0x46 | `CHAR_BREAK` | ESP → RP | u8 port (telnet BREAK); passed on only to a port with the BREAK capability |
+| 0x4F | `CHAR_RESULT` | RP → ESP | u8 status, u8 port (OPEN) or count (LIST) |
+
+- **class**: 1 terminal line, 2 line printer, 3 paper tape, 4 other serial. **caps** bits: 0 input
+  (ESP → ND), 1 output (ND → ESP), 2 BREAK. **state**: 0 free, 1 an ESP session, 2 the USB
+  console, 3 not available.
+- **Routing.** The port number is the whole address. The port table entry holds the controller's
+  callbacks (`ndm_char_ops`: take a received byte, give bytes the ND sent, owner changed, BREAK)
+  and the line within that controller, so one controller with several lines has several ports.
+- **Owner.** One owner per port. A free port opens; a port the USB console has opens only with
+  the takeover flag; a port another ESP session has answers "in use". When the USB console takes
+  a port from an ESP session, the RP2350 sends `CHAR_CLOSE` reason 1. Bytes that cross a
+  `CHAR_CLOSE` on the wire are dropped and counted.
+- **Credit**, per port and per direction. 256 bytes each way are granted by a successful open.
+  The RP2350 keeps received bytes in a 256-byte buffer per port and gives credit back as the
+  controller takes them (in batches of 64, or at once when its buffer is empty), so a correct ESP
+  can never overflow it; bytes past the credit are dropped and counted. The ND's output is taken
+  from the controller only as far as the ESP's credit reaches, so a slow network client holds the
+  ND's transmitter back instead of losing output.
+- **Order in a frame** (RP2350): replies first, then a `CHAR_LIST` answer (continued over several
+  frames when it does not fit), then closes and credits, then data, round robin over the ports so
+  one busy port cannot starve the others.
+- **ESP reboot** (new peer session): every port an ESP session had becomes free, the controllers
+  are told, pending replies are dropped. Handle the new session before the data in the same frame.
+- Not done yet: the controllers' side. The terminal backend (`src/bus/nd_terminal_backend.c`)
+  still has one shared output ring that only the USB console drains; it needs a per-line output
+  buffer and a full transmitter (busy) when the ESP has no credit, and the port table has to be
+  filled from the configured controllers. The SPI driver does not call `ndm_char_*` yet.
 
 ### 6.4 HDLC (§8)
 
@@ -205,23 +237,50 @@ Error codes (`ERROR` message and the `status` byte of every `*_RESULT`): 0 ok, 1
 | 0x79 | `FILE_RENAME` | ESP → RP | u8 length of the old path, old path, new path → `FILE_RESULT` |
 | 0x7F | `FILE_RESULT` | RP → ESP | u8 status, u8 count |
 
-Reserved: 0x60–0x6F LOKI console over the network, 0xE0–0xFF experiments (never in a release).
+### 6.6 Block devices (design, not implemented)
+
+For a disc or tape controller whose medium lives on the network side (an image on a server
+reached by the ESP) instead of LOKI's SD card. Same shape as the character group: the RP2350
+numbers its **block units** (controller + unit), the ESP lists them and attaches a medium; after
+that, the **controller asks** and the ESP answers. Reads and writes are in 512-byte sectors, with
+an offset in sectors, and a request is split into pieces of at most 480 bytes of data.
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x80 | `BLK_LIST` | ESP → RP | – → `BLK_UNIT` per unit, then `BLK_RESULT` |
+| 0x81 | `BLK_UNIT` | RP → ESP | u8 unit, u8 class (1 floppy, 2 SMD, 3 SCSI, 4 Winchester, 5 tape), u8 ctrl unit, u8 drive, u8 state, u32 sectors, name |
+| 0x82 | `BLK_ATTACH` | ESP → RP | u8 unit, u8 flags (bit 0 read-only), u32 sectors, name → `BLK_RESULT` |
+| 0x83 | `BLK_DETACH` | both | u8 unit |
+| 0x84 | `BLK_READ` | RP → ESP | u8 unit, u32 sector, u16 count → `BLK_DATA` pieces, then `BLK_RESULT` (same `TAG`) |
+| 0x85 | `BLK_DATA` | both | u8 unit, u32 byte offset within the request, bytes |
+| 0x86 | `BLK_WRITE` | RP → ESP | u8 unit, u32 sector, u16 count; followed by `BLK_DATA` pieces with the same `TAG` → `BLK_RESULT` once written |
+| 0x8F | `BLK_RESULT` | both | u8 status, u8 unit |
+
+- The `TAG` ties every piece and the result to one request; several requests may be outstanding.
+- The controller emulation sees the same "start a transfer, poll until done" seam it has today for
+  the SD card, so a disc on the network is a different storage backend, not a different
+  controller. While a request is outstanding the controller stays busy, as it does for a slow SD
+  card.
+- To check before building: the longest time each ND driver lets a transfer take before it
+  reports an error, against a round trip over Wi-Fi (NOT MEASURED).
+
+Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 
 ## 7. Terminal server
 
 - The ESP listens for telnet on port 23 (later also SSH). After login it shows the gateway console
   (users and PBKDF2 passwords as in XMSGGW) with, among others:
-  - `TERMINALS`: the list from `TERM_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
-  - `CONNECT-TERM <n>`: `TERM_OPEN`; on success raw bytes flow until the user's escape key or a
-    disconnect, then `TERM_CLOSE`;
+  - `TERMINALS`: the list from `CHAR_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
+  - `CONNECT-TERM <n>`: `CHAR_OPEN`; on success raw bytes flow until the user's escape key or a
+    disconnect, then `CHAR_CLOSE`;
   - `CONNECT <node>`: XMSG TAD session (internal node route, §8).
   Optionally one TCP port per line (2300 + n) straight onto a line, without the menu.
 - **The RP2350 owns the lines.** The USB console's `connect` uses the same lines, so the RP2350
-  answers `TERM_OPEN` with "in use" when a line is taken, and sends `TERM_CLOSE` (reason 1) if the
+  answers `CHAR_OPEN` with "in use" when a line is taken, and sends `CHAR_CLOSE` (reason 1) if the
   USB console is allowed to take a line over.
 - Telnet is handled on the ESP only: option negotiation (WILL ECHO, WILL SGA, BINARY), CR/NUL,
   IAC escapes removed. The RP2350 sees plain bytes. Flow control: the ESP stops reading a client's
-  socket when it has no `TERM_CREDIT` left, so TCP holds a fast typist back, not a dropped byte.
+  socket when it has no `CHAR_CREDIT` left, so TCP holds a fast typist back, not a dropped byte.
 - Master clear: sessions stay connected; the ESP prints `*** ND master clear ***` to each.
 
 ## 8. HDLC
@@ -330,7 +389,7 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
 ## 12. Phases
 
 1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
-2. Terminal server: telnet, menu, `TERM_*`, line ownership.
+2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
 4. `FILE_*` and FTP `/LOKI` (SD images), with the in-use rule.
 5. Internal XMSG node (XMSGGW's node on the SPI line): `CONNECT <node>` / TAD, FTP `/D100`.

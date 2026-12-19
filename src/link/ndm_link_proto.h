@@ -73,6 +73,9 @@ typedef enum
     NDM_LINK_MSG_MEDIA_ATTACH     = 0x34,
     NDM_LINK_MSG_MEDIA_EJECT      = 0x35,
     NDM_LINK_MSG_MEDIA_RESULT     = 0x3F,
+    /* 0x40-0x4F: the CHAR_* group in ndm_link_char.h uses these numbers for
+     * every character port. TERM_LINE (0x45) now has the CHAR_PORT layout
+     * (docs/COMPANION-LINK.md 6.3); the TERM_ names are the earlier draft. */
     NDM_LINK_MSG_TERM_OPEN        = 0x40,
     NDM_LINK_MSG_TERM_CLOSE       = 0x41,
     NDM_LINK_MSG_TERM_DATA        = 0x42,

@@ -136,6 +136,13 @@ target_include_directories(host_media_parse PRIVATE ${REPO_ROOT}/src/fs)
 ndm_host_test(host_link_proto test_link_proto.c ${REPO_ROOT}/src/link/ndm_link_proto.c)
 target_include_directories(host_link_proto PRIVATE ${REPO_ROOT}/src/link)
 
+# 2d3. Companion link character ports (CHAR_* messages: list, open, data with
+#      per-port credit, console takeover, ESP reboot), and end to end over the
+#      real delivery layer with corrupted frames. docs/COMPANION-LINK.md 6.3.
+ndm_host_test(host_link_char test_link_char.c
+    ${REPO_ROOT}/src/link/ndm_link_char.c ${REPO_ROOT}/src/link/ndm_link_proto.c)
+target_include_directories(host_link_char PRIVATE ${REPO_ROOT}/src/link)
+
 # 2e. SD CSD capacity decode (pure v1/v2 bit-math extracted from sd_spi.c).
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)
