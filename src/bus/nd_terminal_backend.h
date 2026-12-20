@@ -22,8 +22,8 @@
 ** MULTIPLE TERMINALS: each line has its OWN nd_char_queue (nd_devices.c), **
 ** all on this one backend, and the backend tracks one request in flight   **
 ** PER LINE. So a line whose output is held back never blocks the other   **
-** lines. Each nd_terminal has a distinct channel (0..NDM_TERM_LINES-1)    **
-** that indexes the rings.                                                  **
+** lines. Each line has its own nd_char_dev (nd_terminal_backend_dev(n)), **
+** whose context is the line number that indexes the rings.               **
 **                                                                          **
 ** MEMORY: two fixed rings per line (ND_TERM_TX_DEPTH + ND_TERM_RX_DEPTH    **
 ** bytes), static, sized at build time; nothing is allocated. Bulk          **
@@ -54,15 +54,17 @@ extern "C" {
  * (0310/0320/0330) = 4. Power of two is NOT required here (it is the line
  * count, not a ring depth). */
 #ifndef NDM_TERM_LINES
-#define NDM_TERM_LINES 4
+#define NDM_TERM_LINES 8
 #endif
 
 /** Init the rings + state. Call on CORE 0 BEFORE core 1 is launched. */
 void nd_terminal_backend_init(void);
 
-/** The nd_char_dev the terminals share. Hand this to nd_char_queue_init().
- *  Its start/poll/busy/rx_ready all run on core 1 (in nd_char_queue_tick). */
-const nd_char_dev *nd_terminal_backend_dev(void);
+/** The nd_char_dev of one line (0..NDM_TERM_LINES-1), NULL past the end.
+ *  Hand it to that line's nd_char_queue_init(). Its start/poll/busy/rx_ready
+ *  run on core 1 (in nd_char_queue_tick). The line comes from the device,
+ *  not from the request's channel field. */
+const nd_char_dev *nd_terminal_backend_dev(uint8_t line);
 
 /* ---- core-0 side (console / future UART / ESP32 transports) ------------- */
 

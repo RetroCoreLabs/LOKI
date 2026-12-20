@@ -15,6 +15,7 @@
 
 #if NDM_ENABLE_BUSSIM
 #include "nd_terminal_backend.h"
+#include "nd_devices.h"           /* which lines carry a terminal */
 #endif
 
 /* ====================================================================== *
@@ -195,13 +196,17 @@ void ndm_char_ports_init(ndm_char_link *l)
         uint8_t i;
         for (i = 0u; i < NDM_TERM_LINES; i++)
         {
+            /* Only the lines the configuration put a terminal on. */
+            int tw = nd_devices_term_tw(i);
+            if (tw < 0)
+                continue;
             memset(&c, 0, sizeof(c));
             c.cls       = NDM_CHAR_CLASS_TERMINAL;
-            c.unit      = (uint8_t)(i + 1u);          /* thumbwheel, nd_devices.c */
+            c.unit      = (uint8_t)tw;                /* thumbwheel */
             c.line      = i;
             c.caps      = NDM_CHAR_CAP_INPUT | NDM_CHAR_CAP_OUTPUT;
             c.rx_window = ND_TERM_RX_DEPTH;
-            c.iox_base  = (uint16_t)(0300u + 010u * i);
+            c.iox_base  = nd_devices_term_iox(i);
             snprintf(c.name, sizeof(c.name), "TERM %u", (unsigned)(i + 1u));
             c.ops       = &s_term_ops;
             s_term_port[i] = ndm_char_add_port(l, &c);

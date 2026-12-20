@@ -192,14 +192,21 @@ cores (through the block cache and bridge of chapter 3).
 ┌────────────┬───────┬──────────────────────────────┬────────────┬──────────┐
 │ controller │ units │ folder / default image       │ hot-swap   │ status   │
 ├────────────┼───────┼──────────────────────────────┼────────────┼──────────┤
-│ floppy     │ 0-1   │ /floppy/FLOPPY0.IMG … 1       │ YES (main) │ live     │
-│ smd        │ 0-4   │ /smd/SMD0.IMG … 4             │ rarely     │ live     │
+│ floppy     │ 0-3   │ /floppy/FLOPPY0.IMG … 3       │ YES (main) │ live     │
+│ smd        │ 0-3   │ /smd/SMD0.IMG … 3             │ rarely     │ live     │
 │ scsi       │ 0-6   │ /scsi/SCSI0.IMG … 6           │ rarely     │ later    │
-│ wd (winch) │ 0-3   │ /wd/wd0.img … 3   [ASSUMPTION]│ rarely     │ later    │
+│ wd (winch) │ 0-1   │ /wd/wd0.img … 1               │ rarely     │ later    │
 └────────────┴───────┴──────────────────────────────┴────────────┴──────────┘
 ```
-- `ndm_ctrl` enum: `NDM_CTRL_FLOPPY=0, NDM_CTRL_SMD, NDM_CTRL_SCSI, NDM_CTRL_WD,
-  NDM_CTRL_COUNT`.
+- One media SLOT per controller instance (kind + thumbwheel), so two floppy
+  controllers have their own images. `ndm_ctrl`: `NDM_CTRL_FLOPPY=0,
+  NDM_CTRL_SMD, NDM_CTRL_SCSI, NDM_CTRL_WD` (the thumbwheel-0 controllers),
+  then `NDM_CTRL_FLOPPY_TW1, NDM_CTRL_SMD_TW1..TW3, NDM_CTRL_WD_TW1`.
+  `ndm_media_slot(kind, tw)` finds one. Unit counts are what the device cores
+  select: floppy 4 drives (2 select bits), `ND_SMD_MAX_UNITS` 4,
+  `ND_WD_MAX_UNITS` 2.
+- The open files come from a fixed pool of `NDM_MEDIA_OPEN_MAX` (12) FatFs
+  file objects, not one per unit: each holds a 512-byte buffer.
 - Folder is **lowercase** and named by controller; default filename is
   `<PREFIX><unit><ext>`. Case split: floppy/smd/scsi use `FLOPPY0.IMG` (upper,
   `.IMG`); wd uses `wd0.img` (lower, `.img`). FAT is case-insensitive (FatFs LFN) so
@@ -221,8 +228,12 @@ attach/list/block logic. The device cores never touch FatFs — they go through
 
 /* attachment / discovery (console + ESP32 front-ends) */
 int  ndm_media_list  (ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max);
-bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename);  /* closes current first; persists */
-bool ndm_media_eject (ndm_ctrl ctrl, uint8_t unit);                        /* persists */
+bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename);  /* closes current first; reports to the change hook */
+bool ndm_media_eject (ndm_ctrl ctrl, uint8_t unit);                        /* reports to the change hook */
+bool ndm_media_attach_quiet(ndm_ctrl ctrl, uint8_t unit, const char *filename); /* boot: no hook */
+void ndm_media_set_change_hook(ndm_media_change_fn fn);  /* the configuration records swaps */
+int  ndm_media_slot(const char *kind, uint8_t tw);        /* slot of a controller, or -1 */
+void ndm_media_lock(void); void ndm_media_unlock(void);   /* core-0 tasks: see CONFIGURATION.md */
 const char *ndm_media_attached(ndm_ctrl ctrl, uint8_t unit);               /* folder-relative name, or NULL */
 
 /* block IO (nd_storage backend + diagnostics) - BYTE-POSITION addressed.
@@ -239,11 +250,11 @@ void ndm_media_set_active(ndm_ctrl ctrl, uint8_t unit, bool active);
 bool ndm_media_active    (ndm_ctrl ctrl, uint8_t unit);
 
 /* config + introspection + cache */
-void ndm_media_config_load(void);   /* read /ndm.cfg + open attached images */
-void ndm_media_config_save(void);   /* write /ndm.cfg */
+void ndm_media_config_load(void);   /* first boot only: import the old /ndm.cfg */
+void ndm_media_config_save(void);   /* write the old /ndm.cfg format */
 const char *ndm_media_ctrl_name(ndm_ctrl ctrl);    /* "floppy", "smd", … */
 const char *ndm_media_ctrl_folder(ndm_ctrl ctrl);  /* "/floppy", … */
-uint8_t     ndm_media_ctrl_units(ndm_ctrl ctrl);   /* 2, 5, 7, 4 */
+uint8_t     ndm_media_ctrl_units(ndm_ctrl ctrl);   /* 4, 4, 7, 2, ... */
 void        ndm_media_cache_arm(void);             /* wire the PSRAM block cache (chapter 3) */
 ```
 
@@ -261,10 +272,14 @@ immediately (writes are rare) and are refused when the unit is read-only OR
 
 - `attach(ctrl, unit, "GAMES.IMG")` → `/floppy/GAMES.IMG` (folder from the
   descriptor). A leading `/` is used verbatim as an absolute path.
-- **Default at boot (`apply_defaults`):** if `/ndm.cfg` has no entry for a unit,
-  media tries `/<folder>/<PREFIX><unit><ext>`; if that file exists it is attached,
-  else the unit stays empty. Missing folder → all that controller's units empty.
-- **`/ndm.cfg`** — simple `key = value`, one per line, `#` comments, filename-only
+- **The images now come from the LOKI configuration** (flash, `/loki.cfg`;
+  see [CONFIGURATION.md](CONFIGURATION.md)). `/ndm.cfg` and the default names
+  below are read only on a first boot, when neither holds a configuration,
+  and are then recorded in it.
+- **Default names (`ndm_media_apply_defaults`):** `/<folder>/<PREFIX><unit><ext>`
+  for the thumbwheel-0 controllers; if that file exists it is attached, else
+  the unit stays empty. Missing folder → all that controller's units empty.
+- **`/ndm.cfg`** (old format) — simple `key = value`, one per line, `#` comments, filename-only
   values (folder implied):
   ```
   # NDModulE media config
@@ -272,34 +287,37 @@ immediately (writes are rare) and are refused when the unit is read-only OR
   smd.0    = SMD0.IMG
   # unlisted units use their default image if present, else stay empty
   ```
-  Loaded once the FAT mounts; saved (rewritten whole, it is tiny) on every
-  attach/eject. Distinct from the flash-backed debug settings (`ndm_settings`);
-  media config needs the card anyway, so it lives on the card. The pure line parser
+  No longer written on attach/eject; swaps go into the configuration. The pure line parser
   is `src/fs/ndm_media_parse.c` (`ndm_media_parse_cfg_line`), host-tested by
   `host_media_parse`.
 
 ### 4.5 The `floppy` console sub-shell
 
 Enters a mode (like `dos`/`debug`), reusing `console_enter_mode`; shows status on
-entry. Commands: `list`/`ls`, `status`, `attach <0|1> <index|filename>` (index
-resolves against the last `list`, or by filename), `eject <0|1>`, `help`, `exit`.
+entry. Commands: `list`/`ls`, `status`, `attach <drive> <index|filename|->` (index
+resolves against the last `list`, or by filename; `-` ejects), `eject <drive>`,
+`dump`, `help`, `exit`. A drive is `0`-`3`, or `1:0`-`1:3` on a second floppy
+controller. `floppy <drive> <image>` at the main prompt swaps in one line.
 
 ```
 ndm> floppy
- floppy 0: FLOPPY0.IMG   (1261568 bytes)
- floppy 1: <empty>
+ floppy 0    FLOPPY0.IMG          (1261568 bytes)
+ floppy 1    <empty>
+ floppy 2    <empty>
+ floppy 3    <empty>
 floppy> list
-   1  FLOPPY0.IMG    1261568
-   2  GAMES.IMG      1261568
+ images in /floppy:
+    1  FLOPPY0.IMG
+    2  GAMES.IMG
 floppy> attach 0 2            # by list index …
 floppy> attach 1 SINTRAN.IMG  # … or by filename
 floppy> eject 1
 floppy> exit
+ndm> floppy 0 GAMES.IMG       # the same swap in one line
 ```
 
-Only `floppy` gets a sub-shell (the hot-swap case). smd/scsi/wd are set via
-`/ndm.cfg` (a generic `image <ctrl> <unit> <file>` root command is the planned
-addition — same `ndm_media` calls).
+Only `floppy` gets a sub-shell (the hot-swap case). SMD and winchester images
+are set with `config image <kind> <tw> <unit> <file>` (same `ndm_media` calls).
 
 ### 4.6 Block IO ↔ nd_storage ↔ the device cores
 

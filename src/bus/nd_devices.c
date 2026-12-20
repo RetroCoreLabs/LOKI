@@ -31,6 +31,8 @@
 #include "nd_core1_bridge.h"   /* char-out + storage marshalled to core 0 (Phase D) */
 #include "nd_watchpoint.h"     /* task #4: self-hosted DWT write-watchpoint */
 #include "nd_master_clear.h"   /* BMCL: drop queued work, reset every device */
+#include "ndm_config.h"        /* which devices, which thumbwheels, memory card */
+#include "ndm_config_fw.h"     /* the configuration this boot runs with */
 
 #if NDM_ENABLE_FAT
 #include "nd_dma.h"
@@ -73,7 +75,12 @@
 #define MEMCARD_DEVCLASS 0u
 #endif
 
-#define ND_MAX_DEVICES 8
+/* Terminals + line printer + 2 floppy + 4 SMD + memory card. */
+#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + 2 + 4 + 1)
+
+/* Controller instances this firmware has room for (static, SRAM). */
+#define NDM_FLOPPY_MAX 2
+#define NDM_SMD_MAX    4
 
 /* One registered device + how to tag its events. */
 typedef struct
@@ -221,6 +228,19 @@ static nd_lineprinter g_lp;
  * distinct channel (0..N-1) from its thumbwheel (decode note below). */
 static nd_char_queue g_term_q[NDM_TERM_LINES];
 static nd_terminal   g_terms[NDM_TERM_LINES];
+static int8_t        g_term_tw[NDM_TERM_LINES];   /* -1 = line not in use */
+
+int nd_devices_term_tw(uint8_t line)
+{
+    return (line < NDM_TERM_LINES) ? (int)g_term_tw[line] : -1;
+}
+
+uint16_t nd_devices_term_iox(uint8_t line)
+{
+    if (line >= NDM_TERM_LINES || g_term_tw[line] < 0)
+        return 0u;
+    return (uint16_t)g_terms[line].base.start_address;   /* what the core decodes */
+}
 
 /* ====================================================================== *
  *  Floppy DMA controller + its storage backend (FAT only)                *
@@ -235,13 +255,16 @@ static nd_terminal   g_terms[NDM_TERM_LINES];
 
 /* ONE shared DMA engine (single bus master). Each block controller gets its OWN
  * nd_storage_queue bound to a controller-specific bridge backend, so a storage
- * request routes to the right image; the bridge still single-slots the SD, so
- * the one SD/FatFs stack stays serialised. */
+ * request routes to the right image. The bridge has one request slot per
+ * controller, so a busy controller never stops another from starting; core 0
+ * still works the one SD/FatFs stack one op at a time, in arrival order. */
 static nd_dma_engine    g_dma_engine;
-static nd_storage_queue g_floppy_q;
-static nd_floppy_dma    g_floppy;
-static nd_storage_queue g_smd_q;
-static nd_smd           g_smd;
+static nd_storage_queue g_floppy_q[NDM_FLOPPY_MAX];
+static nd_floppy_dma    g_floppy[NDM_FLOPPY_MAX];
+static int              g_floppy_n;
+static nd_storage_queue g_smd_q[NDM_SMD_MAX];
+static nd_smd           g_smd[NDM_SMD_MAX];
+static int              g_smd_n;
 
 #endif /* NDM_ENABLE_FAT */
 
@@ -345,47 +368,103 @@ void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, in
  *  Registry                                                              *
  * ====================================================================== */
 
+static bool g_lp_used;
+#if NDM_ENABLE_MEMCARD
+static bool g_memcard_used;
+#endif
+
+static void add_dev(nd_device *dev, uint8_t type, uint8_t unit)
+{
+    g_devs[g_dev_count].dev      = dev;
+    g_devs[g_dev_count].dev_type = type;
+    g_devs[g_dev_count].unit     = unit;
+    g_dev_count++;
+}
+
+/* What of `c` this firmware cannot build, as one message, or NULL. The
+ * configuration itself allows more (see ndm_config.c); the limits here are
+ * the static objects in this file and what is compiled in. */
+const char *nd_devices_can_build(const ndm_config *c)
+{
+    static char msg[160];
+    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u;
+
+    msg[0] = '\0';
+    for (i = 0u; i < c->dev_count; i++)
+    {
+        switch ((ndm_kind)c->dev[i].kind)
+        {
+        case NDM_KIND_TERMINAL:    terms++;    break;
+        case NDM_KIND_LINEPRINTER: lps++;      break;
+        case NDM_KIND_FLOPPY:      floppies++; break;
+        case NDM_KIND_SMD:         smds++;     break;
+        case NDM_KIND_TAPE400:
+            snprintf(msg, sizeof(msg), "no tape reader in this firmware (left out)");
+            break;
+        case NDM_KIND_WINCHESTER:
+            snprintf(msg, sizeof(msg), "no winchester controller in this firmware (left out)");
+            break;
+        default:
+            break;
+        }
+    }
+    if (terms > NDM_TERM_LINES)
+        snprintf(msg, sizeof(msg), "%u terminals configured, this firmware has %u lines "
+                 "(the rest are left out)", terms, (unsigned)NDM_TERM_LINES);
+    if (lps > 1u)
+        snprintf(msg, sizeof(msg), "one line printer only (the second is left out)");
+#if NDM_ENABLE_FAT
+    if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX)
+        snprintf(msg, sizeof(msg), "room for %u floppy and %u SMD controllers "
+                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX);
+#else
+    if (floppies + smds > 0u)
+        snprintf(msg, sizeof(msg), "no disc controllers in this firmware (no SD card support)");
+#endif
+#if NDM_ENABLE_MEMCARD
+    if (c->mem_on && c->mem_size > NDM_MEMCARD_WORDS)
+        snprintf(msg, sizeof(msg), "memory %lo words is more than the PSRAM holds (%lo); "
+                 "no memory card", (unsigned long)c->mem_size, (unsigned long)NDM_MEMCARD_WORDS);
+#else
+    if (c->mem_on)
+        snprintf(msg, sizeof(msg), "no memory card in this firmware (build with NDM_ENABLE_MEMCARD)");
+#endif
+    return (msg[0] != '\0') ? msg : NULL;
+}
+
 void nd_devices_init(void)
 {
     g_dev_count = 0;
     memset(&g_paper, 0, sizeof g_paper);
 
-    /* Line printer on the char seam. */
-    nd_char_queue_init(&g_paper_q, &g_paper_dev);
-    if (nd_lineprinter_init(&g_lp, 0, &g_hal, NULL, &g_paper_q))
-    {
-        g_devs[g_dev_count].dev      = nd_lineprinter_device(&g_lp);
-        g_devs[g_dev_count].dev_type = LP_DEVCLASS;
-        g_devs[g_dev_count].unit     = g_lp.channel;
-        g_dev_count++;
-    }
+    const ndm_config *cfg = ndm_config_running();
+    unsigned          di;
+    int               term_lines = 0;
 
-    /* Terminals on their own shared char seam, backed by the console bridge.
-     * Thumbwheel decode (nd_terminal.c): tw 0 AND 1 both map to table index 0
-     * (base 0300, ident 01); tw 2->0310(05), tw 3->0320(06), tw 4->0330(07).
-     * So thumbwheels 1..NDM_TERM_LINES give channels 0..NDM_TERM_LINES-1 at
-     * consecutive bases. The core sets t->channel = table index, so the backend
-     * rx rings line up with the console line numbers 1..N shown to the user. */
+    g_lp_used = false;
+#if NDM_ENABLE_FAT
+    g_floppy_n = 0;
+    g_smd_n    = 0;
+#endif
+#if NDM_ENABLE_MEMCARD
+    g_memcard_used = false;
+#endif
+
+    /* Every configured device that this firmware can build, in the order the
+     * configuration lists them. nd_devices_can_build() says beforehand which
+     * ones it cannot (the `config` command prints that). */
+    nd_char_queue_init(&g_paper_q, &g_paper_dev);
     nd_terminal_backend_init();
     {
         int i;
         for (i = 0; i < NDM_TERM_LINES; i++)
-            nd_char_queue_init(&g_term_q[i], nd_terminal_backend_dev());
-        for (i = 0; i < NDM_TERM_LINES && g_dev_count < ND_MAX_DEVICES; i++)
         {
-            uint8_t tw = (uint8_t)(i + 1);   /* tw 1->ch0, 2->ch1, 3->ch2, ... */
-            if (nd_terminal_init(&g_terms[i], tw, &g_hal, NULL, &g_term_q[i]))
-            {
-                g_devs[g_dev_count].dev      = nd_terminal_device(&g_terms[i]);
-                g_devs[g_dev_count].dev_type = TERM_DEVCLASS;
-                g_devs[g_dev_count].unit     = g_terms[i].channel;
-                g_dev_count++;
-            }
+            g_term_tw[i] = -1;
+            nd_char_queue_init(&g_term_q[i], nd_terminal_backend_dev((uint8_t)i));
         }
     }
-
 #if NDM_ENABLE_FAT
-    /* Floppy DMA controller: virtual ND memory + cross-core storage bridge. */
+    /* Virtual ND memory + the one DMA engine all block controllers share. */
     nd_ndmem_init();
 #if NDM_DMA_VIA_PINS
     /* The real thing: each DMA word is a bus-master cycle on the ND-100 bus
@@ -406,49 +485,102 @@ void nd_devices_init(void)
 #else
     nd_dma_engine_init(&g_dma_engine, nd_ndmem_dma_hal(), NULL);
 #endif
-    /* Floppy: its own queue on the FLOPPY media backend, sharing the one engine. */
-    nd_storage_queue_init(&g_floppy_q,
-                          nd_core1_bridge_storage_dev((uint8_t)NDM_CTRL_FLOPPY));
-    if (nd_floppy_dma_init(&g_floppy, 0, &g_hal, NULL, &g_dma_engine, &g_floppy_q))
-    {
-        g_devs[g_dev_count].dev      = nd_floppy_dma_device(&g_floppy);
-        g_devs[g_dev_count].dev_type = FLOPPY_DEVCLASS;
-        g_devs[g_dev_count].unit     = 0;
-        g_dev_count++;
-    }
-
-    /* SMD disk controller (thumbwheel 0 -> base 01540, ident 017, level 11):
-     * its own queue on the SMD media backend, but the SAME shared g_dma_engine -
-     * so floppy and SMD contend for the single bus master (FIFO-arbitrated) while
-     * each reads/writes its OWN image. This is the multi-controller wire-in the
-     * DMA-STORAGE-CONCURRENCY roadmap (GAP A) asked for. */
-    nd_storage_queue_init(&g_smd_q,
-                          nd_core1_bridge_storage_dev((uint8_t)NDM_CTRL_SMD));
-    if (g_dev_count < ND_MAX_DEVICES &&
-        nd_smd_init(&g_smd, 0, &g_hal, NULL, &g_dma_engine, &g_smd_q))
-    {
-        g_devs[g_dev_count].dev      = nd_smd_device(&g_smd);
-        g_devs[g_dev_count].dev_type = SMD_DEVCLASS;
-        g_devs[g_dev_count].unit     = 0;
-        g_dev_count++;
-    }
 #endif
+
+    for (di = 0u; di < cfg->dev_count && g_dev_count < ND_MAX_DEVICES; di++)
+    {
+        uint8_t tw = cfg->dev[di].tw;
+
+        switch ((ndm_kind)cfg->dev[di].kind)
+        {
+        case NDM_KIND_LINEPRINTER:
+            /* One paper backend: one line printer (can_build refuses a second). */
+            if (g_lp_used)
+                break;
+            if (nd_lineprinter_init(&g_lp, tw, &g_hal, NULL, &g_paper_q))
+            {
+                add_dev(nd_lineprinter_device(&g_lp), LP_DEVCLASS, g_lp.channel);
+                g_lp_used = true;
+            }
+            break;
+
+        case NDM_KIND_TERMINAL:
+            /* Lines are given out in configuration order: line n is port n+1
+             * on the ESP32 and `connect n+1` on the console. */
+            if (term_lines >= NDM_TERM_LINES)
+                break;
+            if (nd_terminal_init(&g_terms[term_lines], tw, &g_hal, NULL, &g_term_q[term_lines]))
+            {
+                add_dev(nd_terminal_device(&g_terms[term_lines]), TERM_DEVCLASS,
+                        (uint8_t)term_lines);
+                g_term_tw[term_lines] = (int8_t)tw;
+                term_lines++;
+            }
+            break;
+
+#if NDM_ENABLE_FAT
+        case NDM_KIND_FLOPPY:
+        {
+            int slot = ndm_media_slot("floppy", tw);
+            if (g_floppy_n >= NDM_FLOPPY_MAX || slot < 0)
+                break;
+            nd_storage_queue_init(&g_floppy_q[g_floppy_n],
+                                  nd_core1_bridge_storage_dev((uint8_t)slot));
+            if (nd_floppy_dma_init(&g_floppy[g_floppy_n], tw, &g_hal, NULL,
+                                   &g_dma_engine, &g_floppy_q[g_floppy_n]))
+            {
+                add_dev(nd_floppy_dma_device(&g_floppy[g_floppy_n]), FLOPPY_DEVCLASS, tw);
+                g_floppy_n++;
+            }
+            break;
+        }
+
+        case NDM_KIND_SMD:
+        {
+            /* Each SMD has its own storage queue on its own media slot, but all
+             * share the one DMA engine (the single bus master, FIFO order). */
+            int slot = ndm_media_slot("smd", tw);
+            if (g_smd_n >= NDM_SMD_MAX || slot < 0)
+                break;
+            nd_storage_queue_init(&g_smd_q[g_smd_n],
+                                  nd_core1_bridge_storage_dev((uint8_t)slot));
+            if (nd_smd_init(&g_smd[g_smd_n], tw, &g_hal, NULL,
+                            &g_dma_engine, &g_smd_q[g_smd_n]))
+            {
+                add_dev(nd_smd_device(&g_smd[g_smd_n]), SMD_DEVCLASS, tw);
+                g_smd_n++;
+            }
+            break;
+        }
+#endif
+
+        default:
+            /* tape reader, winchester: no core wired in this firmware;
+             * nd_devices_can_build() reports them. */
+            break;
+        }
+    }
 
 #if NDM_ENABLE_MEMCARD
-    /* Memory card: 64 units of 16K words (1M words) at LL NDM_MEMCARD_LL_UNITS.
-     * Registered for its one IOX cycle, the ECCR write at 100115; memory
-     * cycles do not go through this table (and are not wired yet). */
-    nd_memcard_init(&g_memcard, &g_hal, NULL, nd_memcard_psram_store(),
-                    (uint16_t)(NDM_MEMCARD_LL_UNITS),
-                    (uint16_t)(NDM_MEMCARD_WORDS / ND_MEMCARD_UNIT_WORDS));
-    if (g_dev_count < ND_MAX_DEVICES)
+    /* Memory card: where and how big comes from the configuration, in units
+     * of 16K words. The ECCR at 100115 is its one IOX register; memory cycles
+     * do not go through this table. Not registered when the configuration
+     * has no memory or asks for more than the PSRAM holds. */
+    if (cfg->mem_on && cfg->mem_size <= NDM_MEMCARD_WORDS && g_dev_count < ND_MAX_DEVICES)
     {
-        g_devs[g_dev_count].dev      = &g_memcard.base;
-        g_devs[g_dev_count].dev_type = MEMCARD_DEVCLASS;
-        g_devs[g_dev_count].unit     = 0;
-        g_dev_count++;
+        nd_memcard_init(&g_memcard, &g_hal, NULL, nd_memcard_psram_store(),
+                        (uint16_t)(cfg->mem_start / ND_MEMCARD_UNIT_WORDS),
+                        (uint16_t)(cfg->mem_size / ND_MEMCARD_UNIT_WORDS));
+        add_dev(&g_memcard.base, MEMCARD_DEVCLASS, 0u);
+        g_memcard_used = true;
     }
 #endif
+
+    {
+        const char *why = nd_devices_can_build(cfg);
+        if (why != NULL)
+            printf("devices: %s\r\n", why);
+    }
 
     /* Snapshot invariants for the corruption guard - AFTER all devices exist. */
     guard_capture();
@@ -641,7 +773,8 @@ void nd_devices_tick(void)
     nd_char_queue_tick(&g_paper_q);    /* advance the line-printer byte backend */
     DEV_STAGE(1200);
     for (i = 0; i < NDM_TERM_LINES; i++)
-        nd_char_queue_tick(&g_term_q[i]);   /* advance each terminal's rx/tx byte op */
+        if (g_term_tw[i] >= 0)
+            nd_char_queue_tick(&g_term_q[i]);   /* advance each terminal's rx/tx byte op */
 
 #if NDM_ENABLE_FAT
     /* After a master clear core 0 may still be working on an abandoned
@@ -678,8 +811,10 @@ void nd_devices_tick(void)
     }
 #endif
     DEV_STAGE(1400);
-    nd_storage_queue_tick(&g_floppy_q);   /* advance each controller's storage */
-    nd_storage_queue_tick(&g_smd_q);      /* queue (both single-slot the SD)    */
+    for (i = 0; i < g_floppy_n; i++)      /* advance each controller's storage */
+        nd_storage_queue_tick(&g_floppy_q[i]);
+    for (i = 0; i < g_smd_n; i++)
+        nd_storage_queue_tick(&g_smd_q[i]);
 #endif
     DEV_STAGE(1999);
 }
@@ -702,13 +837,16 @@ void nd_devices_master_clear(void)
 
 #if NDM_ENABLE_FAT
     nd_mcl_abort_dma(&g_dma_engine);
-    (void)nd_mcl_abort_storage(&g_floppy_q);
-    (void)nd_mcl_abort_storage(&g_smd_q);
+    for (i = 0; i < g_floppy_n; i++)
+        (void)nd_mcl_abort_storage(&g_floppy_q[i]);
+    for (i = 0; i < g_smd_n; i++)
+        (void)nd_mcl_abort_storage(&g_smd_q[i]);
     nd_core1_bridge_storage_abandon();
 #endif
     nd_mcl_abort_char(&g_paper_q);
     for (i = 0; i < NDM_TERM_LINES; i++)
-        nd_mcl_abort_char(&g_term_q[i]);
+        if (g_term_tw[i] >= 0)
+            nd_mcl_abort_char(&g_term_q[i]);
 
     for (i = 0; i < g_dev_count; i++)
     {

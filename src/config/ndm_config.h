@@ -76,7 +76,7 @@ typedef struct
     char    path[NDM_CFG_PATH_MAX];
 } ndm_cfg_image;
 
-typedef struct
+typedef struct ndm_config
 {
     ndm_cfg_device dev[NDM_CFG_MAX_DEVICES];
     uint8_t        dev_count;
@@ -152,7 +152,8 @@ bool ndm_config_needs_restart(const ndm_config *running, const ndm_config *saved
 #define NDM_CFG_REC_HDR     16u
 
 /** Wrap text in a record: magic, version, length, CRC-32 of the text.
- *  @return the record length, or 0 if it does not fit in `size`. */
+ *  The text may already be in place at rec + NDM_CFG_REC_HDR (no second
+ *  buffer needed). @return the record length, or 0 if it does not fit. */
 size_t ndm_config_record_build(uint8_t *rec, size_t size, const char *text, size_t len);
 
 /** Check a record (e.g. the flash sector). On success *text / *len point

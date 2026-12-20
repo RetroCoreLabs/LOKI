@@ -25,6 +25,7 @@
 #include "task.h"
 
 #include "ndm_led.h"                    /* on-board LED: keepalive + I/O-activity */
+#include "ndm_config_fw.h"               /* devices, thumbwheels, memory, images */
 
 /* --- crash post-mortem ---------------------------------------------------
  * A fatal fault (stack overflow, hard fault, malloc-fail) records a reason code
@@ -129,10 +130,16 @@ int main(void)
     initialize_console_task();
 
 #if NDM_ENABLE_FAT
-    /* Media: map controller units to SD-card images from /ndm.cfg (defaults
-     * applied for empty units). Safe with no card (all units stay empty). */
     ndm_media_init();
-    ndm_media_config_load();
+#endif
+    /* Configuration: devices, thumbwheels, memory card, images. From flash;
+     * an empty flash takes /loki.cfg from the SD card, or on a first boot the
+     * factory set plus the old /ndm.cfg images, and writes it to flash. Core 1
+     * is not started yet, so that one flash write is safe here. */
+    ndm_config_boot();
+#if NDM_ENABLE_FAT
+    /* Open the configured images on their units. Safe with no card. */
+    ndm_config_attach_images();
     ndm_media_cache_arm();   /* PSRAM write-through block cache in front of media */
 #endif
 

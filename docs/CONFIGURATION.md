@@ -1,0 +1,127 @@
+# Configuration
+
+LOKI keeps one configuration: which devices it emulates, at which thumbwheel
+(IOX address), the memory card's start and size, and which disc image is in
+each drive. It survives a power cut.
+
+Code: `src/config/ndm_config.{c,h}` (text form, checks; host-tested by
+`host_config`) and `src/config/ndm_config_fw.{c,h}` (flash, SD card, the
+`config` command). Devices are built from it in `src/bus/nd_devices.c`.
+
+## Where it is kept
+
+| Place | What | Written when |
+|---|---|---|
+| RP2350 flash | the master copy: one 4 KB sector just below the debug settings sector (the last two sectors of the 16 MB flash) | `config save`; and once at boot when the flash holds no configuration |
+| SD card `/loki.cfg` | the same text | `config sd-save` |
+| RAM | two copies: RUNNING (what this boot built) and SAVED (what `config save` writes) | every edit changes SAVED |
+
+At boot:
+
+1. the flash holds a good record (magic `LOKC`, version 1, length, CRC-32) → use it;
+2. otherwise `/loki.cfg` on the SD card → use it and write it to flash;
+3. otherwise (first boot) the factory set below, plus the images from the old
+   `/ndm.cfg` and the default image names (`/floppy/FLOPPY0.IMG`, ...),
+   written to flash.
+
+The boot-time flash write happens before the bus core starts. `config sd-load`
+reads `/loki.cfg` into SAVED; `config save` then keeps it.
+
+**Flash is written only by `config save`** (and that one boot case). Writing
+flash stops the QSPI bus that the flash and the PSRAM share; for the erase
+time LOKI answers nothing on the ND bus. The erase time on this board has NOT
+been measured. `config save` runs the write with the other core held off
+(`flash_safe_execute`) and reads the record back; this has NOT yet been run on
+a board.
+
+## The text form
+
+One line per item, `#` starts a comment. Numbers that start with `0` are octal.
+
+```
+# LOKI configuration
+device terminal 1
+device terminal 2
+device lineprinter 0
+device floppy 0
+device smd 0
+memory 04000000 04000000      # start, size in words (octal), 16K-word steps
+image floppy 0 0 SINTRAN.IMG  # kind, thumbwheel, unit, file
+image smd 0 0 SMD0.IMG
+```
+
+- `device <kind> <thumbwheel>`. Kinds and thumbwheels: `terminal` 0-51 (0 and
+  1 are the same address), `lineprinter` 0-1, `tape` 0-1, `floppy` 0-1,
+  `smd` 0-3, `winchester` 0-1. The ranges are the device cores' own address
+  tables.
+- `memory <start> <size>` or `memory off`. Start and size in words, multiples
+  of 16K words, at most 16M words.
+- `image <kind> <thumbwheel> <unit> <file>`. Units: floppy 0-3, smd 0-3,
+  winchester 0-1. A file name is looked up in the kind's folder (`/floppy`,
+  `/smd`, `/wd`); a leading `/` is a full path.
+- An old `/ndm.cfg` line `floppy.0 = X.IMG` is read as thumbwheel 0.
+
+**Factory set** (`config defaults`): terminals on thumbwheels 1-4, line
+printer 0, floppy 0, SMD 0, no memory card, no images.
+
+## When a change takes effect
+
+| Change | Takes effect |
+|---|---|
+| image (attach, eject, floppy swap) | at once, and goes into SAVED |
+| device, thumbwheel, memory | at the next LOKI restart |
+
+A running SINTRAN is not told about any of it. After a device or memory change
+LOKI prints a warning: save, restart LOKI (`config restart` or a power cycle),
+and restart SINTRAN too. `config` prints the same warning while SAVED and
+RUNNING differ, and `(unsaved ...)` while SAVED differs from the flash.
+
+## What this firmware can build
+
+The configuration allows more than one build of the firmware has room for.
+`nd_devices_can_build()` says what will be left out, at boot and when an edit
+is made:
+
+| Kind | This firmware |
+|---|---|
+| terminal | up to 8 lines, given out in configuration order (line 1 = first `device terminal`) |
+| line printer | one |
+| floppy | two controllers |
+| SMD | four controllers |
+| tape reader, winchester | no core wired yet: left out |
+| memory card | only with `NDM_ENABLE_MEMCARD`, at most the PSRAM size (1M words) |
+
+## Console
+
+```
+config                          show SAVED (and the warnings)
+config running                  show RUNNING
+config device add <kind> <tw>
+config device remove <kind> <tw>
+config memory <start> <size>    or: config memory off
+config image <kind> <tw> <unit> <file>   '-' clears; opened at once if running
+config save                     store in flash
+config sd-save / sd-load        /loki.cfg on the SD card
+config defaults                 the factory set
+config restart                  restart LOKI
+```
+
+Floppies have a short form, because swapping them is the usual job:
+`floppy <drive> <image>` at the main prompt, where a drive is `0`-`3`, or
+`1:0`-`1:3` on a second floppy controller. `-` ejects. See
+[CONSOLE-REFERENCE.md](CONSOLE-REFERENCE.md).
+
+## Disc requests never stop the bus
+
+Device cores run on core 1 and never wait for the SD card. A block request
+goes to core 0 through the bridge (`src/bus/nd_core1_bridge.c`); the
+controller polls for the answer and raises its interrupt when it comes. Each
+controller has its own request slot and reply mailbox, so a controller with a
+request in flight never stops another from starting one. Core 0 still works
+the one SD card one request at a time, in arrival order. Test:
+`host_core1_bridge`.
+
+The disc service and the console both use the open image files on core 0.
+One media lock (`ndm_media_lock`) makes each seek and read a whole, each
+attach or eject a whole, and keeps a block read and its entry in the block
+cache together, so a swap cannot leave data of the old image in the cache.

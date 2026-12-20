@@ -11,7 +11,8 @@
 **                                                                        **
 **   STORAGE  core 1 nd_storage_dev.start()  -> request ring   -> core 0    **
 **            core 0 does ndm_media_read/write into the device's SRAM       **
-**            block buffer -> reply ring  -> core 1 nd_storage_dev.poll()    **
+**            block buffer -> the controller's reply mailbox -> core 1     **
+**            nd_storage_dev.poll()                                         **
 **            (ndm_media_present/size/readonly are SRAM-only - no SD I/O -   **
 **            so .info() stays synchronous on core 1.)                      **
 **   CHAR OUT core 1 hands a printed byte to core 0, which printf's it.     **
@@ -38,17 +39,19 @@ void nd_core1_bridge_init(void);
 #include "nd_storage.h"   /* nd_storage_dev */
 /** The storage backend the device registry hands to nd_storage_queue_init.
  *  Its start/poll marshal to core 0; info() reads ndm_media synchronously. */
-/* Storage backend for ONE controller's media. `ctrl` is an ndm_ctrl (uint8_t
- * to avoid pulling ndm_media.h into this header): NDM_CTRL_FLOPPY, _SMD, ...
- * Each controller inits its own nd_storage_queue with its own dev, but all devs
- * share the single core-0 SD worker (one op in flight), so the SD stays
- * serialised while info()/read/write route to the right image. */
+/* Storage backend for ONE media slot (= one controller instance). `ctrl` is
+ * an ndm_ctrl (uint8_t to avoid pulling ndm_media.h into this header):
+ * NDM_CTRL_FLOPPY, _SMD, _SMD_TW1, ... NULL past the table. Each slot has its
+ * own request slot and reply mailbox, so one op in flight per controller and
+ * a busy controller never stops another from starting; core 0 works the one
+ * SD card one op at a time, in arrival order. */
 const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl);
 
 /** CORE 1, master clear (nd_master_clear.h): the storage queues dropped their
- *  requests, but the op core 0 may be working on cannot be called back - it
- *  is reading or writing a device's block buffer. Abandon it: its reply is
- *  taken and thrown away when it comes, and until then no new op starts. */
+ *  requests, but the ops core 0 may be working on cannot be called back -
+ *  they read or write device block buffers. Abandon them: each reply is
+ *  taken and thrown away when it comes, and until then that controller
+ *  starts no new op. */
 void nd_core1_bridge_storage_abandon(void);
 
 /** CORE 1: true when no abandoned op is left, i.e. core 0 has let go of

@@ -35,7 +35,7 @@ static void put(int line, uint8_t b)
 {
     memset(&rq[line], 0, sizeof(rq[line]));
     rq[line].op          = ND_CHAR_PUT;
-    rq[line].channel     = (uint8_t)line;
+    rq[line].channel     = 0u;   /* what a core at tw 0 or 1 sends: the line comes from the dev */
     rq[line].value       = b;
     rq[line].requester   = (void *)(intptr_t)line;
     rq[line].on_complete = on_done;
@@ -61,8 +61,8 @@ int main(void)
     uint16_t n;
 
     nd_terminal_backend_init();
-    nd_char_queue_init(&q[0], nd_terminal_backend_dev());
-    nd_char_queue_init(&q[1], nd_terminal_backend_dev());
+    nd_char_queue_init(&q[0], nd_terminal_backend_dev(0u));
+    nd_char_queue_init(&q[1], nd_terminal_backend_dev(1u));
 
     printf("1. held output on a network line, the other line runs\n");
     nd_terminal_backend_set_link(0u, true);

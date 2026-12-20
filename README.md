@@ -205,6 +205,7 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 | [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |
 | [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM, future cards |
 | [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, SMD/ECC target |
+| [Configuration](docs/CONFIGURATION.md) | devices, thumbwheels, memory card, disc images; kept in flash and on the SD card |
 | [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |
 | [Console reference](docs/CONSOLE-REFERENCE.md) | every console command |
 | [Testing](docs/TESTING.md) | host tests, bus harness, hardware tests, driving the board |

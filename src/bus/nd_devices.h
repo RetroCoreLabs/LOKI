@@ -24,8 +24,23 @@
 extern "C" {
 #endif
 
-/** Construct + register the enabled device cores. Call once at boot. */
+/** Construct + register the devices of the running configuration
+ *  (ndm_config_running()). Call once at boot, after ndm_config_boot(). */
 void nd_devices_init(void);
+
+/** What of a configuration this firmware cannot build (too many of a kind,
+ *  a kind with no core, memory larger than the PSRAM), as one message, or
+ *  NULL when all of it can be built. */
+struct ndm_config;
+const char *nd_devices_can_build(const struct ndm_config *c);
+
+/** Thumbwheel of terminal line `line` (lines are given out in configuration
+ *  order), or -1 when the line is not in use. */
+int nd_devices_term_tw(uint8_t line);
+
+/** First IOX address terminal line `line` answers, as its core decodes it;
+ *  0 when the line is not in use. */
+uint16_t nd_devices_term_iox(uint8_t line);
 
 /**
  * The memory card instance (NDM_ENABLE_MEMCARD), or NULL when the card is not

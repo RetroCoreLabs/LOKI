@@ -61,3 +61,31 @@ void nd_core1_bridge_char_out(uint8_t dev_type, uint8_t unit, uint8_t byte)
 void nd_core1_bridge_service(void)
 {
 }
+
+/* ---- configuration ----------------------------------------------------- *
+ * nd_devices_init() builds what the running configuration lists. On the
+ * board that comes from flash (ndm_config_fw.c, which needs the pico-sdk);
+ * here it is the factory set: line printer 0, terminals 1-4, floppy 0,
+ * SMD 0, no memory card - the set these tests were written against. */
+#include "ndm_config.h"
+#include "ndm_config_fw.h"
+
+static ndm_config g_host_cfg;
+static int        g_host_cfg_set = 0;
+
+const ndm_config *ndm_config_running(void)
+{
+    if (!g_host_cfg_set)
+    {
+        ndm_config_defaults(&g_host_cfg);
+        g_host_cfg_set = 1;
+    }
+    return &g_host_cfg;
+}
+
+/* Tests: run the next nd_devices_init() with this configuration. */
+void host_config_set(const ndm_config *c)
+{
+    g_host_cfg     = *c;
+    g_host_cfg_set = 1;
+}

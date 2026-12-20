@@ -232,7 +232,6 @@ endif()
 # cycles (BMEM~, BDAP~, BDRY~) is NOT written yet - nd_bus_slave still ignores
 # memory cycles. Console `memcard` runs the self-test on the board.
 option(NDM_ENABLE_MEMCARD "ND memory card core with 2 MB of ND memory in PSRAM (bus side not done)" OFF)
-set(NDM_MEMCARD_LL_UNITS 0200 CACHE STRING "memory card lower limit, octal units of 16K words (0200 = 2M words = 4 MB)")
 if(NDM_ENABLE_MEMCARD AND NOT NDM_ENABLE_BUSSIM)
     message(FATAL_ERROR "NDM_ENABLE_MEMCARD=ON requires NDM_ENABLE_BUSSIM=ON (the device registry lives there)")
 endif()
@@ -263,6 +262,8 @@ add_library(ndmodule_core STATIC
     src/app/timekeep.c
     src/app/buildinfo.c
     src/app/ndm_settings.c
+    src/config/ndm_config.c        # configuration: text form, checks (host-tested)
+    src/config/ndm_config_fw.c     # configuration: flash, SD card, `config` command
     src/bus/ndm_buscmd.c
     ${NDM_HAL_DIR}/bus_hal.c
 )
@@ -285,6 +286,7 @@ add_custom_target(ndm_build_info_gen
 )
 add_dependencies(ndmodule_core ndm_build_info_gen)
 target_include_directories(ndmodule_core PUBLIC ${NDM_BUILD_INFO_DIR})
+target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/config)
 
 if(NDM_ENABLE_FAT)
     # FatFs R0.15b, vendored from elm-chan.org (it has no git repo to submodule
@@ -470,7 +472,6 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_ENABLE_LINK=$<BOOL:${NDM_ENABLE_LINK}>
     NDM_ENABLE_HWTEST=$<BOOL:${NDM_ENABLE_HWTEST}>
     NDM_ENABLE_MEMCARD=$<BOOL:${NDM_ENABLE_MEMCARD}>
-    NDM_MEMCARD_LL_UNITS=${NDM_MEMCARD_LL_UNITS}
     NDM_RUN_FROM_RAM=$<BOOL:${NDM_RUN_FROM_RAM}>
 )
 
@@ -484,6 +485,7 @@ target_link_libraries(ndmodule_core PUBLIC
     hardware_pio
     hardware_dma
     hardware_flash
+    pico_flash            # flash_safe_execute: `config save` with core 1 locked out
     hardware_psram       # info: report PSRAM size/availability
     nddevicecore
     freertos_config

@@ -41,10 +41,18 @@ static nd_terminal_console_hook g_console_hook = NULL;
  *  CORE 1: the nd_char_dev the terminals drive                           *
  * ====================================================================== */
 
+/* Each line has its own nd_char_dev; its ctx points at the line number.
+ * The request's channel field is not used: a terminal core fills it from
+ * its own table position (thumbwheels 0 and 1 share position 0), which is
+ * not a line number here. */
+static uint8_t line_of(const void *ctx)
+{
+    return *(const uint8_t *)ctx;
+}
+
 static bool term_be_start(void *ctx, nd_char_request *req)
 {
-    uint8_t ch = req->channel;
-    (void)ctx;
+    uint8_t ch = line_of(ctx);
 
     if (ch >= NDM_TERM_LINES || g_busy[ch])
         return false;                 /* this line is busy - its queue retries */
@@ -64,8 +72,7 @@ static bool term_be_start(void *ctx, nd_char_request *req)
 
 static bool term_be_poll(void *ctx, nd_char_request *req)
 {
-    uint8_t ch = req->channel;
-    (void)ctx;
+    uint8_t ch = line_of(ctx);
 
     if (ch >= NDM_TERM_LINES)
     {
@@ -107,19 +114,16 @@ static bool term_be_poll(void *ctx, nd_char_request *req)
 
 static bool term_be_busy(void *ctx)
 {
-    int i;
-    (void)ctx;
-    for (i = 0; i < NDM_TERM_LINES; i++)
-        if (g_busy[i])
-            return true;
-    return false;
+    uint8_t ch = line_of(ctx);
+    return ch < NDM_TERM_LINES && g_busy[ch];
 }
 
 /* A live receive byte is waiting iff this line's rx ring is non-empty. tick()
  * in nd_terminal.c gates its GET on this, so an idle line never spins GETs. */
-static bool term_be_rx_ready(void *ctx, uint8_t channel)
+static bool term_be_rx_ready(void *ctx, uint8_t req_channel)
 {
-    (void)ctx;
+    uint8_t channel = line_of(ctx);
+    (void)req_channel;
     if (channel >= NDM_TERM_LINES)
         return false;
     return nd_spsc_level(&g_rx[channel]) > 0u;
@@ -127,9 +131,10 @@ static bool term_be_rx_ready(void *ctx, uint8_t channel)
 
 /* Master clear (nd_mcl_abort_char) drops queued requests; a PUT still
  * waiting for room is dropped with it. */
-static void term_be_reset(void *ctx, uint8_t channel)
+static void term_be_reset(void *ctx, uint8_t req_channel)
 {
-    (void)ctx;
+    uint8_t channel = line_of(ctx);
+    (void)req_channel;
     if (channel < NDM_TERM_LINES)
     {
         g_busy[channel]        = false;
@@ -137,18 +142,21 @@ static void term_be_reset(void *ctx, uint8_t channel)
     }
 }
 
-static const nd_char_dev g_term_dev = {
-    term_be_start,
-    term_be_poll,
-    term_be_busy,
-    term_be_rx_ready,
-    term_be_reset,
-    NULL           /* ctx: state is file-static */
-};
+static uint8_t     g_line_no[NDM_TERM_LINES];
+static nd_char_dev g_term_dev[NDM_TERM_LINES];
 
-const nd_char_dev *nd_terminal_backend_dev(void)
+const nd_char_dev *nd_terminal_backend_dev(uint8_t line)
 {
-    return &g_term_dev;
+    if (line >= NDM_TERM_LINES)
+        return NULL;
+    g_line_no[line]          = line;
+    g_term_dev[line].start   = term_be_start;
+    g_term_dev[line].poll    = term_be_poll;
+    g_term_dev[line].busy    = term_be_busy;
+    g_term_dev[line].rx_ready = term_be_rx_ready;
+    g_term_dev[line].reset   = term_be_reset;
+    g_term_dev[line].ctx     = &g_line_no[line];
+    return &g_term_dev[line];
 }
 
 /* ====================================================================== *

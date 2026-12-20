@@ -43,7 +43,9 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `date` / `time` | | show wall clock (or "not set") |
 | `settime YYYY-MM-DD HH:MM:SS` | | set the AON clock |
 | `dos` | | enter the FAT filesystem shell (§6.4) |
-| `floppy` | | enter the floppy image-swap sub-shell (chapter 4) |
+| `floppy` | | enter the floppy image-swap sub-shell (§6.6) |
+| `floppy <drive> <index\|file\|->` | | swap a floppy in one line (§6.6) |
+| `config ...` | | devices, thumbwheels, memory card, images; save to flash or SD ([CONFIGURATION.md](CONFIGURATION.md)) |
 | `led auto\|keepalive\|io\|on\|off` | | on-board LED mode (chapter 5) |
 | `reset` | | reboot into BOOTSEL (USB mass storage) |
 | `chip` | ✓ | RP2350 stepping, E9 status, clocks, SDK, build |
@@ -111,5 +113,9 @@ check: `smdwrite N c h s` then `smdtest N c h s` + `mem dump 2000 N`.
 
 ## 6.6 `floppy>` — image-swap sub-shell
 
-`list`/`ls`, `status` (also on entry), `attach <0|1> <index|filename>`,
-`eject <0|1>`, `help`, `exit`. See chapter 4.
+`list`/`ls`, `status` (also on entry), `attach <drive> <index|filename|->`,
+`eject <drive>`, `dump <drive> [pos]`, `help`, `exit`. A drive is `0`-`3`
+on the floppy controller at thumbwheel 0, or `1:0`-`1:3` on the one at
+thumbwheel 1. A swap takes effect at once and goes into the saved
+configuration; `config save` keeps it over a power cut. From the main
+prompt, `floppy <drive> <image>` does the same in one line.

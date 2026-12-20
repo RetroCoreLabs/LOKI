@@ -2,10 +2,13 @@
 ** MEDIA / IMAGE MANAGER - see ndm_media.h and                           **
 ** docs/STORAGE-AND-MEDIA.md (was MEDIA-MANAGER.md).                     **
 **                                                                        **
-** State is a [controller][unit] table; each open image keeps its FIL open **
-** (block IO is a seek + read, not an open per request) and holds one       **
-** ndm_fs reference for its lifetime. Attach replaces atomically: the new   **
-** file is opened FIRST, so a failed attach leaves the old image untouched. **
+** State is a [slot][unit] table, one slot per disc controller instance;  **
+** each open image keeps a FatFs file object open (block IO is a seek +    **
+** read, not an open per request) and holds one ndm_fs reference for its   **
+** lifetime. The file objects (each with a 512-byte buffer) come from a    **
+** fixed pool of NDM_MEDIA_OPEN_MAX, not one per unit: SRAM is short.      **
+** Attach replaces atomically: the new file is opened FIRST, so a failed   **
+** attach leaves the old image untouched.                                   **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -13,6 +16,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>   /* strtol */
+
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
 
 #include "ff.h"
 #include "ndm_fs.h"
@@ -23,7 +30,7 @@
 #define NDM_MEDIA_MAX_UNITS 7          /* max over all controllers (scsi 0-6) */
 #define NDM_CFG_PATH        "/ndm.cfg"
 
-/* One controller's identity + default-image recipe. */
+/* One slot's identity + default-image recipe. */
 typedef struct
 {
     const char *name;      /* "floppy"                        */
@@ -31,22 +38,69 @@ typedef struct
     const char *prefix;    /* "FLOPPY"  (default file prefix) */
     const char *ext;       /* ".IMG"                          */
     uint8_t     units;     /* number of units                 */
+    uint8_t     tw;        /* thumbwheel of this controller   */
 } media_ctrl_desc;
 
 /* Keep in lockstep with ndm_ctrl. Folders are lowercase; default filenames
- * follow Ronny's naming (floppy/smd/scsi upper + .IMG; wd lower + .img). */
+ * follow Ronny's naming (floppy/smd/scsi upper + .IMG; wd lower + .img).
+ * Units: what the NDDeviceCore controller can select. */
 static const media_ctrl_desc CTRL[NDM_CTRL_COUNT] = {
-    { "floppy", "/floppy", "FLOPPY", ".IMG", 2 },
-    { "smd",    "/smd",    "SMD",    ".IMG", 5 },
-    { "scsi",   "/scsi",   "SCSI",   ".IMG", 7 },
-    { "wd",     "/wd",     "wd",     ".img", 4 },
+    { "floppy", "/floppy", "FLOPPY", ".IMG", 4, 0 },
+    { "smd",    "/smd",    "SMD",    ".IMG", 4, 0 },
+    { "scsi",   "/scsi",   "SCSI",   ".IMG", 7, 0 },
+    { "wd",     "/wd",     "wd",     ".img", 2, 0 },
+    { "floppy", "/floppy", "FLOPPY", ".IMG", 4, 1 },
+    { "smd",    "/smd",    "SMD",    ".IMG", 4, 1 },
+    { "smd",    "/smd",    "SMD",    ".IMG", 4, 2 },
+    { "smd",    "/smd",    "SMD",    ".IMG", 4, 3 },
+    { "wd",     "/wd",     "wd",     ".img", 2, 1 },
 };
 
-/* Per-unit state. FIL is kept open while attached. */
+/* The file object pool. */
+static FIL  g_fil[NDM_MEDIA_OPEN_MAX];
+static bool g_fil_used[NDM_MEDIA_OPEN_MAX];
+
+static FIL *fil_take(void)
+{
+    int i;
+    for (i = 0; i < NDM_MEDIA_OPEN_MAX; i++)
+        if (!g_fil_used[i])
+        {
+            g_fil_used[i] = true;
+            return &g_fil[i];
+        }
+    return NULL;
+}
+
+static void fil_give(FIL *f)
+{
+    int i;
+    for (i = 0; i < NDM_MEDIA_OPEN_MAX; i++)
+        if (f == &g_fil[i])
+            g_fil_used[i] = false;
+}
+
+static ndm_media_change_fn g_change_hook = NULL;
+
+static SemaphoreHandle_t g_media_lock = NULL;   /* made once at boot (heap) */
+
+void ndm_media_lock(void)
+{
+    if (g_media_lock != NULL && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED)
+        (void)xSemaphoreTakeRecursive(g_media_lock, portMAX_DELAY);
+}
+
+void ndm_media_unlock(void)
+{
+    if (g_media_lock != NULL && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED)
+        (void)xSemaphoreGiveRecursive(g_media_lock);
+}
+
+/* Per-unit state. The file object (from the pool) is kept open while attached. */
 typedef struct
 {
     char     name[NDM_NAME_MAX];   /* attached name (as given), "" if empty */
-    FIL      fil;
+    FIL     *fil;
     bool     open;
     bool     ro;                   /* opened read-only                      */
     bool     active;               /* bound to a live controller (write-lock) */
@@ -81,7 +135,7 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
 {
     media_unit *m = unit_at(c, u);
     char        path[96];
-    FIL         nf;
+    FIL        *nf;
     FRESULT     fr;
     bool        ro = false;
 
@@ -90,41 +144,82 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
 
     resolve_path(c, filename, path, sizeof path);
 
+    nf = fil_take();
+    if (nf == NULL)
+    {
+        printf("media: %d images already open (the most at once)\r\n", NDM_MEDIA_OPEN_MAX);
+        return false;
+    }
     if (ndm_fs_mount() != FR_OK)
+    {
+        fil_give(nf);
         return false;                         /* no card */
+    }
 
     /* Open the NEW file first - old image stays intact if this fails. */
-    fr = f_open(&nf, path, FA_READ | FA_WRITE);
+    fr = f_open(nf, path, FA_READ | FA_WRITE);
     if (fr != FR_OK)
     {
-        fr = f_open(&nf, path, FA_READ);      /* fall back to read-only */
+        fr = f_open(nf, path, FA_READ);       /* fall back to read-only */
         ro = true;
     }
     if (fr != FR_OK)
     {
+        fil_give(nf);
         ndm_fs_unmount();                     /* release the ref we took */
         return false;
     }
 
     if (m->open)                              /* drop the previous image */
     {
-        f_close(&m->fil);
+        f_close(m->fil);
+        fil_give(m->fil);
         ndm_fs_unmount();                     /* release its ref         */
     }
 
-    m->fil  = nf;                             /* FIL is self-contained; copy ok */
+    m->fil  = nf;
     m->open = true;
     m->ro   = ro;
-    m->size = (uint32_t)f_size(&m->fil);
+    m->size = (uint32_t)f_size(m->fil);
     snprintf(m->name, sizeof m->name, "%s", filename);
 
     /* The media under this (ctrl,unit) just changed - drop any cached lines from
      * the previous image so a read can't return stale data. */
     ndm_bcache_invalidate((uint8_t)c, u);
 
-    if (persist)
-        ndm_media_config_save();
+    if (persist && g_change_hook != NULL)
+        g_change_hook(c, u, m->name);
     return true;
+}
+
+void ndm_media_set_change_hook(ndm_media_change_fn fn)
+{
+    g_change_hook = fn;
+}
+
+bool ndm_media_attach_quiet(ndm_ctrl ctrl, uint8_t unit, const char *filename)
+{
+    bool ok;
+    ndm_media_lock();
+    ok = media_open(ctrl, unit, filename, false);
+    ndm_media_unlock();
+    return ok;
+}
+
+int ndm_media_slot(const char *kind, uint8_t tw)
+{
+    int i;
+    if (kind != NULL && strcasecmp(kind, "winchester") == 0)
+        kind = "wd";
+    for (i = 0; i < NDM_CTRL_COUNT; i++)
+        if (kind != NULL && strcasecmp(kind, CTRL[i].name) == 0 && CTRL[i].tw == tw)
+            return i;
+    return -1;
+}
+
+uint8_t ndm_media_ctrl_tw(ndm_ctrl ctrl)
+{
+    return ((int)ctrl >= 0 && ctrl < NDM_CTRL_COUNT) ? CTRL[ctrl].tw : 0u;
 }
 
 /* --- init -------------------------------------------------------------- */
@@ -132,6 +227,9 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
 void ndm_media_init(void)
 {
     memset(g_units, 0, sizeof(g_units));
+    memset(g_fil_used, 0, sizeof(g_fil_used));
+    if (g_media_lock == NULL)
+        g_media_lock = xSemaphoreCreateRecursiveMutex();
 }
 
 /* --- attachment / discovery -------------------------------------------- */
@@ -173,15 +271,32 @@ int ndm_media_list(ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max)
 
 bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename)
 {
-    return media_open(ctrl, unit, filename, true);
+    bool ok;
+    ndm_media_lock();
+    ok = media_open(ctrl, unit, filename, true);
+    ndm_media_unlock();
+    return ok;
 }
 
+static bool media_eject(ndm_ctrl ctrl, uint8_t unit);
+
 bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit)
+{
+    bool ok;
+    ndm_media_lock();
+    ok = media_eject(ctrl, unit);
+    ndm_media_unlock();
+    return ok;
+}
+
+static bool media_eject(ndm_ctrl ctrl, uint8_t unit)
 {
     media_unit *m = unit_at(ctrl, unit);
     if (m == NULL || !m->open)
         return false;
-    f_close(&m->fil);
+    f_close(m->fil);
+    fil_give(m->fil);
+    m->fil    = NULL;
     m->open   = false;
     m->ro     = false;
     m->active = false;
@@ -189,7 +304,8 @@ bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit)
     m->name[0] = '\0';
     ndm_bcache_invalidate((uint8_t)ctrl, unit);   /* drop the ejected image's lines */
     ndm_fs_unmount();                         /* release this image's ref */
-    ndm_media_config_save();
+    if (g_change_hook != NULL)
+        g_change_hook(ctrl, unit, NULL);
     return true;
 }
 
@@ -204,32 +320,40 @@ const char *ndm_media_attached(ndm_ctrl ctrl, uint8_t unit)
 bool ndm_media_read(ndm_ctrl ctrl, uint8_t unit, uint32_t pos,
                     uint8_t *buf, uint32_t len)
 {
-    media_unit *m = unit_at(ctrl, unit);
-    UINT br;
-    if (m == NULL || !m->open || buf == NULL)
-        return false;
-    if (f_lseek(&m->fil, pos) != FR_OK)
-        return false;
-    if (f_read(&m->fil, buf, len, &br) != FR_OK)
-        return false;
-    return br == len;
+    media_unit *m;
+    UINT br = 0;
+    bool ok = false;
+
+    ndm_media_lock();                         /* seek + read as one */
+    m = unit_at(ctrl, unit);
+    if (m != NULL && m->open && buf != NULL &&
+        f_lseek(m->fil, pos) == FR_OK &&
+        f_read(m->fil, buf, len, &br) == FR_OK)
+        ok = (br == len);
+    ndm_media_unlock();
+    return ok;
 }
 
 bool ndm_media_write(ndm_ctrl ctrl, uint8_t unit, uint32_t pos,
                      const uint8_t *buf, uint32_t len)
 {
-    media_unit *m = unit_at(ctrl, unit);
-    UINT bw;
+    media_unit *m;
+    UINT bw = 0;
+    bool ok = false;
+
+    ndm_media_lock();                         /* seek + write as one */
+    m = unit_at(ctrl, unit);
     /* Refuse when read-only OR live: a bus-bound unit is being served to a
      * running OS whose cache we must not undercut (see ndm_media.h). */
-    if (m == NULL || !m->open || m->ro || m->active || buf == NULL)
-        return false;
-    if (f_lseek(&m->fil, pos) != FR_OK)
-        return false;
-    if (f_write(&m->fil, buf, len, &bw) != FR_OK)
-        return false;
-    f_sync(&m->fil);                          /* flush - writes are rare */
-    return bw == len;
+    if (m != NULL && m->open && !m->ro && !m->active && buf != NULL &&
+        f_lseek(m->fil, pos) == FR_OK &&
+        f_write(m->fil, buf, len, &bw) == FR_OK)
+    {
+        f_sync(m->fil);                       /* flush - writes are rare */
+        ok = (bw == len);
+    }
+    ndm_media_unlock();
+    return ok;
 }
 
 uint32_t ndm_media_size(ndm_ctrl ctrl, uint8_t unit)
@@ -307,14 +431,11 @@ bool ndm_media_writable(ndm_ctrl ctrl, uint8_t unit)
 
 /* --- config ------------------------------------------------------------ */
 
-/* Map a controller name (case-insensitive) to its enum, or -1. */
+/* Map a controller name (case-insensitive) to its thumbwheel-0 slot, or -1.
+ * The old /ndm.cfg knows only one controller of each kind. */
 static int ctrl_from_name(const char *name)
 {
-    int i;
-    for (i = 0; i < NDM_CTRL_COUNT; i++)
-        if (strcasecmp(name, CTRL[i].name) == 0)
-            return i;
-    return -1;
+    return ndm_media_slot(name, 0u);
 }
 
 /* Parse one "ctrl.unit = filename" line (in place; skips blanks and #). */
@@ -336,13 +457,16 @@ static void parse_cfg_line(char *line)
     media_open((ndm_ctrl)c, (uint8_t)p.unit, p.value, false);
 }
 
-/* Fill still-empty units from their default image, if that file exists. */
-static void apply_defaults(void)
+/* Fill still-empty units from their default image, if that file exists.
+ * Thumbwheel-0 slots only: the default names carry no thumbwheel. */
+void ndm_media_apply_defaults(void)
 {
     int c;
     uint8_t u;
     for (c = 0; c < NDM_CTRL_COUNT; c++)
     {
+        if (CTRL[c].tw != 0u)
+            continue;
         for (u = 0; u < CTRL[c].units; u++)
         {
             media_unit *m = &g_units[c][u];
@@ -372,7 +496,7 @@ void ndm_media_config_load(void)
             parse_cfg_line(line);
         f_close(&f);
     }
-    apply_defaults();                         /* fill units the cfg left empty */
+    ndm_media_apply_defaults();               /* fill units the cfg left empty */
 
     ndm_fs_unmount();
 }
@@ -390,7 +514,7 @@ void ndm_media_config_save(void)
     {
         f_puts("# NDModulE media config - controller.unit = image filename\r\n", &f);
         for (c = 0; c < NDM_CTRL_COUNT; c++)
-            for (u = 0; u < CTRL[c].units; u++)
+            for (u = 0; u < CTRL[c].units && CTRL[c].tw == 0u; u++)
                 if (g_units[c][u].open)
                     f_printf(&f, "%s.%u = %s\r\n",
                              CTRL[c].name, (unsigned)u, g_units[c][u].name);

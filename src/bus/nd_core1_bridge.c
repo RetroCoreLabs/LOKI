@@ -3,14 +3,14 @@
 **                                                                        **
 ** The block buffer a storage request points at lives in the device's     **
 ** SRAM (nd_floppy_dma.block_buf). Ownership is handed core1->core0 by the  **
-** request ring and back by the reply ring. Memory ordering comes from the  **
-** SPSC ring's __dmb() barriers (nd_spsc.h), NOT a spinlock - this bridge   **
-** uses the lock-free nd_spsc, not a pico queue_t. On the reply ring core 0 **
-** issues a release barrier (its buffer writes land BEFORE it publishes the **
-** reply head) and core 1's poll() issues the matching acquire barrier      **
-** (it observes the head BEFORE reading the buffer), so core 0 filling the  **
-** buffer happens-before core 1 reads it on poll(). Exactly the nd_storage  **
-** async contract, just with the two sides on different cores.             **
+** request ring and back by the controller's own reply mailbox. Memory      **
+** ordering comes from __dmb() barriers, NOT a spinlock: the request ring   **
+** is the lock-free nd_spsc; for the reply core 0 issues a release barrier  **
+** (its buffer writes land BEFORE it publishes the reply id) and core 1's   **
+** poll() issues the matching acquire barrier (it sees the id BEFORE it     **
+** reads the buffer), so core 0 filling the buffer happens-before core 1    **
+** reads it on poll(). Each controller has its own slot, so one controller's**
+** op in flight never holds back another's start.                          **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -19,7 +19,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#include "pico/multicore.h"    /* tight_loop_contents() while spinning on a full ring */
+#include "hardware/sync.h"     /* __dmb() - the reply mailbox barriers */
 
 #include "nd_spsc.h"           /* lock-free cross-core ring (NOT pico queue_t) */
 
@@ -63,7 +63,11 @@ static nd_spsc     g_char_out;
 static bool        g_inited = false;
 
 #if NDM_ENABLE_FAT
-#define ND_BRIDGE_STOR_DEPTH  4   /* only one op outstanding; power of two */
+/* One request slot per media slot (= per disc controller), so a controller
+ * with an op in flight never stops another from starting one. The request
+ * ring holds one op per controller at most; the SD card itself is still
+ * read by core 0 one op at a time, in the order the ops came in. */
+#define ND_BRIDGE_STOR_DEPTH  16   /* >= NDM_CTRL_COUNT; power of two */
 
 /* Storage request (core 1 PRODUCER -> core 0 CONSUMER). buffer is the device's
  * SRAM block buf. */
@@ -72,110 +76,126 @@ typedef struct
     uint32_t id;
     uint8_t  op;        /* nd_storage_op */
     uint8_t  unit;
-    uint8_t  ctrl;      /* ndm_ctrl - which controller's media (floppy, smd, ...) */
+    uint8_t  ctrl;      /* ndm_ctrl - which controller's media slot */
     uint32_t position;  /* byte position (uint32 is fine, images < 4 GiB) */
     uint8_t *buffer;
     uint32_t byte_count;
 } bridge_stor_req;
 
-/* Storage reply (core 0 PRODUCER -> core 1 CONSUMER). */
+static bridge_stor_req g_stor_req_buf[ND_BRIDGE_STOR_DEPTH];
+static nd_spsc         g_stor_req;
+
+/* Per-controller state.
+ *   pending  core 1 only: id of the op in flight, 0 = idle.
+ *   orphan   core 1 only: an op its queue gave up at master clear; the slot
+ *            stays taken until core 0's reply for it has come, because core 0
+ *            may still be reading or writing the device's buffer.
+ *   rsp_id / rsp_ok  the reply mailbox, core 0 PRODUCER -> core 1 CONSUMER:
+ *            core 0 writes rsp_ok, a barrier, then rsp_id; core 1 reads
+ *            rsp_id, a barrier, then rsp_ok and the buffer. Aligned 32-bit
+ *            stores are single-copy atomic on the M33 (nd_spsc.h). */
 typedef struct
 {
-    uint32_t id;
-    uint8_t  ok;
-} bridge_stor_rsp;
+    uint32_t          pending;
+    uint32_t          orphan;
+    volatile uint32_t rsp_id;
+    volatile uint32_t rsp_ok;
+} bridge_slot;
 
-static bridge_stor_req g_stor_req_buf[ND_BRIDGE_STOR_DEPTH];
-static bridge_stor_rsp g_stor_rsp_buf[ND_BRIDGE_STOR_DEPTH];
-static nd_spsc         g_stor_req;
-static nd_spsc         g_stor_rsp;
+static bridge_slot g_slot[NDM_CTRL_COUNT];
+static uint32_t    g_next_id = 1;   /* core 1 only */
 
-/* --- core-1 storage backend -------------------------------------------- *
- * g_pending_id and g_next_id are touched ONLY by core 1 (start/poll/busy are
- * all called from nd_storage_queue_tick, which runs in the core-1 loop). */
-static uint32_t g_next_id    = 1;
-static uint32_t g_pending_id = 0;   /* 0 = idle */
-
-/* MASTER CLEAR (nd_master_clear.h). The op in flight was abandoned by its
- * queue: core 0 may still be reading or writing the device's buffer, and its
- * reply will still come. g_orphan_id holds its id; the slot stays taken
- * (g_pending_id) until that reply has been taken off the ring here, so no
- * new op can start - and the device layer holds its DMA - until core 0 has
- * let go of the buffer. Core 1 only, like g_pending_id. */
-static uint32_t g_orphan_id = 0;    /* 0 = none */
-
-/* Take the abandoned op's reply if it has come. Only one op is ever
- * outstanding, so the reply on the ring while an orphan exists is its own. */
-static void stor_reap_orphan(void)
+static bool slot_replied(const bridge_slot *s, uint32_t id)
 {
-    bridge_stor_rsp r;
+    if (s->rsp_id != id)
+        return false;
+    __dmb();                        /* acquire: reply id before buffer/ok */
+    return true;
+}
 
-    if (g_orphan_id == 0)
+/* Take an abandoned op's reply if it has come. */
+static void stor_reap_orphan(bridge_slot *s)
+{
+    if (s->orphan == 0u || !slot_replied(s, s->orphan))
         return;
-    if (!nd_spsc_try_remove(&g_stor_rsp, &r))  /* core 1 CONSUMER */
-        return;
-    g_orphan_id  = 0;
-    g_pending_id = 0;
+    s->orphan  = 0u;
+    s->pending = 0u;
+}
+
+static bridge_slot *slot_of(void *ctx)
+{
+    return &g_slot[(uintptr_t)ctx];
 }
 
 static bool stor_start(void *ctx, nd_storage_request *req)
 {
+    bridge_slot    *s = slot_of(ctx);
     bridge_stor_req m;
-    stor_reap_orphan();
-    if (g_pending_id != 0)
-        return false;               /* one at a time (GLOBAL - serialises the SD
-                                     * across ALL controllers' queues) */
+
+    stor_reap_orphan(s);
+    if (s->pending != 0u)
+        return false;               /* this controller's op still in flight */
 
     m.id         = g_next_id;
     m.op         = (uint8_t)req->op;
     m.unit       = req->unit;
-    m.ctrl       = (uint8_t)(uintptr_t)ctx;   /* the dev's ndm_ctrl (see accessor) */
+    m.ctrl       = (uint8_t)(uintptr_t)ctx;
     m.position   = (uint32_t)req->position;
     m.buffer     = req->buffer;
     m.byte_count = req->byte_count;
     if (!nd_spsc_try_add(&g_stor_req, &m))  /* core 1 PRODUCER */
-        return false;               /* request ring full - engine retries */
+        return false;               /* request ring full - the queue retries */
 
-    g_pending_id = g_next_id;
-    if (++g_next_id == 0)
-        g_next_id = 1;
+    s->pending = g_next_id;
+    if (++g_next_id == 0u)
+        g_next_id = 1u;
     return true;
 }
 
 static bool stor_poll(void *ctx, nd_storage_request *req)
 {
-    bridge_stor_rsp r;
-    (void)ctx;
-    if (g_pending_id == 0 || g_orphan_id != 0)
+    bridge_slot *s = slot_of(ctx);
+    bool ok;
+
+    if (s->pending == 0u || s->orphan != 0u)
         return false;               /* nothing of this queue's in flight */
-    if (!nd_spsc_try_remove(&g_stor_rsp, &r))  /* core 1 CONSUMER */
+    if (!slot_replied(s, s->pending))
         return false;               /* core 0 not done yet */
 
-    /* Only one op is ever outstanding, so r.id == g_pending_id by construction. */
-    req->error  = (r.ok == 0);
-    req->result = (r.ok != 0) ? (int32_t)req->byte_count : 0;
+    ok = (s->rsp_ok != 0u);
+    req->error  = !ok;
+    req->result = ok ? (int32_t)req->byte_count : 0;
     req->done   = true;
-    g_pending_id = 0;
+    s->pending  = 0u;
     return true;
 }
 
 static bool stor_busy(void *ctx)
 {
-    (void)ctx;
-    stor_reap_orphan();
-    return g_pending_id != 0;
+    bridge_slot *s = slot_of(ctx);
+    stor_reap_orphan(s);
+    return s->pending != 0u;
 }
 
 void nd_core1_bridge_storage_abandon(void)
 {
-    if (g_pending_id != 0)
-        g_orphan_id = g_pending_id;
+    int i;
+    for (i = 0; i < (int)NDM_CTRL_COUNT; i++)
+        if (g_slot[i].pending != 0u)
+            g_slot[i].orphan = g_slot[i].pending;
 }
 
 bool nd_core1_bridge_storage_settled(void)
 {
-    stor_reap_orphan();
-    return g_orphan_id == 0;
+    int  i;
+    bool settled = true;
+    for (i = 0; i < (int)NDM_CTRL_COUNT; i++)
+    {
+        stor_reap_orphan(&g_slot[i]);
+        if (g_slot[i].orphan != 0u)
+            settled = false;
+    }
+    return settled;
 }
 
 /* SRAM-only table lookups (no SD I/O) - safe to run on core 1. Routes by the
@@ -191,18 +211,17 @@ static bool stor_info(void *ctx, uint8_t unit,
     return true;
 }
 
-/* One nd_storage_dev per controller. The callbacks are shared; only the ctx
- * differs - it carries the ndm_ctrl so stor_start stamps the request and
- * stor_info routes the query. All devs share the ONE global in-flight slot
- * (g_pending_id), so the single SD/FatFs stack stays serialised no matter how
- * many controllers' queues feed it. Built lazily on first request. */
+/* One nd_storage_dev per media slot. The callbacks are shared; only the ctx
+ * differs - it carries the ndm_ctrl so stor_start stamps the request, the
+ * reply lands in that slot's mailbox, and stor_info routes the query. Built
+ * lazily on first request. */
 static nd_storage_dev g_stor_devs[NDM_CTRL_COUNT];
 static bool           g_stor_devs_built = false;
 
 const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
 {
     if (ctrl >= NDM_CTRL_COUNT)
-        ctrl = (uint8_t)NDM_CTRL_FLOPPY;
+        return NULL;
 
     if (!g_stor_devs_built)
     {
@@ -282,7 +301,6 @@ void nd_core1_bridge_init(void)
     nd_spsc_init(&g_char_out, g_char_out_buf, sizeof(bridge_char), ND_BRIDGE_CHAR_DEPTH);
 #if NDM_ENABLE_FAT
     nd_spsc_init(&g_stor_req, g_stor_req_buf, sizeof(bridge_stor_req), ND_BRIDGE_STOR_DEPTH);
-    nd_spsc_init(&g_stor_rsp, g_stor_rsp_buf, sizeof(bridge_stor_rsp), ND_BRIDGE_STOR_DEPTH);
 #endif
     g_inited = true;
 }
@@ -306,20 +324,21 @@ void nd_core1_bridge_service(void)
         bridge_stor_req sm;
         while (nd_spsc_try_remove(&g_stor_req, &sm))   /* core 0 CONSUMER */
         {
-            bridge_stor_rsp r;
             bool ok;
             /* Go through the PSRAM block cache, not straight to the media: a
              * resident page serves without touching the SD, and writes are
              * write-through so durability is unchanged. Same (ctrl,unit,pos,len)
              * contract as ndm_media_read/write. */
+            /* Under the media lock: an image swap (console task) cannot come
+             * between this read and the cache keeping its data. */
+            ndm_media_lock();
             if (sm.op == ND_STORAGE_READ_BLOCK)
                 ok = ndm_bcache_read (sm.ctrl, sm.unit, sm.position,
                                       sm.buffer, sm.byte_count);
             else
                 ok = ndm_bcache_write(sm.ctrl, sm.unit, sm.position,
                                       sm.buffer, sm.byte_count);
-            r.id = sm.id;
-            r.ok = ok ? 1u : 0u;
+            ndm_media_unlock();
 
             g_stor_op_count++;   /* always-on disk-activity tick (LED machine) */
 
@@ -330,11 +349,14 @@ void nd_core1_bridge_service(void)
             if (g_iolog_on)
                 iolog_emit(&sm, ok);
 #endif
-            /* Reply MUST reach core 1. The ring holds ND_BRIDGE_STOR_DEPTH and
-             * only one op is ever outstanding, so this spin effectively never
-             * turns - but bound it and yield the bus while it does (core 0). */
-            while (!nd_spsc_try_add(&g_stor_rsp, &r))   /* core 0 PRODUCER */
-                tight_loop_contents();
+            /* Reply into the controller's mailbox: result, release barrier
+             * (the buffer and the result land first), then the id. */
+            if (sm.ctrl < (uint8_t)NDM_CTRL_COUNT)
+            {
+                g_slot[sm.ctrl].rsp_ok = ok ? 1u : 0u;
+                __dmb();
+                g_slot[sm.ctrl].rsp_id = sm.id;
+            }
         }
     }
 #endif

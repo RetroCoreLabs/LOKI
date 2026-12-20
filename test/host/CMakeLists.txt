@@ -44,6 +44,7 @@ set(NDM_HOST_INCLUDES
     ${CMAKE_CURRENT_LIST_DIR}/shim
     ${NDCORE}/include
     ${SRC_BUS}
+    ${REPO_ROOT}/src/config
     ${CMAKE_CURRENT_LIST_DIR}
 )
 
@@ -154,6 +155,13 @@ ndm_host_test(host_term_backend test_term_backend.c
 ndm_host_test(host_config test_config.c ${REPO_ROOT}/src/config/ndm_config.c)
 target_include_directories(host_config PRIVATE ${REPO_ROOT}/src/config)
 
+# 2d6. The core-1 <-> core-0 storage bridge: one request slot and reply
+#      mailbox per disc controller (a busy one never holds up another),
+#      master-clear settle. Core 0's service runs against a fake block cache.
+ndm_host_test(host_core1_bridge test_core1_bridge.c ${SRC_BUS}/nd_core1_bridge.c)
+target_include_directories(host_core1_bridge PRIVATE ${REPO_ROOT}/src/fs)
+target_compile_definitions(host_core1_bridge PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_DEBUG=0)
+
 # 2e. SD CSD capacity decode (pure v1/v2 bit-math extracted from sd_spi.c).
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)
@@ -190,6 +198,7 @@ target_include_directories(host_blockcache PRIVATE ${REPO_ROOT}/src/fs)
 add_executable(host_dispatch
     test_dispatch.c
     ${SRC_BUS}/nd_devices.c
+    ${REPO_ROOT}/src/config/ndm_config.c
     ${SRC_BUS}/nd_master_clear.c
     ${SRC_BUS}/nd_terminal_backend.c
     host_stubs.c
@@ -213,6 +222,7 @@ add_executable(host_bus_integration
     test_bus_integration.c
     ${SRC_BUS}/nd_bus_slave.c
     ${SRC_BUS}/nd_devices.c
+    ${REPO_ROOT}/src/config/ndm_config.c
     ${SRC_BUS}/nd_master_clear.c
     ${SRC_BUS}/nd_terminal_backend.c
     host_stubs.c
@@ -280,6 +290,7 @@ if(NDM_PIOASM)
         ${SRC_BUS}/nd_bus_ident_gate.c
         ${SRC_BUS}/nd_intmap.c
         ${SRC_BUS}/nd_devices.c
+        ${REPO_ROOT}/src/config/ndm_config.c
         ${SRC_BUS}/nd_master_clear.c
         ${SRC_BUS}/nd_terminal_backend.c
         ${SRC_BUS}/nd_ndmem.c

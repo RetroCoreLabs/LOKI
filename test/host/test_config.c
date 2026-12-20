@@ -221,6 +221,14 @@ int main(void)
         (void)ndm_config_record_build(rec, sizeof(rec), txt, n);
         rec[4] = 2u;
         CHECK(!ndm_config_record_check(rec, sizeof(rec), &tp, &tl), "other version refused");
+
+        /* Built in place: the text written straight behind the header. */
+        memset(rec, 0xFF, sizeof(rec));
+        n = ndm_config_write(&d, (char *)&rec[NDM_CFG_REC_HDR], sizeof(rec) - NDM_CFG_REC_HDR);
+        r = ndm_config_record_build(rec, sizeof(rec), (const char *)&rec[NDM_CFG_REC_HDR], n);
+        CHECK(r == NDM_CFG_REC_HDR + n, "in-place record built");
+        CHECK(ndm_config_record_check(rec, sizeof(rec), &tp, &tl), "in-place record good");
+        CHECK(tl == n && memcmp(tp, txt, n) == 0, "in-place text same as before");
     }
 
     TD_DONE();

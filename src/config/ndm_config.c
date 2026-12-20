@@ -515,7 +515,7 @@ size_t ndm_config_record_build(uint8_t *rec, size_t size, const char *text, size
     put32(&rec[4], NDM_CFG_REC_VERSION);
     put32(&rec[8], (uint32_t)len);
     put32(&rec[12], crc32((const uint8_t *)text, len));
-    memcpy(&rec[NDM_CFG_REC_HDR], text, len);
+    memmove(&rec[NDM_CFG_REC_HDR], text, len);   /* text may already be there */
     return NDM_CFG_REC_HDR + len;
 }
 

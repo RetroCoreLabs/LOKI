@@ -26,20 +26,58 @@
 extern "C" {
 #endif
 
-/** Controller kinds. Folder + default image names come from a descriptor. */
+/** Media slots: one per disc controller INSTANCE (kind + thumbwheel), so
+ *  two floppy controllers have their own images. The first four are the
+ *  thumbwheel-0 controllers and keep their old numbers; the rest follow.
+ *  Folder + default image names come from a descriptor. Unit counts are what
+ *  the NDDeviceCore controller selects (floppy 2 select bits = 4 drives,
+ *  ND_SMD_MAX_UNITS 4, ND_WD_MAX_UNITS 2). */
 typedef enum
 {
-    NDM_CTRL_FLOPPY = 0,   /* /floppy/FLOPPY0.IMG … , units 0-1  */
-    NDM_CTRL_SMD,          /* /smd/SMD0.IMG …        , units 0-4  */
-    NDM_CTRL_SCSI,         /* /scsi/SCSI0.IMG …      , units 0-6  (later) */
-    NDM_CTRL_WD,           /* /wd/wd0.img …          , units 0-3  (later) */
+    NDM_CTRL_FLOPPY = 0,   /* floppy tw 0: /floppy/FLOPPY0.IMG …, units 0-3 */
+    NDM_CTRL_SMD,          /* smd tw 0:    /smd/SMD0.IMG …,       units 0-3 */
+    NDM_CTRL_SCSI,         /* /scsi/SCSI0.IMG …,      units 0-6  (later)    */
+    NDM_CTRL_WD,           /* winchester tw 0: /wd/wd0.img …,     units 0-1 */
+    NDM_CTRL_FLOPPY_TW1,   /* floppy tw 1 (images by name only, no defaults) */
+    NDM_CTRL_SMD_TW1,
+    NDM_CTRL_SMD_TW2,
+    NDM_CTRL_SMD_TW3,
+    NDM_CTRL_WD_TW1,
     NDM_CTRL_COUNT
 } ndm_ctrl;
+
+/** Slot of the controller kind ("floppy", "smd", "winchester"/"wd", "scsi")
+ *  at thumbwheel tw, or -1. */
+int ndm_media_slot(const char *kind, uint8_t tw);
+
+/** Thumbwheel of a slot. */
+uint8_t ndm_media_ctrl_tw(ndm_ctrl ctrl);
+
+/** How many images may be open at once over all slots (each open image
+ *  holds a FatFs file object with its 512-byte buffer). */
+#define NDM_MEDIA_OPEN_MAX 12
+
+/** Called after every attach or eject (name NULL = ejected), so the
+ *  configuration can record it. */
+typedef void (*ndm_media_change_fn)(ndm_ctrl ctrl, uint8_t unit, const char *name);
+void ndm_media_set_change_hook(ndm_media_change_fn fn);
 
 #define NDM_NAME_MAX 64    /* attached filename (folder-relative)          */
 
 /** Initialise the table (all units empty). Call once at boot. */
 void ndm_media_init(void);
+
+/* --- the media lock (core 0 tasks only, never core 1) -------------------- *
+ * The disc service task (block I/O for the controllers) and the console task
+ * (attach, eject, floppy swap, diagnostics) both use the open image files.
+ * One recursive lock makes each of these whole: a seek + read/write pair, an
+ * attach or eject (with its block-cache flush), and the service's block-cache
+ * call around a read (so data read from an image just swapped out cannot be
+ * cached after the swap flushed it). attach/eject/read/write take it
+ * themselves; the service takes it around ndm_bcache_read/write. No-op
+ * before the scheduler runs (boot is single-threaded). */
+void ndm_media_lock(void);
+void ndm_media_unlock(void);
 
 /* --- attachment / discovery (console + ESP32 front-ends) --------------- */
 
@@ -56,13 +94,15 @@ int ndm_media_list(ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max);
 /**
  * Attach a file to a unit. `filename` is folder-relative (the controller's
  * folder is implied); a leading '/' is taken as an absolute path. Any current
- * image on the unit is replaced. Persists to /ndm.cfg. Opens read-write, or
+ * image on the unit is replaced. Reported to the change hook (the
+ * configuration; saved to flash by `config save`). Opens read-write, or
  * read-only if the card/file will not allow writing.
  * @return true on success (the old image is left untouched on failure).
  */
 bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename);
 
-/** Detach + close the image on a unit. Persists. @return true if one was open. */
+/** Detach + close the image on a unit. Reported to the change hook.
+ *  @return true if one was open. */
 bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit);
 
 /** Attached filename (folder-relative), or NULL if the unit is empty. */
@@ -103,17 +143,27 @@ bool ndm_media_writable(ndm_ctrl ctrl, uint8_t unit);
 /* --- config (/ndm.cfg) ------------------------------------------------- */
 
 /** Read /ndm.cfg and open the listed images; empty units fall back to their
- *  default image if that file exists. Safe to call with no card (no-op). */
+ *  default image if that file exists. Safe to call with no card (no-op).
+ *  Since the saved configuration (src/config) holds the images, this is only
+ *  used by `config` to import an old card that has no configuration yet. */
 void ndm_media_config_load(void);
 
-/** Rewrite /ndm.cfg from the current attachments. */
+/** Rewrite /ndm.cfg from the current attachments (old format). */
 void ndm_media_config_save(void);
+
+/** Open the default image (<folder>/<PREFIX><unit><ext>) on every empty
+ *  unit of the thumbwheel-0 slots where that file exists. */
+void ndm_media_apply_defaults(void);
+
+/** Open an image without reporting it to the change hook (used when the
+ *  configuration itself is being applied at boot). */
+bool ndm_media_attach_quiet(ndm_ctrl ctrl, uint8_t unit, const char *filename);
 
 /* --- descriptor introspection (front-ends) ----------------------------- */
 
 const char *ndm_media_ctrl_name(ndm_ctrl ctrl);    /* "floppy", "smd", …    */
 const char *ndm_media_ctrl_folder(ndm_ctrl ctrl);  /* "/floppy", …          */
-uint8_t     ndm_media_ctrl_units(ndm_ctrl ctrl);    /* 2, 5, 7, 4           */
+uint8_t     ndm_media_ctrl_units(ndm_ctrl ctrl);    /* 4, 4, 7, 2, ...      */
 
 #ifdef __cplusplus
 }

@@ -6,6 +6,7 @@
 ** Ronny Hansen                                                          **
 ***************************************************************************/
 
+#include "ndm_config_fw.h"   /* `config` */
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -76,6 +77,7 @@ static void handle_guard(const char *args);
 
 /* Forward decl: defined near the bottom, referenced in the ROOT table. */
 static void handle_led(const char *args);
+static void handle_config(const char *args);
 
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
@@ -99,12 +101,13 @@ static const command ROOT_COMMANDS[] = {
     { "dos",   "enter FAT filesystem mode (SD card)",            handle_dos   },
 #endif
 #if NDM_ENABLE_FAT
-    { "floppy","swap floppy images (list/attach/eject)",         handle_floppy },
+    { "floppy","floppy <drive> <image> swaps; floppy = menu",   handle_floppy },
 #endif
 #if NDM_ENABLE_BUSSIM
     { "connect","attach console to a terminal line: connect <n>", handle_connect, true },
     { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard, true },
 #endif
+    { "config", "devices, thumbwheels, memory, images: config help", handle_config },
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
 #if NDM_ENABLE_HWTEST
     { "hwtest", "bench test of a new LOKI board: hwtest help",  handle_hwtest, true },
@@ -369,6 +372,11 @@ void handle_reset(const char *args)
 /* `led auto|keepalive|io|on|off` - pick how the on-board LED behaves; bare `led`
  * shows the current mode. Not persisted: a reset returns to AUTO (keepalive until
  * the first disk op, then I/O-activity, falling back after 30 s idle). */
+static void handle_config(const char *args)
+{
+    ndm_config_command(args);
+}
+
 static void handle_led(const char *args)
 {
     if (args != NULL && *args != '\0')

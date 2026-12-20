@@ -189,3 +189,17 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
     g_sdev[ctrl].ctx   = &g_store[ctrl];
     return &g_sdev[ctrl];
 }
+
+/* nd_devices_init() asks the media layer which slot serves a controller.
+ * The real table is in ndm_media.c (FatFs); the factory configuration these
+ * tests run has only thumbwheel-0 controllers, whose slots are these. */
+int ndm_media_slot(const char *kind, uint8_t tw)
+{
+    if (tw != 0u)
+        return -1;
+    if (strcmp(kind, "floppy") == 0)
+        return (int)NDM_CTRL_FLOPPY;
+    if (strcmp(kind, "smd") == 0)
+        return (int)NDM_CTRL_SMD;
+    return -1;
+}
