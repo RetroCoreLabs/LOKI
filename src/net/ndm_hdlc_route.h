@@ -51,7 +51,6 @@ extern "C" {
 #define NDM_HDLC_ROUTE_OFF        0u
 #define NDM_HDLC_ROUTE_TCP_SERVER 1u
 #define NDM_HDLC_ROUTE_TCP_CLIENT 2u
-#define NDM_HDLC_ROUTE_XMSG_NODE  3u
 
 #define NDM_HR_FRAME_MAX   2048u   /* longest frame (address + control + information) */
 #define NDM_HR_QUEUE       4u      /* frames held each way                            */

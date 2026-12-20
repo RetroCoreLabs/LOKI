@@ -14,12 +14,13 @@ USB console); the ESP never sees the bus and the RP2350 never sees TCP.
 |---|---|---|
 | **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
 | **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
-| **HDLC line, internal XMSG node** | the ESP runs libxmsg (LAPB + XMSG node, as XMSGGW does); users `CONNECT <node>` from the same menu to a TAD session in SINTRAN | the same `HDLC_*` frames: to SINTRAN it is a cable to another XMSG machine |
-| **FTP** | port 21: SINTRAN files over XMSG/COSMOS (internal node route), and LOKI's SD card (disk images, config) | `FILE_*` for the SD card; SINTRAN files travel as ordinary HDLC frames |
+| **FTP (not decided)** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
 | **Clock, status** | NTP; push events to connected clients | `CLOCK_SET`, `BUS_MASTER_CLEAR` |
 
-One HDLC channel has one route at a time (LAPB is point to point). The RP2350 does not know or care
-which route is active: it only moves `HDLC_FRAME`s.
+**The ESP is a raw transport only.** It runs no XMSG node, no LAPB and no COSMOS: HDLC frames pass
+through it untouched between TCP and the emulated controller, and terminal bytes between a telnet or
+SSH client and an emulated terminal line. Each HDLC controller has its own route: listen on a port,
+or dial out to a host and port. The RP2350 does not know or care which: it only moves `HDLC_FRAME`s.
 
 ## 2. Wires (LOKI rev1)
 
@@ -237,7 +238,7 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
 | Type | Name | Dir | Data |
 |---|---|---|---|
 | 0x50 | `HDLC_FRAME` | both | u8 channel, u8 flags (bit 0 first piece, 1 last piece, 2 abort, 3 FCS was bad on the TCP line), up to 490 bytes of the frame |
-| 0x51 | `HDLC_LINK` | ESP → RP | u8 channel, u8 state (0 down, 1 up), u8 route (0 off, 1 TCP server, 2 TCP client, 3 internal XMSG node) |
+| 0x51 | `HDLC_LINK` | ESP → RP | u8 channel, u8 state (0 down, 1 up), u8 route (0 off, 1 TCP server, 2 TCP client) |
 | 0x52 | `HDLC_CREDIT` | both | u8 channel, u8 frames: how many more complete frames the sender of the credit will take |
 | 0x53 | `HDLC_CONFIG` | RP → ESP | u8 channel, u8 route, u16 TCP port, host name or address (client route) → `HDLC_RESULT`. Stored by the ESP |
 | 0x5F | `HDLC_RESULT` | ESP → RP | u8 status |
@@ -289,12 +290,11 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 
 ## 7. Terminal server
 
-- The ESP listens for telnet on port 23 (later also SSH). After login it shows the gateway console
-  (users and PBKDF2 passwords as in XMSGGW) with, among others:
+- The ESP listens for telnet on port 23 (later also SSH). After login (users and PBKDF2 passwords,
+  libxmsg's login code) it shows a small menu:
   - `TERMINALS`: the list from `CHAR_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
   - `CONNECT-TERM <n>`: `CHAR_OPEN`; on success raw bytes flow until the user's escape key or a
     disconnect, then `CHAR_CLOSE`;
-  - `CONNECT <node>`: XMSG TAD session (internal node route, §8);
   - `LOKI`: `CHAR_OPEN` on the LOKI CONSOLE port: LOKI's own command shell over the network, the
     same shell as on the USB serial port and at the same time (for a board with no USB cable).
   Optionally one TCP port per line (2300 + n) straight onto a line, without the menu.
@@ -312,37 +312,31 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
   as HDLCGW on USB and TCP. It listens (default port 1362, as HDLCGW's `TCP SERVER`) or dials out
   (`TCP CLIENT <host> <port>`). Peers: HDLCGW, nd100x, the RetroCore ND-100 emulator (byte-stuffed
   HDLC per its specification; exact framing to confirm), another LOKI.
-- **Internal XMSG node route.** The ESP runs libxmsg as XMSGGW does (LAPB, XMSG node, sessions in
-  PSRAM). libxmsg's line seam (`line_write()` out, `on_frame()` in) becomes `HDLC_FRAME` instead of
-  HDLCGW's bit-stuffing synchronous line. SINTRAN sees a neighbour node (e.g. D101). Users get
-  `CONNECT <node>` / TAD from the menu, and FTP to SINTRAN files (§9).
 - **Frames on the link** are address + control + information, **without FCS** (the TCP route checks
-  and adds it; the internal route has none). A frame longer than one message is sent in pieces:
+  and adds it). A frame longer than one message is sent in pieces:
   first piece with flag 0, last with flag 1 (a short frame is one piece with both). Abort drops a
   frame half received. A frame whose FCS failed on the TCP line is dropped and counted by default;
   with flag 3 it can be passed on so the emulated controller reports a CRC error as the real card.
-- **`HDLC_LINK`** up/down (TCP connected, or the internal node running) is what the emulated HDLC
+- **`HDLC_LINK`** up/down (TCP connected) is what the emulated HDLC
   controller shows the ND driver as carrier / line ready.
 - **`HDLC_CREDIT`**: the RP2350 grants frames as the ND has receive buffers set up in the emulated
-  controller; the ESP grants as its TCP or node queue has room. No frame is sent without credit.
+  controller; the ESP grants as its TCP queue has room. No frame is sent without credit.
 - **Configuration**: route, port and host per channel are ESP settings, set on the ESP's console or
   from LOKI's USB console through `HDLC_CONFIG`. One channel per emulated HDLC controller.
-- Master clear resets the emulated controller; LAPB re-establishes the link by itself. The TCP
-  connection (or internal node) stays.
+- Master clear resets the emulated controller; LAPB (in SINTRAN and at the far end) re-establishes
+  the link by itself. The TCP connection stays.
 
-## 9. FTP
+## 9. FTP to the SD card (not decided)
 
-One FTP user at a time, port 21, passive data port 2121, same gateway users as telnet (as XMSGGW).
+Whether the ESP offers FTP to LOKI's SD card at all is not decided. If it does: one FTP user at a
+time, port 21, passive data port 2121, the same users as telnet. No SINTRAN files (no COSMOS).
 
 ```
-/D100/SYSTEM/...      SINTRAN files over XMSG/COSMOS (internal node route; XMSGGW's FTP code)
-/LOKI/floppy/...      LOKI's SD card through FILE_* (images and ndm.cfg)
-/LOKI/smd/...
+/floppy/...      LOKI's SD card through FILE_* (images and loki.cfg)
+/smd/...
 ```
 
-- `/D100/...` adds nothing to the SPI link: COSMOS travels in HDLC frames. XMSGGW's limits carry
-  over: a listing runs at SINTRAN's ~0.2 s per file; an upload is buffered whole in PSRAM (≤ 1 MB).
-- `/LOKI/...` uses the `FILE_*` group; the RP2350 owns the SD card (FatFs on core 0). File access
+- The SD card side uses the `FILE_*` group; the RP2350 owns the SD card (FatFs on core 0). File access
   runs through the same core-0 service that does the emulated disks' SD I/O, so FatFs is never
   entered twice at once.
 - **Safety rule, enforced by the RP2350:** a file attached as an emulated unit
@@ -365,8 +359,8 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
 
 ## 11. ESP32 firmware
 
-- Home: **inside the LOKI repository** (decided). libxmsg is a submodule at `lib/libxmsg`
-  (libhdlc's RFC 1662 coder, LAPB, XMSG, the user store and login dialogue).
+- Home: **inside the LOKI repository** (decided). libxmsg is a submodule at `lib/libxmsg`; the ESP
+  uses only libhdlc's RFC 1662 coder and libxmsg's user store and login dialogue from it, no XMSG.
 - Portable parts already written and tested on the PC (plain C11, no ESP-IDF):
 
   | File | What it does | Host test |
@@ -377,9 +371,8 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
   | `src/net/ndm_hdlc_route.c` | RFC 1662 on TCP ↔ `HDLC_FRAME` pieces under frame credit, FCS checked and added, `HDLC_LINK` | `host_hdlc_route` |
 
   Not written yet: the sketch itself (SPI slave, Wi-Fi, TCP servers, menu, settings, login).
-  XMSGGW is an Arduino-on-ESP-IDF build for the S2 mini; it builds for the S3 with the board
-  settings below (checked 2026-12-16).
-- **Required S3 board settings** (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
+- **S3 board settings used for the size builds below** (XMSGGW was built only as a size reference;
+  the LOKI firmware does not use its code) (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
 
   | Setting | Value | fqbn option | Why |
   |---|---|---|---|
@@ -388,9 +381,6 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
   | Partition Scheme | **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)** | `PartitionScheme=min_spiffs` | room for XMSGGW + SSH with OTA kept (below) |
 
   `arduino-cli compile --fqbn esp32:esp32:lolin_s3_mini:PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=default .`
-- XMSGGW's ESP32-S2 synchronous-line driver (`libhdlc/esp32s2`: SPI line tasks, line log) is
-  compiled out on the S3, but XMSGGW still calls it. In the LOKI port the SPI link to the RP2350
-  takes its place (libxmsg's `line_write()` / `on_frame()` seam); the size test used empty stand-ins.
 - `spi_slave_initialize(SPI2_HOST, …)`: MOSI IO11, MISO IO13, SCLK IO12, CS IO10, mode 0,
   `queue_size = 2`, `SPI_DMA_CH_AUTO`, two 512-byte `MALLOC_CAP_DMA`, word-aligned buffers.
   `post_setup_cb` sets IO8 (RDY) high, `post_trans_cb` sets it low, both in IRAM. IO7 (REQ): rising
@@ -409,9 +399,9 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
 
   - SSH costs ≈ 312 KB of flash inside XMSGGW (320 KB alone; ≈ 8 KB is shared) and ≈ 1.4 KB of
     static RAM.
-  - Left for LOKI's own parts (SPI link, terminal server, RFC 1662/TCP route, FILE/FTP for the SD
-    card, estimated ≈ 0.1 MB): 535 125 bytes. Expected total ≈ 78 % with OTA kept; "Huge APP"
-    (3 MB, no OTA) remains as a fallback.
+  - The LOKI firmware carries none of XMSGGW's XMSG, COSMOS or FTP code, so it will be well below
+    the XMSGGW + SSH figure; its own size is measured once the sketch exists. "Huge APP" (3 MB, no OTA) remains as a
+    fallback.
   - Not measured yet (needs the module on the bench): RAM per SSH session at run time, key-exchange
     time, throughput. 2 MB PSRAM as on the S2 mini, more internal RAM (512 KB against 320 KB) and
     two cores; allow fewer SSH sessions at once than telnet's 8, by measurement.
@@ -424,15 +414,13 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
 1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
-4. `FILE_*` and FTP `/LOKI` (SD images), with the in-use rule.
-5. Internal XMSG node (XMSGGW's node on the SPI line): `CONNECT <node>` / TAD, FTP `/D100`.
-6. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
+4. `FILE_*` and FTP to the SD card, with the in-use rule (if decided).
+5. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
 
 ## 13. Open points
 
 - Highest reliable SPI clock on the real board.
 - The RetroCore ND-100 emulator's TCP framing: confirm it is exactly HDLCGW's (flags, escape, FCS).
-- Can the internal node also route XMSG between the SPI line and a TCP line (libxmsg routing)?
 - Whether the ESP should only connect out when the ND side has enabled the emulated controller.
 - Mapping of terminal lines and HDLC channels to the emulated controllers in the device layer.
 - CRC in hardware (RP2350 DMA sniffer, `esp_rom_crc32_le`) once both ends work in software.
