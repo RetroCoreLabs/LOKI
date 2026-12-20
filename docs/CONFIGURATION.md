@@ -5,8 +5,10 @@ LOKI keeps one configuration: which devices it emulates, at which thumbwheel
 each drive. It survives a power cut.
 
 Code: `src/config/ndm_config.{c,h}` (text form, checks; host-tested by
-`host_config`) and `src/config/ndm_config_fw.{c,h}` (flash, SD card, the
-`config` command). Devices are built from it in `src/bus/nd_devices.c`.
+`host_config`), `src/config/ndm_config_cmd.c` (boot order and the `config`
+command; host-tested by `host_config_cmd`) and `src/config/ndm_config_fw.{c,h}`
+(the flash, SD card, console and restart it uses, as the table in
+`src/config/ndm_config_port.h`). Devices are built from it in `src/bus/nd_devices.c`.
 
 ## Where it is kept
 

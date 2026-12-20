@@ -52,7 +52,9 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (21 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (33 tests, all `TB_RESULT: PASS`)
+
+The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 
 | Test | Exercises | Firmware source on host |
 |---|---|---|
@@ -69,6 +71,7 @@ ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 | `host_master_clear` | master clear's queue helpers against the genuine NDDeviceCore DMA, storage and character queues (every request dropped as done + error with no callback, a started storage op reported, a character request in flight polled to its end, the same requests submitted again and completed), and the core 1 → core 0 event (one report per clear, none lost, none twice) | `nd_master_clear.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
+| `host_config_cmd` | the configuration logic the firmware runs: boot order (flash, else the SD card, else the factory set and the old `/ndm.cfg`), every `config` command, the flash read-back, the unsaved and restart warnings, floppy swaps, against a fake flash sector, SD card, media layer and console | `ndm_config_cmd.c` (the board half, `ndm_config_fw.c`, is the table in `ndm_config_port.h`) |
 | `host_media_parse` | the `/ndm.cfg` line parser | `ndm_media_parse.c` |
 | `host_sd_csd` | SD CSD v1/v2 capacity bit-math | `sd_csd.c` |
 | `host_sd_proto` | SD-over-SPI init FSM vs a scripted fake card | `sd_proto.c`, `sd_csd.c` |
@@ -90,7 +93,45 @@ exact function (else the test proves a copy). Additive — a new `ndm_host_test(
 line. Done so far: the bus protocol decode (→ `nd_bus_slave.c`, ✅), the SD/MMC init
 FSM (→ `sd_proto.c`, ✅ — confirmed byte-identical on real hardware), the `/ndm.cfg`
 parse (→ `ndm_media_parse.c`, ✅), the debug event format (→ `ndm_dbg_fmt.c`, ✅), the
-interrupt-level pack (→ `nd_intmap.c`, ✅), the block cache (→ `ndm_blockcache.c`, ✅).
+interrupt-level pack (→ `nd_intmap.c`, ✅), the block cache (→ `ndm_blockcache.c`, ✅), the
+configuration logic (→ `ndm_config_cmd.c` behind the board table `ndm_config_port.h`, ✅).
+
+**Not built by any host test yet** (counted from `test/host/CMakeLists.txt`, comments left out).
+Each needs the same split: the logic into a file the host builds, the board calls behind a
+table or the existing shim.
+
+| File | Lines | What blocks a host build |
+|---|---|---|
+| `src/dbg/ndm_dbg.c` | 2196 | the debug console: FreeRTOS, printf, the bus capture ring |
+| `src/app/dos.c` | 1129 | the SD card commands: FatFs and the console |
+| `src/ndfs/ndm_ndfs.c` | 871 | NDFS image reading: FatFs files |
+| `src/app/hwtest.c` | 828 | the board self-test: pins and PIO (stays on the board; its checks can be split out) |
+| `src/link/ndm_link_spi.c` | 578 | the ESP32 SPI link: SPI, DMA, GPIO, FreeRTOS |
+| `src/fs/ndm_media.c` | 542 | the image table: FatFs files, a FreeRTOS lock |
+| `src/app/commands.c` | 496 | the console command table: printf and every subsystem |
+| `src/hal/rp2350-card/nd_bus_pio_hw.c` | 407 | PIO and DMA set-up on the chip (board only) |
+| `src/bus/nd_busloop.c` | 368 | the core-1 bus loop: FreeRTOS task body |
+| `src/app/floppy_cmd.c` | 303 | floppy console commands: the media layer and printf |
+| `src/dbg/ndm_dbglog.c` | 285 | the debug log: FreeRTOS, flash settings |
+| `src/bus/nd_memcard_psram.c` | 269 | memory-card words in PSRAM: the QSPI memory |
+| `src/main.c` | 229 | start-up order (board only) |
+| `src/link/ndm_char_ports.c` | 226 | terminal ports over the link: FreeRTOS queues |
+| `src/ndfs/ndm_psram_heap.c` | 210 | a heap in PSRAM: the QSPI memory |
+| `src/bus/nd_watchpoint.c` | 197 | bus watchpoints: the capture ring |
+| `src/fs/sd_spi.c` | 183 | the SPI byte transport for the SD card (board only) |
+| `src/app/console.c` | 165 | the USB console line editor: stdio |
+| `src/app/chipinfo.c` | 162 | chip id and clocks (board only) |
+| `src/app/timekeep.c` | 144 | the clock: the RTC |
+| `src/app/ndm_led.c` | 142 | the status LED: GPIO and a timer |
+| `src/bus/nd_bus_virtual.c` | 126 | the virtual bus backend: FreeRTOS |
+| `src/app/ndm_settings.c` | 113 | debug settings in flash: the flash sector |
+| `src/fs/ff_diskio.c` | 108 | FatFs disc glue (board only) |
+| `src/hal/rig-tang/bus_hal.c`, `src/hal/rp2350-card/bus_hal.c` | 117 | board pin tables |
+| `src/fs/ndm_fs.c` | 54 | SD card mount |
+| `src/bus/ndm_buscmd.c` | 40 | a console command |
+| `src/app/buildinfo.c` | 36 | the build stamp |
+
+The "what blocks" column is read from each file's `#include` lines, not from a build attempt.
 
 Two results from that work, carried over from the removed `HOST-TESTABILITY.md`:
 

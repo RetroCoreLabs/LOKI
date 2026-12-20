@@ -1,0 +1,514 @@
+/**************************************************************************
+** HOST TEST - ndm_config_cmd.c: boot order and the `config` command     **
+**                                                                       **
+** Runs the firmware's own configuration logic against a fake board:    **
+** a 4 KB flash sector, an SD card with one file, a media layer that     **
+** records attach / eject, and a console that collects the text. The     **
+** board table ndm_config_hw_port is defined here, as ndm_config_fw.c    **
+** defines it on the board.                                              **
+**                                                                       **
+**  1. Blank flash, no card: factory set + the old /ndm.cfg images,      **
+**     copied to flash at boot (lock-out write), images opened.          **
+**  2. The next boot reads the flash copy, writes nothing.               **
+**  3. Blank flash, a card with /loki.cfg: read from the card.           **
+**  4. Edits change SAVED only; device changes warn about a restart;     **
+**     the unsaved note until `config save`.                             **
+**  5. `config save`: a write with the other core held off, read back.   **
+**  6. A failed flash write and a bad read-back are reported, and the    **
+**     change stays unsaved.                                             **
+**  7. `config image` opens / ejects at once on a running device; a     **
+**     file that will not open stays in the configuration.               **
+**  8. A floppy swap from the media layer goes into SAVED and RUNNING.   **
+**  9. sd-save / sd-load, with and without a card or the file.           **
+** 10. restart: the board restart is called; unsaved changes noted.      **
+** 11. Bad arguments, the help text, and "\r\n" line ends in `config`.   **
+***************************************************************************/
+#include <stdint.h>
+#include <string.h>
+
+#include "td_test.h"
+#include "ndm_config.h"
+#include "ndm_config_fw.h"
+#include "ndm_config_port.h"
+#include "ndm_media.h"
+
+/* ---- fake console ------------------------------------------------------- */
+
+static char   g_out[16384];
+static size_t g_out_len;
+
+static void fake_out(const char *text)
+{
+    size_t n = strlen(text);
+    if (g_out_len + n >= sizeof(g_out))
+        n = sizeof(g_out) - 1u - g_out_len;
+    memcpy(&g_out[g_out_len], text, n);
+    g_out_len += n;
+    g_out[g_out_len] = '\0';
+}
+
+static void out_clear(void)
+{
+    g_out_len = 0u;
+    g_out[0]  = '\0';
+}
+
+static bool said(const char *s)
+{
+    return strstr(g_out, s) != NULL;
+}
+
+/* ---- fake flash --------------------------------------------------------- */
+
+#define SECTOR 4096u
+static uint8_t g_flash[SECTOR];
+static int     g_flash_writes;
+static bool    g_flash_last_booting;
+static int     g_flash_fail_rc;     /* != 0: the write fails with this code */
+static bool    g_flash_flip;        /* write, then flip one bit (bad read-back) */
+static bool    g_flash_other;       /* write a VALID record of other text */
+
+static void flash_blank(void)
+{
+    memset(g_flash, 0xFF, sizeof(g_flash));
+}
+
+static const uint8_t *fake_flash_sector(size_t *size)
+{
+    *size = SECTOR;
+    return g_flash;
+}
+
+static int fake_flash_write(const uint8_t *rec, size_t len, bool booting)
+{
+    g_flash_writes++;
+    g_flash_last_booting = booting;
+    if (g_flash_fail_rc != 0)
+        return g_flash_fail_rc;
+    flash_blank();
+    memcpy(g_flash, rec, len);
+    if (g_flash_flip)
+        g_flash[len - 1u] ^= 0x01u;
+    if (g_flash_other)
+    {   /* a good record, but not what was asked for */
+        static const char other[] = "device terminal 1\n";
+        (void)ndm_config_record_build(g_flash, SECTOR, other, sizeof(other) - 1u);
+    }
+    return 0;
+}
+
+/* ---- fake SD card ------------------------------------------------------- */
+
+static bool   g_card;
+static bool   g_file;
+static char   g_file_text[4096];
+static size_t g_file_len;
+
+static ndm_cfg_sd_result fake_sd_read(const char *path, uint8_t *buf, size_t max, size_t *got)
+{
+    *got = 0u;
+    if (!g_card)
+        return NDM_CFG_SD_NO_CARD;
+    if (!g_file || strcmp(path, NDM_CONFIG_SD_PATH) != 0)
+        return NDM_CFG_SD_NOT_FOUND;
+    *got = (g_file_len < max) ? g_file_len : max;
+    memcpy(buf, g_file_text, *got);
+    return NDM_CFG_SD_OK;
+}
+
+static ndm_cfg_sd_result fake_sd_write(const char *path, const uint8_t *buf, size_t len)
+{
+    if (!g_card)
+        return NDM_CFG_SD_NO_CARD;
+    if (strcmp(path, NDM_CONFIG_SD_PATH) != 0 || len >= sizeof(g_file_text))
+        return NDM_CFG_SD_ERROR;
+    memcpy(g_file_text, buf, len);
+    g_file_text[len] = '\0';
+    g_file_len = len;
+    g_file     = true;
+    return NDM_CFG_SD_OK;
+}
+
+/* ---- fake restart -------------------------------------------------------- */
+
+static int g_restarts;
+static void fake_restart(void) { g_restarts++; }
+
+const ndm_config_port ndm_config_hw_port = {
+    fake_flash_sector,
+    fake_flash_write,
+    fake_sd_read,
+    fake_sd_write,
+    fake_out,
+    fake_restart
+};
+
+/* ---- fake media layer ----------------------------------------------------- *
+ * The controller table is the one in ndm_media.c (name, units, thumbwheel). */
+
+typedef struct { const char *name; uint8_t units; uint8_t tw; } fake_ctrl;
+static const fake_ctrl CTRL[NDM_CTRL_COUNT] = {
+    { "floppy", 4, 0 }, { "smd", 4, 0 }, { "scsi", 7, 0 }, { "wd", 2, 0 },
+    { "floppy", 4, 1 }, { "smd", 4, 1 }, { "smd", 4, 2 }, { "smd", 4, 3 },
+    { "wd", 2, 1 },
+};
+
+static char g_unit[NDM_CTRL_COUNT][8][NDM_CFG_PATH_MAX];  /* "" = empty */
+static ndm_media_change_fn g_hook;
+static int g_attaches, g_ejects, g_config_loads;
+
+int ndm_media_slot(const char *kind, uint8_t tw)
+{
+    int i;
+    if (kind != NULL && strcmp(kind, "winchester") == 0)
+        kind = "wd";
+    for (i = 0; i < NDM_CTRL_COUNT; i++)
+        if (kind != NULL && strcmp(kind, CTRL[i].name) == 0 && CTRL[i].tw == tw)
+            return i;
+    return -1;
+}
+
+uint8_t ndm_media_ctrl_tw(ndm_ctrl ctrl)      { return CTRL[ctrl].tw; }
+uint8_t ndm_media_ctrl_units(ndm_ctrl ctrl)   { return CTRL[ctrl].units; }
+const char *ndm_media_ctrl_name(ndm_ctrl ctrl) { return CTRL[ctrl].name; }
+void ndm_media_set_change_hook(ndm_media_change_fn fn) { g_hook = fn; }
+
+const char *ndm_media_attached(ndm_ctrl ctrl, uint8_t unit)
+{
+    return (g_unit[ctrl][unit][0] != '\0') ? g_unit[ctrl][unit] : NULL;
+}
+
+/* A name starting "missing" will not open. */
+static bool open_unit(ndm_ctrl ctrl, uint8_t unit, const char *name)
+{
+    g_attaches++;
+    if (strncmp(name, "missing", 7) == 0)
+        return false;
+    strcpy(g_unit[ctrl][unit], name);
+    return true;
+}
+
+bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename)
+{
+    return open_unit(ctrl, unit, filename);
+}
+
+bool ndm_media_attach_quiet(ndm_ctrl ctrl, uint8_t unit, const char *filename)
+{
+    return open_unit(ctrl, unit, filename);
+}
+
+bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit)
+{
+    g_ejects++;
+    g_unit[ctrl][unit][0] = '\0';
+    return true;
+}
+
+/* The old /ndm.cfg names floppy unit 0 and SMD unit 1. */
+void ndm_media_config_load(void)
+{
+    g_config_loads++;
+    strcpy(g_unit[NDM_CTRL_FLOPPY][0], "OLDFLOP.IMG");
+    strcpy(g_unit[NDM_CTRL_SMD][1], "OLDSMD.IMG");
+}
+
+/* ---- helpers --------------------------------------------------------------- */
+
+static void board_reset(void)
+{
+    flash_blank();
+    g_flash_writes = 0;
+    g_flash_fail_rc = 0;
+    g_flash_flip = false;
+    g_flash_other = false;
+    g_card = false;
+    g_file = false;
+    g_file_len = 0u;
+    g_restarts = 0;
+    memset(g_unit, 0, sizeof(g_unit));
+    g_hook = NULL;
+    g_attaches = g_ejects = g_config_loads = 0;
+    out_clear();
+}
+
+static void boot(void)
+{
+    ndm_config_boot();
+    ndm_config_attach_images();
+}
+
+/* The SAVED copy, read back by parsing what `config` prints. */
+static bool saved_has(const char *line)
+{
+    out_clear();
+    ndm_config_command("");
+    return said(line);
+}
+
+static bool running_has(const char *line)
+{
+    out_clear();
+    ndm_config_command("running");
+    return said(line);
+}
+
+/* Parse the flash record the way the next boot will. */
+static bool flash_holds(const char *line)
+{
+    const char *text;
+    size_t len;
+    static char copy[SECTOR + 1u];
+
+    if (!ndm_config_record_check(g_flash, SECTOR, &text, &len))
+        return false;
+    memcpy(copy, text, len);
+    copy[len] = '\0';
+    return strstr(copy, line) != NULL;
+}
+
+/* ---- the tests --------------------------------------------------------------- */
+
+static void test_first_boot(void)
+{
+    board_reset();
+    boot();
+    CHECK(said("config: loaded from factory settings + old /ndm.cfg"), "1: first boot source");
+    CHECK(said("config: copied to flash"), "1: copied to flash");
+    CHECK_EQ(g_flash_writes, 1, "1: one flash write");
+    CHECK(g_flash_last_booting, "1: boot write locks out interrupts, no other core");
+    CHECK_EQ(g_config_loads, 1, "1: old /ndm.cfg read once");
+    CHECK(flash_holds("image floppy 0 0 OLDFLOP.IMG"), "1: floppy image in flash");
+    CHECK(flash_holds("image smd 0 1 OLDSMD.IMG"), "1: smd image in flash");
+    CHECK(flash_holds("device terminal 1"), "1: factory devices in flash");
+    CHECK(g_hook != NULL, "1: media change hook set");
+    CHECK_EQ(g_attaches, 0, "1: imported images already open, not opened again");
+}
+
+static void test_boot_from_flash(void)
+{
+    /* flash from test 1 */
+    out_clear();
+    g_flash_writes = 0;
+    g_config_loads = 0;
+    memset(g_unit, 0, sizeof(g_unit));
+    boot();
+    CHECK(said("config: loaded from flash"), "2: flash is the source");
+    CHECK_EQ(g_flash_writes, 0, "2: nothing written");
+    CHECK_EQ(g_config_loads, 0, "2: old /ndm.cfg not read");
+    CHECK_EQ(g_attaches, 2, "2: both images opened");
+    CHECK(strcmp(g_unit[NDM_CTRL_SMD][1], "OLDSMD.IMG") == 0, "2: smd unit 1 opened");
+}
+
+static void test_boot_from_card(void)
+{
+    const char *text = "device terminal 1\ndevice floppy 0\nimage floppy 0 2 CARD.IMG\n";
+
+    board_reset();
+    g_card = true;
+    g_file = true;
+    strcpy(g_file_text, text);
+    g_file_len = strlen(text);
+    boot();
+    CHECK(said("config: loaded from SD card /loki.cfg"), "3: card is the source");
+    CHECK_EQ(g_config_loads, 0, "3: old /ndm.cfg not read");
+    CHECK(flash_holds("image floppy 0 2 CARD.IMG"), "3: copied to flash");
+    CHECK(!flash_holds("device smd 0"), "3: card's device set, not the factory one");
+    CHECK(strcmp(g_unit[NDM_CTRL_FLOPPY][2], "CARD.IMG") == 0, "3: image opened");
+}
+
+static void test_edit_and_save(void)
+{
+    board_reset();
+    boot();
+    out_clear();
+    ndm_config_command("device add terminal 5");
+    CHECK(said("  ok"), "4: add accepted");
+    CHECK(said("take effect"), "4: restart warning");
+    CHECK(said("(unsaved"), "4: unsaved note");
+    CHECK(saved_has("device terminal 5"), "4: in SAVED");
+    CHECK(!running_has("device terminal 5"), "4: not in RUNNING");
+    CHECK(!flash_holds("device terminal 5"), "4: not in flash yet");
+    CHECK(saved_has("(unsaved"), "4: `config` repeats the unsaved note");
+
+    g_flash_writes = 0;
+    out_clear();
+    ndm_config_command("save");
+    CHECK(said("  saved"), "5: saved");
+    CHECK_EQ(g_flash_writes, 1, "5: one write");
+    CHECK(!g_flash_last_booting, "5: console save holds the other core off");
+    CHECK(flash_holds("device terminal 5"), "5: in flash");
+    CHECK(said("take effect"), "5: still needs a restart");
+    CHECK(!saved_has("(unsaved"), "5: no unsaved note after the save");
+}
+
+static void test_flash_failures(void)
+{
+    board_reset();
+    boot();
+    ndm_config_command("device add terminal 6");
+
+    g_flash_fail_rc = -4;
+    out_clear();
+    ndm_config_command("save");
+    CHECK(said("flash write FAILED (-4)"), "6: write failure reported");
+    CHECK(!said("  saved"), "6: not reported saved");
+    CHECK(saved_has("(unsaved"), "6: still unsaved");
+
+    g_flash_fail_rc = 0;
+    g_flash_flip = true;
+    out_clear();
+    ndm_config_command("save");
+    CHECK(said("read-back does NOT match"), "6: bad read-back reported");
+    CHECK(saved_has("(unsaved"), "6: still unsaved after a bad read-back");
+    g_flash_flip = false;
+
+    g_flash_other = true;
+    out_clear();
+    ndm_config_command("save");
+    CHECK(said("read-back does NOT match"), "6: a good record with other contents is caught");
+    CHECK(!said("  saved"), "6: and not reported saved");
+    g_flash_other = false;
+}
+
+static void test_image_command(void)
+{
+    board_reset();
+    boot();   /* factory set: floppy 0 and smd 0 run */
+    g_attaches = 0;
+    out_clear();
+    ndm_config_command("image floppy 0 3 NEW.IMG");
+    CHECK(said("  ok"), "7: accepted");
+    CHECK(strcmp(g_unit[NDM_CTRL_FLOPPY][3], "NEW.IMG") == 0, "7: opened at once");
+    CHECK(!said("take effect"), "7: images need no restart");
+    CHECK(saved_has("image floppy 0 3 NEW.IMG"), "7: in SAVED");
+
+    out_clear();
+    ndm_config_command("image floppy 0 3 -");
+    CHECK_EQ(g_ejects, 1, "7: '-' ejects");
+    CHECK(!saved_has("image floppy 0 3"), "7: cleared in SAVED");
+
+    out_clear();
+    ndm_config_command("image smd 0 2 missing.img");
+    CHECK(said("cannot open missing.img (kept in the configuration)"), "7: open failure reported");
+    CHECK(saved_has("image smd 0 2 missing.img"), "7: kept in SAVED");
+
+    out_clear();
+    g_attaches = 0;
+    ndm_config_command("device add floppy 1");
+    ndm_config_command("image floppy 1 0 LATER.IMG");
+    CHECK_EQ(g_attaches, 0, "7: device not running yet: not opened");
+}
+
+static void test_media_swap(void)
+{
+    board_reset();
+    boot();
+    out_clear();
+    g_hook(NDM_CTRL_FLOPPY, 1, "SWAP.IMG");
+    CHECK(said("(unsaved"), "8: swap marks unsaved");
+    CHECK(saved_has("image floppy 0 1 SWAP.IMG"), "8: in SAVED");
+    CHECK(running_has("image floppy 0 1 SWAP.IMG"), "8: in RUNNING");
+    g_hook(NDM_CTRL_FLOPPY, 1, NULL);
+    CHECK(!saved_has("image floppy 0 1"), "8: eject clears SAVED");
+    out_clear();
+    g_hook(NDM_CTRL_SCSI, 0, "S.IMG");
+    CHECK(!said("(unsaved"), "8: scsi is not a configured kind: ignored");
+}
+
+static void test_card_commands(void)
+{
+    board_reset();
+    boot();
+    out_clear();
+    ndm_config_command("sd-save");
+    CHECK(said("no SD card"), "9: sd-save without a card");
+    CHECK(said("FAILED to write /loki.cfg"), "9: reported failed");
+
+    g_card = true;
+    out_clear();
+    ndm_config_command("sd-load");
+    CHECK(said("/loki.cfg not found"), "9: sd-load without the file");
+
+    out_clear();
+    ndm_config_command("sd-save");
+    CHECK(said("written to /loki.cfg"), "9: sd-save");
+    CHECK(strstr(g_file_text, "device smd 0") != NULL, "9: file holds SAVED");
+
+    strcpy(g_file_text, "device terminal 1\ndevice tape 0\n");
+    g_file_len = strlen(g_file_text);
+    out_clear();
+    ndm_config_command("sd-load");
+    CHECK(said("loaded /loki.cfg"), "9: sd-load");
+    CHECK(said("take effect"), "9: device change warns");
+    CHECK(saved_has("device tape 0"), "9: SAVED from the card");
+    CHECK(!saved_has("device smd 0"), "9: SAVED replaced");
+    CHECK(running_has("device smd 0"), "9: RUNNING untouched");
+
+    g_card = false;
+    out_clear();
+    ndm_config_command("sd-load");
+    CHECK(said("no SD card"), "9: sd-load without a card");
+}
+
+static void test_restart(void)
+{
+    board_reset();
+    boot();
+    out_clear();
+    ndm_config_command("restart");
+    CHECK_EQ(g_restarts, 1, "10: board restart called");
+    CHECK(!said("unsaved changes are lost"), "10: nothing unsaved");
+    ndm_config_command("defaults");
+    out_clear();
+    ndm_config_command("restart");
+    CHECK(said("unsaved changes are lost"), "10: unsaved changes noted");
+    CHECK_EQ(g_restarts, 2, "10: second restart");
+}
+
+static void test_arguments(void)
+{
+    size_t i;
+
+    board_reset();
+    boot();
+    out_clear();
+    ndm_config_command("device add printer 0");
+    CHECK(said("bad kind or thumbwheel"), "11: unknown kind");
+    out_clear();
+    ndm_config_command("device add terminal 0x5");
+    CHECK(said("bad kind or thumbwheel"), "11: hex refused");
+    out_clear();
+    ndm_config_command("device add lineprinter 7");
+    CHECK(said("refused:"), "11: thumbwheel out of range refused by the checks");
+    out_clear();
+    ndm_config_command("memory 0400000 0200000");
+    CHECK(said("  ok") || said("refused:"), "11: octal memory arguments parsed");
+    out_clear();
+    ndm_config_command("whatever");
+    CHECK(said("config sd-load") && said("config restart"), "11: help text, all of it");
+
+    out_clear();
+    ndm_config_command("");
+    for (i = 0u; i < g_out_len; i++)
+        if (g_out[i] == '\n' && (i == 0u || g_out[i - 1u] != '\r'))
+            break;
+    CHECK(i == g_out_len, "11: every line ends in \\r\\n");
+    CHECK(said("device terminal 1   # IOX 0300\r\n"), "11: shows the devices with their IOX base");
+}
+
+int main(void)
+{
+    printf("test_config_cmd: boot order and the config command\n");
+    test_first_boot();
+    test_boot_from_flash();
+    test_boot_from_card();
+    test_edit_and_save();
+    test_flash_failures();
+    test_image_command();
+    test_media_swap();
+    test_card_commands();
+    test_restart();
+    test_arguments();
+    TD_DONE();
+}

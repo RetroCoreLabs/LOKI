@@ -263,7 +263,8 @@ add_library(ndmodule_core STATIC
     src/app/buildinfo.c
     src/app/ndm_settings.c
     src/config/ndm_config.c        # configuration: text form, checks (host-tested)
-    src/config/ndm_config_fw.c     # configuration: flash, SD card, `config` command
+    src/config/ndm_config_cmd.c    # configuration: boot order, `config` command (host-tested)
+    src/config/ndm_config_fw.c     # configuration: the flash, SD card, console, restart it uses
     src/bus/ndm_buscmd.c
     ${NDM_HAL_DIR}/bus_hal.c
 )
