@@ -43,9 +43,12 @@ The part numbers are read from the schematic's netlist (`--extra-data-file`); th
 the same numbers. The logo and the two module outlines (MOD1 Olimex, MOD2 ESP32-S3 mini) are left out of
 the list.
 
-**github.io:** this folder, and only this folder, is published at
-<https://retrocorelabs.github.io/LOKI/> by `.github/workflows/pages.yml` on every push that changes it.
-The interactive BOM is at <https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html>.
+**github.io:** the documents of the repository are published at
+<https://retrocorelabs.github.io/LOKI/> by `.github/workflows/docs.yml` on every push to `main`
+(MkDocs, set up in `docs-site/`). The interactive BOM is at
+<https://retrocorelabs.github.io/LOKI/docs/hardware/loki-rev1-ibom.html>; its earlier address,
+<https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html>, is forwarded. Every file to download is
+listed in [FILES.md](FILES.md).
 
 ## Manufacturing files
 

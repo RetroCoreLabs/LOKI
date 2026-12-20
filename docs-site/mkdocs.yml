@@ -1,0 +1,120 @@
+# Documentation site, https://retrocorelabs.github.io/LOKI/
+#
+# Tool: MkDocs + Material, as the RetroCore Labs standard asks for a repository whose documents
+# are guides and hardware notes with no generated API reference (repo-standards,
+# standards/DOCS-SITE.md, section 1 rule 4). Same setup as NDInsight.
+#
+# Layout A: the repository IS the docs folder. Every README and note in the tree becomes a page,
+# nothing is copied, and the page tree on the left is made from the folders. docs_dir is the
+# repository root, so this file sits in a subfolder and the site must be built OUTSIDE the checkout:
+#   mkdocs build --strict -f docs-site/mkdocs.yml -d <folder outside the repository>
+site_name: LOKI
+site_description: Controller card that emulates Norsk Data peripherals for a real ND-100, ND-110 or ND-120, on an RP2350
+site_url: https://retrocorelabs.github.io/LOKI/
+repo_url: https://github.com/RetroCoreLabs/LOKI
+repo_name: RetroCoreLabs/LOKI
+edit_uri: blob/main/
+
+docs_dir: ..
+
+theme:
+  name: material
+  # Adds the RetroCore Labs logo to the header (overrides/main.html), relative to this file.
+  custom_dir: overrides
+  # The repository's own icon, paths relative to docs_dir.
+  logo: assets/LOKI-fox.svg
+  favicon: assets/LOKI-fox-512.png
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle: {icon: material/brightness-auto, name: Switch to light mode}
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Switch to dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Switch to system preference}
+  features:
+    - navigation.indexes
+    # a small site: show the whole page tree open, not folded sections
+    - navigation.expand
+    - navigation.path
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - toc.follow
+    - content.code.copy
+
+plugins:
+  - search
+
+# Link rewriting, GitHub alert boxes, the folded page tree and the old addresses: see hooks.py.
+hooks:
+  - hooks.py
+
+markdown_extensions:
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+  - tables
+  - attr_list
+  - md_in_html
+  - admonition
+  - footnotes
+  - def_list
+  - pymdownx.details
+  # Mermaid diagrams (docs/BUS-SCENARIOS.md, docs/HARDWARE.md): Material draws a fence of this
+  # class in the browser by itself. No second copy of Mermaid is loaded: with one, every page
+  # with a diagram logged an error.
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight
+  - pymdownx.tabbed
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+
+extra:
+  # Addresses of the site as it was before this one, each forwarded to its new place (hooks.py).
+  legacy_redirects:
+    loki-rev1-ibom.html: docs/hardware/loki-rev1-ibom.html
+    loki-rev1-ibom.png: docs/hardware/loki-rev1-ibom.png
+    loki-rev1-3d.png: docs/hardware/loki-rev1-3d.png
+
+validation:
+  links:
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+# What is NOT on the site. Links to these files go to GitHub (hooks.py).
+exclude_docs: |
+  # Only these are documentation: the front page, docs/, the pictures in assets/, and from
+  # hardware/ the note on the KiCad folders and the files to order the board with.
+  /*
+  !/README.md
+  !/docs/
+  !/assets/
+  !/hardware/
+  /hardware/kicad/*
+  !/hardware/kicad/README.md
+  !/hardware/kicad/rev1/
+  /hardware/kicad/rev1/*
+  !/hardware/kicad/rev1/vector-rev1/
+  /hardware/kicad/rev1/vector-rev1/*
+  !/hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/
+  /hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/gerbers/
+  # retired notes
+  /docs/OLD/
+  # Olimex's files and Raspberry Pi's datasheets, and a scan of an ND manual: links go to GitHub
+  /docs/olimex/
+  /docs/design/*.pdf
+  *.v
+  *.cst
+  *.net
+  *.json
+  *.py

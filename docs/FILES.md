@@ -1,0 +1,28 @@
+# Board files
+
+Everything to download for LOKI rev 1 in one place: the ND-100 controller card with an Olimex
+RP2350-PICO2-BB48R and an ESP32-S3 companion. Re-routed 2026-12-15 with the stronger bus drivers
+and the BERROR input ([the bus drive review](BUS-INTERFACE-HW.md)); not fabricated yet.
+
+**[Open the interactive BOM](hardware/loki-rev1-ibom.html)** ·
+**[Download the gerbers](../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/LOKI-gerbers.zip)**
+
+![LOKI rev 1: the card in 3D, with the DIN 41612 backplane connector, the bus latches and the sockets for the two modules](hardware/loki-rev1-3d.png)
+
+[![Interactive BOM of LOKI rev 1: parts list on the left, board front and back on the right](hardware/loki-rev1-ibom.png)](hardware/loki-rev1-ibom.html)
+
+| What | File |
+|---|---|
+| Interactive BOM: board front and back with every part, track and net. Click a row to light up its parts | [loki-rev1-ibom.html](hardware/loki-rev1-ibom.html) |
+| Gerbers and drill files, to upload to JLCPCB | [LOKI-gerbers.zip](../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/LOKI-gerbers.zip) |
+| BOM for JLCPCB assembly | [bom-jlcpcb.csv](../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/bom-jlcpcb.csv) |
+| Placement file for JLCPCB assembly (CPL) | [positions.csv](../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/positions.csv) |
+| KiCad 9 project | [hardware/kicad/rev1](../hardware/kicad/rev1) |
+
+Read with it:
+
+- [Hardware](HARDWARE.md): notes on these files, the checks, the manufacturer's limits and what to
+  confirm before ordering; mechanics and routing, orientation in the crate, edge distances, supplies.
+- [Estimated cost](COST.md): about 28 USD a board assembled in a batch of five, before the two
+  modules, shipping and tax. An estimate, not a quote.
+- [The KiCad folders](../hardware/kicad/README.md): how they are laid out.

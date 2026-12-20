@@ -21,9 +21,12 @@ for a real ND-100 / ND-110 / ND-120 computer, using an RP2350 microcontroller.**
 This repository holds the card's **firmware** (C, FreeRTOS, pico-sdk), its **KiCad hardware**, and
 its design documents.
 
+Documentation site, with search and every document in a menu: <https://retrocorelabs.github.io/LOKI/>.
+Source and issues: <https://github.com/RetroCoreLabs/LOKI>.
+
 ![LOKI rev1: the card in 3D, with the DIN 41612 backplane connector, the bus latches and the sockets for the two modules](docs/hardware/loki-rev1-3d.png)
 
-**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — board
+**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/docs/hardware/loki-rev1-ibom.html)** — board
 front and back with every part, track and net. Files to order the board and what it is estimated to
 cost are under [The board (rev1)](#the-board-rev1).
 
@@ -168,10 +171,11 @@ Raspberry Pi SDK and tools used:
 
 ## The board (rev1)
 
-**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — board
-front and back with every part, track and net.
+**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/docs/hardware/loki-rev1-ibom.html)** — board
+front and back with every part, track and net. **[Board files](docs/FILES.md)** — everything to
+download in one place.
 
-[![Interactive BOM of LOKI rev1](docs/hardware/loki-rev1-ibom.png)](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)
+[![Interactive BOM of LOKI rev1](docs/hardware/loki-rev1-ibom.png)](https://retrocorelabs.github.io/LOKI/docs/hardware/loki-rev1-ibom.html)
 
 Gerbers, placement file and BOM for JLCPCB:
 [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/).
@@ -236,6 +240,25 @@ see [Facts and sources](docs/FACTS-AND-SOURCES.md).
 | [norskdata-ndfs](https://github.com/RetroCoreLabs/norskdata-ndfs) | ND filesystem library (submodule at `lib/norskdata-ndfs`) |
 | [nd-120](https://github.com/RetroCoreLabs/nd-120) | ND-120 CPU in Verilog, the Verilator gates that prove the cores, and the Tang rig gateware |
 | RetroWire | the wiring helper for the Tang rig's 33 wires |
+
+## Documentation site
+
+<https://retrocorelabs.github.io/LOKI/> is built from the Markdown files of this repository by
+MkDocs with the Material theme, on every push to `main` (`.github/workflows/docs.yml`). The page
+tree on the left is made from the folders: a new `.md` file under `docs/` is on the site without
+further work. What is on the site and what is left out, and the addresses of the earlier site that
+are forwarded, are in `docs-site/mkdocs.yml`.
+
+Build it before pushing a change to a document, from the repository root, into a folder outside the
+checkout. It must end without a warning:
+
+```
+python -m venv ../loki-site-venv
+../loki-site-venv/bin/pip install -r docs-site/requirements.txt
+../loki-site-venv/bin/mkdocs build --strict -f docs-site/mkdocs.yml -d ../loki-site-out
+```
+
+On Windows the two programs are in `..\loki-site-venv\Scripts\`.
 
 ## Contributing
 
