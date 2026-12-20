@@ -75,12 +75,18 @@
 #define MEMCARD_DEVCLASS 0u
 #endif
 
-/* Terminals + line printer + 2 floppy + 4 SMD + memory card. */
-#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + 2 + 4 + 1)
-
-/* Controller instances this firmware has room for (static, SRAM). */
+/* Controller instances this firmware has room for (static, SRAM).
+ * SMD: one controller, which always carries its 4 drive units. Measured in the
+ * lokiram build: one nd_smd is 8552 bytes whatever the number of units (the
+ * formatted-track table 4160, the block buffer 2048, the compare buffer 2048,
+ * the rest about 300), so each further controller would cost that again.
+ * Ronny: one controller is the normal case. A configuration naming a second
+ * one is told so at boot (nd_devices_can_build) and that one is left out. */
 #define NDM_FLOPPY_MAX 2
-#define NDM_SMD_MAX    4
+#define NDM_SMD_MAX    1
+
+/* Terminals + line printer + floppy controllers + SMD controllers + memory card. */
+#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + 1)
 
 /* One registered device + how to tag its events. */
 typedef struct

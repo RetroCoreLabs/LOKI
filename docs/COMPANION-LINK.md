@@ -14,7 +14,7 @@ USB console); the ESP never sees the bus and the RP2350 never sees TCP.
 |---|---|---|
 | **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
 | **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
-| **FTP (not decided)** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
+| **FTP (a later step)** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
 | **Clock, status** | NTP; push events to connected clients | `CLOCK_SET`, `BUS_MASTER_CLEAR` |
 
 **The ESP is a raw transport only.** It runs no XMSG node, no LAPB and no COSMOS: HDLC frames pass
@@ -330,10 +330,10 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 - Master clear resets the emulated controller; LAPB (in SINTRAN and at the far end) re-establishes
   the link by itself. The TCP connection stays.
 
-## 9. FTP to the SD card (not decided)
+## 9. FTP to the SD card (a later step)
 
-Whether the ESP offers FTP to LOKI's SD card at all is not decided. If it does: one FTP user at a
-time, port 21, passive data port 2121, the same users as telnet. No SINTRAN files (no COSMOS).
+Kept in the plan for later, not built now: copying disc images over Wi-Fi without opening the case.
+One FTP user at a time, port 21, passive data port 2121, the same users as telnet. No SINTRAN files (no COSMOS).
 
 ```
 /floppy/...      LOKI's SD card through FILE_* (images and loki.cfg)
@@ -439,7 +439,7 @@ time, port 21, passive data port 2121, the same users as telnet. No SINTRAN file
 1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
-4. `FILE_*` and FTP to the SD card, with the in-use rule (if decided).
+4. Later: `FILE_*` and FTP to the SD card, with the in-use rule.
 5. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
 
 ## 13. Open points

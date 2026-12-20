@@ -170,6 +170,62 @@ static void test_other_configuration(void)
     CHECK_EQ(nd_devices_term_iox(0u), 0340u, "line 1 at 0340");
 }
 
+/* Any of the eight IOX addresses of a controller answered with data? */
+static bool block_answers(uint16_t base)
+{
+    unsigned k;
+    for (k = 0u; k < 8u; k++)
+    {
+        bus_cycle    c = make_iox(BUS_IOX_READ, (uint16_t)(base + k), 0);
+        bus_response r;
+        nd_devices_dispatch(&c, &r);
+        if (r.drove_data)
+            return true;
+    }
+    return false;
+}
+
+#if NDM_ENABLE_FAT
+/* Room for one SMD controller (nd_devices.c NDM_SMD_MAX): a second one in the
+ * configuration is reported before the build and left out of it. The storage
+ * stub has a slot for SMD at every thumbwheel, so "left out" here is the room
+ * limit, not a missing slot. */
+static void test_smd_room(void)
+{
+    ndm_config  cfg;
+    const char *why;
+
+    printf("SMD room (SD card build)\n");
+    ndm_config_defaults(&cfg);
+    why = nd_devices_can_build(&cfg);
+    CHECK(why == NULL, "the factory set fits");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_SMD, 1u) == NULL, "smd tw 1 added");
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "SMD") != NULL, "a second SMD is reported");
+    host_config_set(&cfg);
+    nd_devices_init();
+    CHECK(block_answers(01540), "the first SMD (tw 0, 01540) is built");
+    CHECK(!block_answers(01550), "the second (tw 1, 01550) is left out");
+}
+#else
+/* Without SD card support there are no disc controllers at all, and the
+ * factory set (floppy 0, SMD 0) is reported as not fitting. */
+static void test_smd_room(void)
+{
+    ndm_config  cfg;
+    const char *why;
+
+    printf("no disc controllers (build without SD card)\n");
+    ndm_config_defaults(&cfg);
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "no disc controllers") != NULL, "reported");
+    host_config_set(&cfg);
+    nd_devices_init();
+    CHECK(!block_answers(01540), "no SMD built");
+    CHECK(!block_answers(01560), "no floppy built");
+}
+#endif
+
 int main(void)
 {
     nd_devices_init();     /* construct + register the factory set */
@@ -178,7 +234,8 @@ int main(void)
     test_unclaimed_address();
     test_interrupt_and_ident();
     test_factory_terminals();
-    test_other_configuration();     /* last: it rebuilds the device set */
+    test_other_configuration();     /* these two rebuild the device set: last */
+    test_smd_room();
 
     TD_DONE();
 }

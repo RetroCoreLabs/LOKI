@@ -87,7 +87,7 @@ is made:
 | terminal | up to 8 lines, given out in configuration order (line 1 = first `device terminal`) |
 | line printer | one |
 | floppy | two controllers |
-| SMD | four controllers |
+| SMD | one controller, with its 4 drive units (one controller is 8.5 KB of RAM, units cost almost nothing) |
 | tape reader, winchester | no core wired yet: left out |
 | memory card | only with `NDM_ENABLE_MEMCARD`, at most the PSRAM size (1M words) |
 

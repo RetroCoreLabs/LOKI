@@ -264,6 +264,31 @@ set_tests_properties(host_dispatch PROPERTIES
     FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
 )
 
+# 3a. The same registry test with SD card support on, so the disc controllers
+#     are built: checks the room for them (one SMD controller). The storage is
+#     host_storage_stub.c (no FatFs).
+add_executable(host_dispatch_fat
+    test_dispatch.c
+    ${SRC_BUS}/nd_devices.c
+    ${REPO_ROOT}/src/config/ndm_config.c
+    ${SRC_BUS}/nd_master_clear.c
+    ${SRC_BUS}/nd_terminal_backend.c
+    ${SRC_BUS}/nd_ndmem.c
+    host_stubs.c
+    host_storage_stub.c
+)
+target_include_directories(host_dispatch_fat PRIVATE ${NDM_HOST_INCLUDES} ${REPO_ROOT}/src/fs)
+target_compile_definitions(host_dispatch_fat PRIVATE
+    NDM_ENABLE_FAT=1
+    NDM_ENABLE_DEBUG=0
+)
+target_link_libraries(host_dispatch_fat PRIVATE nddevicecore)
+add_test(NAME host_dispatch_fat COMMAND host_dispatch_fat)
+set_tests_properties(host_dispatch_fat PROPERTIES
+    PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
+    FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
+)
+
 # 4. Full path: the ND-100 bus handshake (nd_bus_slave) -> the real registry
 #    adapter (nd_devices_bus_slave_dev) -> real cores. Same link surface as
 #    host_dispatch plus nd_bus_slave.c.

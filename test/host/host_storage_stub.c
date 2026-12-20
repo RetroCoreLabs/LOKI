@@ -191,15 +191,15 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
 }
 
 /* nd_devices_init() asks the media layer which slot serves a controller.
- * The real table is in ndm_media.c (FatFs); the factory configuration these
- * tests run has only thumbwheel-0 controllers, whose slots are these. */
+ * The real table is in ndm_media.c (FatFs, not linked here); this answers the
+ * same for floppy and SMD at every thumbwheel that table has, so a test can
+ * tell "no slot" apart from "no room in the firmware". */
 int ndm_media_slot(const char *kind, uint8_t tw)
 {
-    if (tw != 0u)
-        return -1;
     if (strcmp(kind, "floppy") == 0)
-        return (int)NDM_CTRL_FLOPPY;
+        return (tw == 0u) ? (int)NDM_CTRL_FLOPPY : (tw == 1u) ? (int)NDM_CTRL_FLOPPY_TW1 : -1;
     if (strcmp(kind, "smd") == 0)
-        return (int)NDM_CTRL_SMD;
+        return (tw == 0u) ? (int)NDM_CTRL_SMD
+             : (tw <= 3u) ? (int)NDM_CTRL_SMD_TW1 + (int)tw - 1 : -1;
     return -1;
 }
