@@ -365,8 +365,18 @@ One FTP user at a time, port 21, passive data port 2121, same gateway users as t
 
 ## 11. ESP32 firmware
 
-- Proposed home: a new target in the HDLCGW repository, next to HDLCGW and XMSGGW, sharing libxmsg,
-  libhdlc (RFC 1662), the gateway console, users, settings, telnet and FTP. **Not decided.**
+- Home: **inside the LOKI repository** (decided). libxmsg is a submodule at `lib/libxmsg`
+  (libhdlc's RFC 1662 coder, LAPB, XMSG, the user store and login dialogue).
+- Portable parts already written and tested on the PC (plain C11, no ESP-IDF):
+
+  | File | What it does | Host test |
+  |---|---|---|
+  | `src/link/ndm_link_proto.c` | frame, CRC-32, go-back-N delivery | `host_link_proto` |
+  | `src/link/ndm_char_client.c` | the ESP end of `CHAR_*`: list, open, close, data under credit, break, peer restart | `host_char_client` |
+  | `src/net/ndm_telnet.c` | telnet options for the terminal server (ECHO, SGA, BINARY; others refused, no loops), IAC escapes, sub-negotiation skipped, BREAK, CR LF / CR NUL | `host_telnet` |
+  | `src/net/ndm_hdlc_route.c` | RFC 1662 on TCP ↔ `HDLC_FRAME` pieces under frame credit, FCS checked and added, `HDLC_LINK` | `host_hdlc_route` |
+
+  Not written yet: the sketch itself (SPI slave, Wi-Fi, TCP servers, menu, settings, login).
   XMSGGW is an Arduino-on-ESP-IDF build for the S2 mini; it builds for the S3 with the board
   settings below (checked 2026-12-16).
 - **Required S3 board settings** (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
