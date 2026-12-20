@@ -17,33 +17,25 @@
 #include "nd_spsc.h"              /* lock-free cross-core rings */
 #include "nd_terminal_backend.h"
 
-/* Ring depths (powers of two - nd_spsc requires it). TX is shared by all lines
- * and can burst (a program spewing a screen), so it is deep; each per-line RX
- * ring only needs to cover a human's key bursts. */
-#define ND_TERM_TX_DEPTH  128
-#define ND_TERM_RX_DEPTH  32
-
-/* One transmitted byte, tagged with its source line (core 1 -> core 0). */
-typedef struct
-{
-    uint8_t channel;
-    uint8_t byte;
-} term_tx_msg;
-
-static term_tx_msg g_tx_buf[ND_TERM_TX_DEPTH];
-static nd_spsc     g_tx;                              /* PRODUCER core1 / CONSUMER core0 */
-
+/* Per line: transmit ring core1 -> core0, receive ring core0 -> core1. */
+static uint8_t g_tx_buf[NDM_TERM_LINES][ND_TERM_TX_DEPTH];
+static nd_spsc g_tx[NDM_TERM_LINES];                 /* PRODUCER core1 / CONSUMER core0 */
 static uint8_t g_rx_buf[NDM_TERM_LINES][ND_TERM_RX_DEPTH];
 static nd_spsc g_rx[NDM_TERM_LINES];                 /* PRODUCER core0 / CONSUMER core1 */
 
-/* One-at-a-time gate for the shared seam (owned by core 1: start/poll/busy all
- * run inside nd_char_queue_tick on core 1). Not volatile - single-core access. */
-static bool g_busy   = false;
-static bool g_inited = false;
+/* One request in flight PER LINE (core 1 only: start/poll/busy all run in
+ * nd_char_queue_tick on core 1). A PUT whose byte did not fit is kept here
+ * and retried by poll() until the ring has room. */
+static bool    g_busy[NDM_TERM_LINES];
+static bool    g_put_waiting[NDM_TERM_LINES];
+static uint8_t g_put_byte[NDM_TERM_LINES];
+static bool    g_inited = false;
 
-/* Which line the console is attached to, or -1. Owned by CORE 0 (the console
- * task sets it, the service task reads it). volatile: two core-0 tasks. */
-static volatile int g_connected = -1;
+/* CORE 0 state (console task, service task, link task: all core 0). */
+static volatile int  g_connected = -1;               /* console line, or -1 */
+static volatile bool g_link_owned[NDM_TERM_LINES];   /* a network session has it */
+static volatile int  g_kicked = -1;                  /* console lost this line: tell it */
+static nd_terminal_console_hook g_console_hook = NULL;
 
 /* ====================================================================== *
  *  CORE 1: the nd_char_dev the terminals drive                           *
@@ -51,21 +43,20 @@ static volatile int g_connected = -1;
 
 static bool term_be_start(void *ctx, nd_char_request *req)
 {
+    uint8_t ch = req->channel;
     (void)ctx;
-    if (g_busy)
-        return false;                 /* seam busy - caller retries */
 
-    g_busy = true;
+    if (ch >= NDM_TERM_LINES || g_busy[ch])
+        return false;                 /* this line is busy - its queue retries */
+    g_busy[ch] = true;
 
     if (req->op == ND_CHAR_PUT)
     {
-        /* Transmit: hand (channel, byte) to core 0. Best-effort - if the TX
-         * ring is full (host not draining) we drop, exactly as a real UART
-         * overruns when the far end is not reading. */
-        term_tx_msg m;
-        m.channel = req->channel;
-        m.byte    = req->value;
-        (void)nd_spsc_try_add(&g_tx, &m);   /* core 1 PRODUCER */
+        /* Hand the byte to core 0. If the line's ring is full (a network
+         * client that has not caught up), keep it: poll() retries, and the
+         * ND sees its transmitter busy until then. */
+        g_put_byte[ch]    = req->value;
+        g_put_waiting[ch] = !nd_spsc_try_add(&g_tx[ch], &g_put_byte[ch]);
     }
     /* GET has nothing to "start"; the byte (if any) is taken in poll(). */
     return true;
@@ -73,17 +64,30 @@ static bool term_be_start(void *ctx, nd_char_request *req)
 
 static bool term_be_poll(void *ctx, nd_char_request *req)
 {
+    uint8_t ch = req->channel;
     (void)ctx;
+
+    if (ch >= NDM_TERM_LINES)
+    {
+        req->error = true;
+        req->done  = true;
+        return true;
+    }
 
     if (req->op == ND_CHAR_PUT)
     {
+        if (g_put_waiting[ch])
+        {
+            if (!nd_spsc_try_add(&g_tx[ch], &g_put_byte[ch]))
+                return false;         /* still full: stay in flight */
+            g_put_waiting[ch] = false;
+        }
         req->error = false;           /* transmit accepted (WriteEnd) */
     }
     else /* ND_CHAR_GET: pull one byte from this line's rx ring */
     {
         uint8_t b;
-        if (req->channel < NDM_TERM_LINES &&
-            nd_spsc_try_remove(&g_rx[req->channel], &b))   /* core 1 CONSUMER */
+        if (nd_spsc_try_remove(&g_rx[ch], &b))   /* core 1 CONSUMER */
         {
             req->have_byte = true;
             req->value_in  = (int32_t)b;
@@ -96,15 +100,19 @@ static bool term_be_poll(void *ctx, nd_char_request *req)
         req->error = false;
     }
 
-    req->done = true;
-    g_busy    = false;
-    return true;                       /* completes on the same tick */
+    req->done  = true;
+    g_busy[ch] = false;
+    return true;
 }
 
 static bool term_be_busy(void *ctx)
 {
+    int i;
     (void)ctx;
-    return g_busy;
+    for (i = 0; i < NDM_TERM_LINES; i++)
+        if (g_busy[i])
+            return true;
+    return false;
 }
 
 /* A live receive byte is waiting iff this line's rx ring is non-empty. tick()
@@ -117,12 +125,24 @@ static bool term_be_rx_ready(void *ctx, uint8_t channel)
     return nd_spsc_level(&g_rx[channel]) > 0u;
 }
 
+/* Master clear (nd_mcl_abort_char) drops queued requests; a PUT still
+ * waiting for room is dropped with it. */
+static void term_be_reset(void *ctx, uint8_t channel)
+{
+    (void)ctx;
+    if (channel < NDM_TERM_LINES)
+    {
+        g_busy[channel]        = false;
+        g_put_waiting[channel] = false;
+    }
+}
+
 static const nd_char_dev g_term_dev = {
     term_be_start,
     term_be_poll,
     term_be_busy,
     term_be_rx_ready,
-    NULL,          /* reset: live line, no stream rewind */
+    term_be_reset,
     NULL           /* ctx: state is file-static */
 };
 
@@ -141,29 +161,48 @@ void nd_terminal_backend_init(void)
     if (g_inited)
         return;
 
-    nd_spsc_init(&g_tx, g_tx_buf, sizeof(term_tx_msg), ND_TERM_TX_DEPTH);
     for (i = 0; i < NDM_TERM_LINES; i++)
+    {
+        nd_spsc_init(&g_tx[i], g_tx_buf[i], sizeof(uint8_t), ND_TERM_TX_DEPTH);
         nd_spsc_init(&g_rx[i], g_rx_buf[i], sizeof(uint8_t), ND_TERM_RX_DEPTH);
-
-    g_busy      = false;
+        g_busy[i]        = false;
+        g_put_waiting[i] = false;
+        g_link_owned[i]  = false;
+    }
     g_connected = -1;
+    g_kicked    = -1;
     g_inited    = true;
 }
 
 void nd_terminal_backend_service(void)
 {
-    term_tx_msg m;
-    bool        printed = false;
+    bool printed = false;
+    int  i;
+    int  kicked = g_kicked;
 
-    /* Drain everything the lines transmitted since the last call. Only the
-     * connected line's bytes reach the screen; other lines' TX is discarded
-     * (no host is attached to them - a real UART with nothing plugged in). */
-    while (nd_spsc_try_remove(&g_tx, &m))   /* core 0 CONSUMER */
+    if (kicked >= 0)
     {
-        if ((int)m.channel == g_connected)
+        g_kicked = -1;
+        printf("\r\n-- terminal %d was taken by a network session; console detached --\r\n",
+               kicked + 1);
+        printed = true;
+    }
+
+    /* Drain every line the link does not own. Only the connected line's
+     * bytes reach the screen; other lines' output is discarded (nothing is
+     * attached to them - a real UART with nothing plugged in). */
+    for (i = 0; i < NDM_TERM_LINES; i++)
+    {
+        uint8_t b;
+        if (g_link_owned[i])
+            continue;                 /* the link pulls these (tx_get) */
+        while (nd_spsc_try_remove(&g_tx[i], &b))   /* core 0 CONSUMER */
         {
-            putchar((int)m.byte);
-            printed = true;
+            if (i == g_connected)
+            {
+                putchar((int)b);
+                printed = true;
+            }
         }
     }
     if (printed)
@@ -179,13 +218,49 @@ bool nd_terminal_backend_rx_push(uint8_t channel, uint8_t byte)
 
 void nd_terminal_backend_connect(int channel)
 {
-    if (channel < 0 || channel >= NDM_TERM_LINES)
-        g_connected = -1;
-    else
-        g_connected = channel;
+    int prev = g_connected;
+    int next = (channel < 0 || channel >= NDM_TERM_LINES) ? -1 : channel;
+
+    if (g_console_hook != NULL && prev != next)
+        g_console_hook(prev, next);   /* the link gives the line up (or not) */
+    g_connected = next;
 }
 
 int nd_terminal_backend_connected(void)
 {
     return g_connected;
+}
+
+void nd_terminal_backend_set_link(uint8_t channel, bool owned)
+{
+    if (channel >= NDM_TERM_LINES)
+        return;
+    g_link_owned[channel] = owned;
+    if (owned && g_connected == (int)channel)
+    {
+        g_connected = -1;             /* the console lost it: say so */
+        g_kicked    = (int)channel;
+    }
+}
+
+uint16_t nd_terminal_backend_tx_get(uint8_t channel, uint8_t *buf, uint16_t max)
+{
+    uint16_t n = 0u;
+    if (channel >= NDM_TERM_LINES)
+        return 0u;
+    while (n < max && nd_spsc_try_remove(&g_tx[channel], &buf[n]))   /* core 0 CONSUMER */
+        n++;
+    return n;
+}
+
+uint16_t nd_terminal_backend_rx_level(uint8_t channel)
+{
+    if (channel >= NDM_TERM_LINES)
+        return 0u;
+    return (uint16_t)nd_spsc_level(&g_rx[channel]);
+}
+
+void nd_terminal_backend_set_console_hook(nd_terminal_console_hook fn)
+{
+    g_console_hook = fn;
 }

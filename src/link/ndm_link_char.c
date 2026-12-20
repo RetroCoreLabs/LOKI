@@ -3,10 +3,14 @@
 ** docs/COMPANION-LINK.md section 6.3.                                    **
 **                                                                        **
 ** Flow control invariant, per link-owned port (receive side):            **
-**     rx_granted + rx_count + rx_freed == NDM_CHAR_WINDOW                **
-** granted = the ESP may still send it; count = in our buffer; freed =    **
-** taken by the controller, not yet granted back. So a correct ESP can    **
-** never overflow rx_buf; a wrong one is counted in rx_overrun.            **
+**     rx_granted + level + freed == rx_window                            **
+** granted = the ESP may still send it; level = in the controller's ring, **
+** not taken yet; freed = taken, not granted back yet. The controller     **
+** only ever takes bytes (level only shrinks behind our back), so         **
+**     freed = rx_window - rx_granted - level                              **
+** read at any moment is never more than the real free room, and a        **
+** correct ESP can never overflow the ring. A wrong one is counted in     **
+** rx_overrun.                                                             **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -15,9 +19,6 @@
 #include "ndm_link_char.h"
 
 #define NO_CLOSE        0xFFu
-/* Grant receive room back once this much was taken, or at once when our
- * buffer is empty (so a slow typist is never left waiting). */
-#define CREDIT_BATCH    (NDM_CHAR_WINDOW / 4u)
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -38,12 +39,16 @@ static ndm_char_port *port_at(ndm_char_link *l, uint8_t n)
     return &l->port[n - 1u];
 }
 
-static void rx_clear(ndm_char_port *pt)
+static uint16_t rx_level(const ndm_char_port *pt)
 {
-    pt->rx_head    = 0u;
-    pt->rx_count   = 0u;
-    pt->rx_freed   = 0u;
-    pt->rx_granted = 0u;
+    return (pt->cfg.ops->rx_level != NULL) ? pt->cfg.ops->rx_level(pt->cfg.ctx, pt->cfg.line) : 0u;
+}
+
+/* Taken by the controller and not granted back yet (see the invariant). */
+static uint16_t rx_freed(const ndm_char_port *pt)
+{
+    uint32_t used = (uint32_t)pt->rx_granted + rx_level(pt);
+    return (used >= pt->cfg.rx_window) ? 0u : (uint16_t)(pt->cfg.rx_window - used);
 }
 
 static void tell_owner(ndm_char_port *pt, bool to_link)
@@ -69,11 +74,12 @@ static void result_push(ndm_char_link *l, uint8_t tag, uint8_t status, uint8_t v
     l->res_count++;
 }
 
-/* The link loses the port (client gone, console took it, peer reset). */
+/* The link loses the port (client gone, console took it, peer reset).
+ * Bytes already in the controller's ring stay there: they were typed. */
 static void link_drop(ndm_char_port *pt, uint8_t new_owner)
 {
-    rx_clear(pt);
-    pt->tx_credit = 0u;
+    pt->rx_granted = 0u;
+    pt->tx_credit  = 0u;
     pt->owner     = new_owner;
     tell_owner(pt, false);
 }
@@ -89,6 +95,9 @@ uint8_t ndm_char_add_port(ndm_char_link *l, const ndm_char_port_cfg *cfg)
 
     if (l->count >= NDM_CHAR_MAX_PORTS || cfg == NULL || cfg->ops == NULL)
         return 0u;
+    if ((cfg->caps & NDM_CHAR_CAP_INPUT) != 0u &&
+        (cfg->ops->rx_put == NULL || cfg->ops->rx_level == NULL || cfg->rx_window == 0u))
+        return 0u;   /* an input port needs a ring to put bytes in */
     pt = &l->port[l->count];
     memset(pt, 0, sizeof(*pt));
     pt->cfg = *cfg;
@@ -125,11 +134,13 @@ static void on_open(ndm_char_link *l, const ndm_link_msg *m)
         result_push(l, m->tag, NDM_LINK_ERR_IN_USE, m->data[0]);
         return;
     }
-    /* Free, or taken from the console on request. */
-    rx_clear(pt);
+    /* Free, or taken from the console on request. The ESP's grant to us is
+     * implied (NDM_CHAR_ESP_WINDOW); ours to the ESP starts at 0 and the
+     * first CHAR_CREDIT, sent right after this reply, gives the room in the
+     * ring (bytes the console typed may still be in it). */
     pt->owner        = NDM_CHAR_LINK;
-    pt->tx_credit    = NDM_CHAR_WINDOW;
-    pt->rx_granted   = NDM_CHAR_WINDOW;
+    pt->tx_credit    = NDM_CHAR_ESP_WINDOW;
+    pt->rx_granted   = 0u;
     pt->close_reason = NO_CLOSE;
     tell_owner(pt, true);
     result_push(l, m->tag, 0u, m->data[0]);
@@ -166,13 +177,12 @@ static void on_data(ndm_char_link *l, const ndm_link_msg *m)
     }
     for (i = 1u; i < m->len; i++)
     {
-        if (pt->rx_granted == 0u || pt->rx_count >= NDM_CHAR_WINDOW)
+        if (pt->rx_granted == 0u || (pt->cfg.caps & NDM_CHAR_CAP_INPUT) == 0u ||
+            !pt->cfg.ops->rx_put(pt->cfg.ctx, pt->cfg.line, m->data[i]))
         {
             l->stats.rx_overrun++;
             continue;
         }
-        pt->rx_buf[(pt->rx_head + pt->rx_count) % NDM_CHAR_WINDOW] = m->data[i];
-        pt->rx_count++;
         pt->rx_granted--;
         l->stats.rx_bytes++;
     }
@@ -241,28 +251,6 @@ bool ndm_char_handle(ndm_char_link *l, const ndm_link_msg *m)
     return true;
 }
 
-/* ---- towards the controllers ---------------------------------------------- */
-
-void ndm_char_service(ndm_char_link *l)
-{
-    uint8_t i;
-
-    for (i = 0u; i < l->count; i++)
-    {
-        ndm_char_port *pt = &l->port[i];
-
-        if (pt->owner != NDM_CHAR_LINK || pt->cfg.ops->rx_put == NULL)
-            continue;
-        while (pt->rx_count > 0u &&
-               pt->cfg.ops->rx_put(pt->cfg.ctx, pt->cfg.line, pt->rx_buf[pt->rx_head]))
-        {
-            pt->rx_head = (uint16_t)((pt->rx_head + 1u) % NDM_CHAR_WINDOW);
-            pt->rx_count--;
-            pt->rx_freed++;
-        }
-    }
-}
-
 /* ---- towards the ESP ------------------------------------------------------- */
 
 static bool put_port_entry(ndm_link_payload *p, uint8_t tag, uint8_t n, const ndm_char_port *pt)
@@ -329,16 +317,22 @@ void ndm_char_fill(ndm_char_link *l, ndm_link_payload *p)
                 return;
             pt->close_reason = NO_CLOSE;
         }
-        if (pt->owner == NDM_CHAR_LINK && pt->rx_freed > 0u &&
-            (pt->rx_freed >= CREDIT_BATCH || pt->rx_count == 0u))
+        if (pt->owner == NDM_CHAR_LINK && (pt->cfg.caps & NDM_CHAR_CAP_INPUT) != 0u)
         {
-            uint8_t d[3];
-            d[0] = n;
-            wr16(&d[1], pt->rx_freed);
-            if (!ndm_link_msg_put(p, NDM_LINK_MSG_CHAR_CREDIT, 0u, d, 3u))
-                return;
-            pt->rx_granted = (uint16_t)(pt->rx_granted + pt->rx_freed);
-            pt->rx_freed   = 0u;
+            /* Grant room back once a quarter of the ring is free again, or
+             * at once when the ring is empty, so a slow typist never waits. */
+            uint16_t level = rx_level(pt);
+            uint16_t freed = rx_freed(pt);
+
+            if (freed > 0u && (freed >= (uint16_t)(pt->cfg.rx_window / 4u) || level == 0u))
+            {
+                uint8_t d[3];
+                d[0] = n;
+                wr16(&d[1], freed);
+                if (!ndm_link_msg_put(p, NDM_LINK_MSG_CHAR_CREDIT, 0u, d, 3u))
+                    return;
+                pt->rx_granted = (uint16_t)(pt->rx_granted + freed);
+            }
         }
     }
 

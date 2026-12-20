@@ -6,18 +6,28 @@
 ** the CONSOLE, which is USB-CDC on CORE 0. So this backend is a cross-core  **
 ** bridge, exactly like nd_core1_bridge but bidirectional and per-channel:  **
 **                                                                        **
-**   TX (ND -> host): the device PUTs a byte on core 1; we push (channel,   **
-**       byte) onto ONE core1->core0 SPSC ring. core 0 drains it in         **
+**   TX (ND -> host): the device PUTs a byte on core 1; we push it onto    **
+**       that line's core1->core0 SPSC ring. core 0 drains it in            **
 **       nd_terminal_backend_service() and, if the console is currently     **
-**       'connect'ed to that line, prints the byte.                         **
+**       'connect'ed to that line, prints the byte. A line a network        **
+**       session owns (the companion link) is NOT drained here: the link    **
+**       pulls its bytes (tx_get) as far as the ESP's credit reaches. When  **
+**       the ring is full the PUT stays in flight, so the ND sees its        **
+**       transmitter busy and waits - output is held, never dropped.        **
 **   RX (host -> ND): while connected, the console pushes each typed byte   **
 **       onto that channel's core0->core1 SPSC ring (one ring PER channel,  **
 **       so rx_ready() is a simple per-channel non-empty test). The device  **
 **       GETs it on core 1, which raises its level-12 receiver interrupt.   **
 **                                                                        **
-** MULTIPLE TERMINALS: NDM_TERM_LINES lines share ONE nd_char_queue (the    **
-** seam serialises byte ops); each nd_terminal has a distinct channel       **
-** (0..NDM_TERM_LINES-1) that indexes the rx rings and tags the tx ring.    **
+** MULTIPLE TERMINALS: each line has its OWN nd_char_queue (nd_devices.c), **
+** all on this one backend, and the backend tracks one request in flight   **
+** PER LINE. So a line whose output is held back never blocks the other   **
+** lines. Each nd_terminal has a distinct channel (0..NDM_TERM_LINES-1)    **
+** that indexes the rings.                                                  **
+**                                                                          **
+** MEMORY: two fixed rings per line (ND_TERM_TX_DEPTH + ND_TERM_RX_DEPTH    **
+** bytes), static, sized at build time; nothing is allocated. Bulk          **
+** buffering for a slow network client is the ESP32's job (it has PSRAM).   **
 **                                                                        **
 ** FUTURE ENDPOINTS: today the only endpoint is the USB-CDC console         **
 ** (connect/detach). The SAME backend is where a physical-UART transport or **
@@ -71,6 +81,34 @@ void nd_terminal_backend_connect(int channel);
 
 /** CORE 0: the currently connected line, or -1 if none. */
 int nd_terminal_backend_connected(void);
+
+/* ---- core-0 side, for the companion link (src/link) ---------------------- */
+
+/* Ring depths, bytes per line (powers of two - nd_spsc requires it). */
+#ifndef ND_TERM_TX_DEPTH
+#define ND_TERM_TX_DEPTH  32
+#endif
+#ifndef ND_TERM_RX_DEPTH
+#define ND_TERM_RX_DEPTH  32
+#endif
+
+/** CORE 0: a network session takes (true) or lets go of (false) line
+ *  `channel`. While taken, service() leaves the line's output for
+ *  nd_terminal_backend_tx_get(). If the console was connected to that line
+ *  it is detached and told so. */
+void nd_terminal_backend_set_link(uint8_t channel, bool owned);
+
+/** CORE 0: copy up to `max` bytes the line has transmitted. @return count. */
+uint16_t nd_terminal_backend_tx_get(uint8_t channel, uint8_t *buf, uint16_t max);
+
+/** CORE 0: bytes waiting in the line's receive ring (not yet read by the ND). */
+uint16_t nd_terminal_backend_rx_level(uint8_t channel);
+
+/** Called on CORE 0 when the console connects (`connect n`: next = n-1) or
+ *  detaches (next = -1); prev is the line it had, or -1. The companion link
+ *  uses it to give a line to the console and take it back. */
+typedef void (*nd_terminal_console_hook)(int prev, int next);
+void nd_terminal_backend_set_console_hook(nd_terminal_console_hook fn);
 
 #ifdef __cplusplus
 } /* extern "C" */

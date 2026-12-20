@@ -169,7 +169,9 @@ Error codes (`ERROR` message and the `status` byte of every `*_RESULT`): 0 ok, 1
 ### 6.3 Character ports (§7) - implemented, host-tested
 
 Every emulated character controller (terminal lines, line printer, paper tape reader and punch,
-later any other serial controller) offers one or more **ports**. The RP2350 numbers them 1..N at
+later any other serial controller) offers one or more **ports**, and so does **LOKI's own console**
+(the command shell). The RP2350's table today: ports 1–4 = terminal lines 1–4 (IOX 300, 310, 320,
+330), port 5 = LOKI CONSOLE (`src/link/ndm_char_ports.c`). The RP2350 numbers them 1..N at
 start-up from its port table; the ESP never sees controller internals. It lists the ports, opens
 one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
 `test/host/test_link_char.c`.
@@ -185,7 +187,7 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
 | 0x46 | `CHAR_BREAK` | ESP → RP | u8 port (telnet BREAK); passed on only to a port with the BREAK capability |
 | 0x4F | `CHAR_RESULT` | RP → ESP | u8 status, u8 port (OPEN) or count (LIST) |
 
-- **class**: 1 terminal line, 2 line printer, 3 paper tape, 4 other serial. **caps** bits: 0 input
+- **class**: 1 terminal line, 2 line printer, 3 paper tape, 4 other serial, 5 LOKI console. **caps** bits: 0 input
   (ESP → ND), 1 output (ND → ESP), 2 BREAK. **state**: 0 free, 1 an ESP session, 2 the USB
   console, 3 not available.
 - **Routing.** The port number is the whole address. The port table entry holds the controller's
@@ -195,21 +197,40 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
   the takeover flag; a port another ESP session has answers "in use". When the USB console takes
   a port from an ESP session, the RP2350 sends `CHAR_CLOSE` reason 1. Bytes that cross a
   `CHAR_CLOSE` on the wire are dropped and counted.
-- **Credit**, per port and per direction. 256 bytes each way are granted by a successful open.
-  The RP2350 keeps received bytes in a 256-byte buffer per port and gives credit back as the
-  controller takes them (in batches of 64, or at once when its buffer is empty), so a correct ESP
-  can never overflow it; bytes past the credit are dropped and counted. The ND's output is taken
-  from the controller only as far as the ESP's credit reaches, so a slow network client holds the
-  ND's transmitter back instead of losing output.
+- **Credit**, per port and per direction. A successful open implies the ESP's grant of 256 bytes
+  to the RP2350. The RP2350's grant to the ESP starts at 0: right after the open's `CHAR_RESULT`
+  it sends a `CHAR_CREDIT` with the room in the port's receive ring (32 bytes for a terminal line,
+  64 for the LOKI console). The ESP sends no `CHAR_DATA` before that.
+- **No second copy.** The link keeps no byte buffers of its own: received bytes go straight into
+  the controller's receive ring, and the credit is exactly the room in it, given back as the ND
+  reads (once a quarter of the ring is free, or at once when it is empty). A correct ESP can never
+  overflow it; bytes past the credit are dropped and counted. The ND's output is taken from the
+  line's 32-byte transmit ring only as far as the ESP's credit reaches; when that ring is full the
+  terminal's byte stays in flight, the ND sees its transmitter busy and waits. Nothing is lost
+  and nothing is allocated at run time. The ESP (2 MB PSRAM, TCP) holds the backlog for a slow
+  client.
+- **Each terminal line has its own request queue**, so a line held back for a slow client never
+  blocks the other lines. A master clear drops a byte still held.
+- Known limit: a terminal core does one request at a time, so while a line's output is held its
+  keyboard input waits too (NDDeviceCore `nd_terminal.c`).
+- **LOKI console port.** A second stdio channel beside the USB serial port: the shell's output
+  goes to both, keys from both reach it, so LOKI can be run with no USB cable in the Olimex board.
+  USB never loses it; one ESP session at a time may have it. Its output ring is 512 bytes; when a
+  network client falls that far behind, console output for it is dropped and counted (USB is
+  never held up).
 - **Order in a frame** (RP2350): replies first, then a `CHAR_LIST` answer (continued over several
   frames when it does not fit), then closes and credits, then data, round robin over the ports so
   one busy port cannot starve the others.
 - **ESP reboot** (new peer session): every port an ESP session had becomes free, the controllers
   are told, pending replies are dropped. Handle the new session before the data in the same frame.
-- Not done yet: the controllers' side. The terminal backend (`src/bus/nd_terminal_backend.c`)
-  still has one shared output ring that only the USB console drains; it needs a per-line output
-  buffer and a full transmitter (busy) when the ESP has no credit, and the port table has to be
-  filled from the configured controllers. The SPI driver does not call `ndm_char_*` yet.
+- Wiring: the SPI link task (`ndm_link_spi.c`) passes every 0x4x message to `ndm_char_handle`,
+  adds `ndm_char_fill` output to each frame before anything else, frees the ports when the ESP
+  reboots, and the USB `connect n` takes a line from a network session (that session gets
+  `CHAR_CLOSE` reason 1). Output is picked up when the link task runs (at least every 20 ms).
+- Tests: `test/host/test_link_char.c` (messages, credit, 3 ports end to end over corrupted
+  frames) and `test/host/test_term_backend.c` (held output, other lines not blocked, master
+  clear, console takeover). The printer and paper tape are not in the port table yet. Nothing
+  has run on hardware; there is no ESP firmware yet.
 
 ### 6.4 HDLC (§8)
 
@@ -273,7 +294,9 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
   - `TERMINALS`: the list from `CHAR_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
   - `CONNECT-TERM <n>`: `CHAR_OPEN`; on success raw bytes flow until the user's escape key or a
     disconnect, then `CHAR_CLOSE`;
-  - `CONNECT <node>`: XMSG TAD session (internal node route, §8).
+  - `CONNECT <node>`: XMSG TAD session (internal node route, §8);
+  - `LOKI`: `CHAR_OPEN` on the LOKI CONSOLE port: LOKI's own command shell over the network, the
+    same shell as on the USB serial port and at the same time (for a board with no USB cable).
   Optionally one TCP port per line (2300 + n) straight onto a line, without the menu.
 - **The RP2350 owns the lines.** The USB console's `connect` uses the same lines, so the RP2350
   answers `CHAR_OPEN` with "in use" when a line is taken, and sends `CHAR_CLOSE` (reason 1) if the

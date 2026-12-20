@@ -143,6 +143,12 @@ ndm_host_test(host_link_char test_link_char.c
     ${REPO_ROOT}/src/link/ndm_link_char.c ${REPO_ROOT}/src/link/ndm_link_proto.c)
 target_include_directories(host_link_char PRIVATE ${REPO_ROOT}/src/link)
 
+# 2d4. Terminal backend: one ring per line, output held (transmitter busy)
+#      while a network session's ring is full without blocking the other
+#      lines, master clear drops a held byte, console vs network sessions.
+ndm_host_test(host_term_backend test_term_backend.c
+    ${SRC_BUS}/nd_terminal_backend.c ${SRC_BUS}/nd_master_clear.c)
+
 # 2e. SD CSD capacity decode (pure v1/v2 bit-math extracted from sd_spi.c).
 ndm_host_test(host_sd_csd test_sd_csd.c ${REPO_ROOT}/src/fs/sd_csd.c)
 target_include_directories(host_sd_csd PRIVATE ${REPO_ROOT}/src/fs)

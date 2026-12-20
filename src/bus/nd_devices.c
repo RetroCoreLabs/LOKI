@@ -215,10 +215,11 @@ static nd_lineprinter g_lp;
 /* ====================================================================== *
  *  Terminals (console 0300 + group lines 0310/0320/0330)                 *
  * ====================================================================== *
- * All NDM_TERM_LINES terminals share ONE nd_char_queue backed by the      *
- * console-multiplexed backend. Each line gets a distinct channel (0..N-1)  *
- * from its thumbwheel (see the decode note below). */
-static nd_char_queue g_term_q;
+ * Each terminal has its OWN nd_char_queue, all on the one terminal       *
+ * backend: a line whose output is held back (a network client that has   *
+ * not caught up) must not block the other lines' bytes. Each line gets a  *
+ * distinct channel (0..N-1) from its thumbwheel (decode note below). */
+static nd_char_queue g_term_q[NDM_TERM_LINES];
 static nd_terminal   g_terms[NDM_TERM_LINES];
 
 /* ====================================================================== *
@@ -366,13 +367,14 @@ void nd_devices_init(void)
      * consecutive bases. The core sets t->channel = table index, so the backend
      * rx rings line up with the console line numbers 1..N shown to the user. */
     nd_terminal_backend_init();
-    nd_char_queue_init(&g_term_q, nd_terminal_backend_dev());
     {
         int i;
+        for (i = 0; i < NDM_TERM_LINES; i++)
+            nd_char_queue_init(&g_term_q[i], nd_terminal_backend_dev());
         for (i = 0; i < NDM_TERM_LINES && g_dev_count < ND_MAX_DEVICES; i++)
         {
             uint8_t tw = (uint8_t)(i + 1);   /* tw 1->ch0, 2->ch1, 3->ch2, ... */
-            if (nd_terminal_init(&g_terms[i], tw, &g_hal, NULL, &g_term_q))
+            if (nd_terminal_init(&g_terms[i], tw, &g_hal, NULL, &g_term_q[i]))
             {
                 g_devs[g_dev_count].dev      = nd_terminal_device(&g_terms[i]);
                 g_devs[g_dev_count].dev_type = TERM_DEVCLASS;
@@ -638,7 +640,8 @@ void nd_devices_tick(void)
     DEV_STAGE(1100);
     nd_char_queue_tick(&g_paper_q);    /* advance the line-printer byte backend */
     DEV_STAGE(1200);
-    nd_char_queue_tick(&g_term_q);     /* advance the terminal rx/tx byte backend */
+    for (i = 0; i < NDM_TERM_LINES; i++)
+        nd_char_queue_tick(&g_term_q[i]);   /* advance each terminal's rx/tx byte op */
 
 #if NDM_ENABLE_FAT
     /* After a master clear core 0 may still be working on an abandoned
@@ -704,7 +707,8 @@ void nd_devices_master_clear(void)
     nd_core1_bridge_storage_abandon();
 #endif
     nd_mcl_abort_char(&g_paper_q);
-    nd_mcl_abort_char(&g_term_q);
+    for (i = 0; i < NDM_TERM_LINES; i++)
+        nd_mcl_abort_char(&g_term_q[i]);
 
     for (i = 0; i < g_dev_count; i++)
     {

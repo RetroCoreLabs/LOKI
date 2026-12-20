@@ -16,11 +16,20 @@
 **           session), the USB console, or not available. One owner at a **
 **           time; the RP2350 decides.                                    **
 **   CREDIT = flow control, per port, each way: a side may send only as   **
-**           many CHAR_DATA bytes as the other has granted. 256 each way  **
-**           are implied by a successful open; more come in CHAR_CREDIT.  **
-**           So the ESP stops reading a fast client's socket instead of   **
-**           the RP2350 dropping bytes, and the ND's output waits (its    **
-**           transmitter stays busy) instead of being lost.               **
+**           many CHAR_DATA bytes as the other has granted. A successful  **
+**           open implies the ESP's grant of 256; the RP2350's first      **
+**           grant (the room in the controller's receive ring, e.g. 32    **
+**           bytes) follows in a CHAR_CREDIT right after the open's       **
+**           reply; more comes in CHAR_CREDIT. So the ESP stops reading   **
+**           a fast client's socket instead of the RP2350 dropping bytes, **
+**           and the ND's output waits (its transmitter stays busy)       **
+**           instead of being lost.                                       **
+**                                                                        **
+** MEMORY: the link keeps NO byte buffers of its own. Received bytes go   **
+** straight into the controller's own receive ring (rx_put), and the      **
+** credit the ESP gets is exactly the free room in that ring; output is   **
+** pulled from the controller only as far as the ESP's credit reaches.    **
+** Everything is static, sized at build time; nothing is allocated.       **
 **                                                                        **
 ** Plain C11, no pico-sdk, no FreeRTOS: the host test                     **
 ** (test/host/test_link_char.c) plays the ESP32 against it, and the ESP32 **
@@ -72,6 +81,7 @@ extern "C" {
 #define NDM_CHAR_CLASS_LINEPRINTER  2u   /* output only                               */
 #define NDM_CHAR_CLASS_PAPERTAPE    3u   /* reader (input) and/or punch (output)       */
 #define NDM_CHAR_CLASS_SERIAL       4u   /* any other async serial controller          */
+#define NDM_CHAR_CLASS_LOKI_CONSOLE 5u   /* LOKI's own command shell (beside USB)      */
 
 /* Port capabilities. */
 #define NDM_CHAR_CAP_INPUT          0x01u /* bytes ESP -> ND (keyboard, tape reader)  */
@@ -85,7 +95,7 @@ extern "C" {
 #define NDM_CHAR_UNAVAILABLE        3u
 
 /* Flow control. */
-#define NDM_CHAR_WINDOW           256u    /* credit implied each way at a successful open */
+#define NDM_CHAR_ESP_WINDOW       256u    /* credit the ESP grants us at a successful open */
 #define NDM_CHAR_MAX_PORTS         16u
 #define NDM_CHAR_NAME_MAX          16u
 
@@ -94,9 +104,14 @@ extern "C" {
  * passed back so one ops table can serve several ports of one controller.     */
 typedef struct ndm_char_ops
 {
-    /** Hand one received byte to the controller's receiver.
-     *  @return false when it cannot take one now (try again later). */
+    /** Hand one received byte to the controller's receive ring.
+     *  @return false when the ring is full (cannot happen while the ESP keeps
+     *  to its credit; counted as rx_overrun if it does). */
     bool     (*rx_put)(void *ctx, uint8_t line, uint8_t byte);
+
+    /** Bytes in the receive ring the controller has not taken yet. May only
+     *  shrink between calls (the controller takes them on another core). */
+    uint16_t (*rx_level)(void *ctx, uint8_t line);
 
     /** Take up to `max` bytes the ND has sent on this line.
      *  @return how many were copied to buf (0 = nothing waiting). */
@@ -116,6 +131,8 @@ typedef struct ndm_char_port_cfg
     uint8_t  unit;                      /* controller unit (thumbwheel)           */
     uint8_t  line;                      /* line within the controller             */
     uint8_t  caps;                      /* NDM_CHAR_CAP_*                         */
+    uint16_t rx_window;                 /* size of the controller's receive ring:
+                                           the most credit the ESP ever holds     */
     uint16_t iox_base;                  /* shown to the user, e.g. 0300           */
     char     name[NDM_CHAR_NAME_MAX];   /* e.g. "TERM 1"; NUL-terminated here     */
     const ndm_char_ops *ops;
@@ -140,11 +157,7 @@ typedef struct
     uint8_t  owner;                     /* NDM_CHAR_FREE ...                      */
     uint16_t tx_credit;                 /* bytes we may still send to the ESP     */
     uint16_t rx_granted;                /* bytes the ESP may still send us        */
-    uint16_t rx_freed;                  /* consumed since the last CHAR_CREDIT    */
     uint8_t  close_reason;              /* pending CHAR_CLOSE, 0xFF = none        */
-    /* bytes received from the ESP, not yet taken by the controller */
-    uint8_t  rx_buf[NDM_CHAR_WINDOW];
-    uint16_t rx_head, rx_count;
 } ndm_char_port;
 
 typedef struct
@@ -176,12 +189,9 @@ uint8_t ndm_char_add_port(ndm_char_link *l, const ndm_char_port_cfg *cfg);
  *  or counted as bad); false = not this group, pass it on. */
 bool ndm_char_handle(ndm_char_link *l, const ndm_link_msg *m);
 
-/** Move received bytes into the controllers and count what was freed. Call
- *  often (every link-task pass). */
-void ndm_char_service(ndm_char_link *l);
-
 /** Append outgoing CHAR messages to `p` while they fit: replies first, then
- *  closes and credits, then data (round robin over the ports). */
+ *  closes, then credit for room the controllers made in their receive rings,
+ *  then data (round robin over the ports). Call every link-task pass. */
 void ndm_char_fill(ndm_char_link *l, ndm_link_payload *p);
 
 /** The USB console wants port `port` ('connect'). A free port is given; a

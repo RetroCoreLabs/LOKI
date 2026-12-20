@@ -57,10 +57,10 @@ bool nd_mcl_abort_storage(nd_storage_queue *q)
     return started;
 }
 
-/* LOKI's character backends (the line printer's paper sink, the terminal
- * backend) finish a request on its first poll. The bound only keeps a
- * backend that does not from hanging the master clear; it then stays busy,
- * which the next submit sees as "backend busy, retry". */
+/* LOKI's character backends usually finish a request on its first poll.
+ * The exception is a terminal byte held back for a network session (its
+ * ring is full); after the bound such a request is dropped through the
+ * backend's reset op. */
 #define CHAR_DRAIN_POLLS 16u
 
 void nd_mcl_abort_char(nd_char_queue *q)
@@ -77,6 +77,11 @@ void nd_mcl_abort_char(nd_char_queue *q)
         for (i = 0u; i < CHAR_DRAIN_POLLS; i++)
             if (q->dev->poll(q->dev->ctx, q->_head))
                 break;
+        /* Still in flight: a terminal byte held back because the network
+         * client's ring is full can wait for ever. The backend drops it on
+         * reset, or the line would stay busy after the master clear. */
+        if (i == CHAR_DRAIN_POLLS)
+            nd_char_reset_channel(q, q->_head->channel);
     }
 
     req = q->_head;

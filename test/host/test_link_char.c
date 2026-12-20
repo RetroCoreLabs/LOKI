@@ -8,8 +8,9 @@
 **  1. CHAR_LIST: one CHAR_PORT per port (every field), then CHAR_RESULT. **
 **  2. CHAR_OPEN: no such port, ok, already open, console-owned with and  **
 **     without takeover.                                                  **
-**  3. ESP -> ND bytes: credit of 256, bytes past the credit dropped and  **
-**     counted, a slow controller, CHAR_CREDIT given back as it drains.   **
+**  3. ESP -> ND bytes: the first CHAR_CREDIT is the ring's room, bytes   **
+**     past the credit dropped and counted, a slow controller, credit     **
+**     given back as the ring drains; the link keeps no copy of its own.  **
 **  4. ND -> ESP bytes: never more than the credit, CHAR_CREDIT opens it. **
 **  5. Two busy ports share one frame (round robin).                       **
 **  6. USB console takes a port: CHAR_CLOSE reason 1, late data dropped.  **
@@ -31,13 +32,15 @@
  *  an input sink with a limited speed (the ND reading the keyboard)       *
  * ====================================================================== */
 #define LINES 4
+#define RING  32u                     /* the controller's receive ring, per line */
 typedef struct
 {
+    uint8_t  ring[RING];              /* bytes the link put in, not taken yet */
+    uint32_t r_head, r_count;
     uint32_t out_total, out_next;     /* bytes to print; next running number  */
     uint32_t in_count;                /* bytes received                       */
     uint32_t in_errors;               /* received out of order                */
-    uint32_t in_limit;                /* take at most this many per service   */
-    uint32_t in_this_pass;
+    uint32_t in_limit;                /* the ND reads at most this many per pass */
     int      owner_link;              /* last owner() call: 1 link, 0 not     */
     int      owner_calls;
     int      breaks;
@@ -51,13 +54,38 @@ static bool f_rx_put(void *ctx, uint8_t line, uint8_t b)
 {
     fake_line *f = &g_line[line];
     (void)ctx;
-    if (f->in_this_pass >= f->in_limit)
+    if (f->r_count >= RING)
         return false;
-    if (b != pattern((uint8_t)(line + 100u), f->in_count))
-        f->in_errors++;
-    f->in_count++;
-    f->in_this_pass++;
+    f->ring[(f->r_head + f->r_count) % RING] = b;
+    f->r_count++;
     return true;
+}
+
+static uint16_t f_rx_level(void *ctx, uint8_t line)
+{
+    (void)ctx;
+    return (uint16_t)g_line[line].r_count;
+}
+
+/* The ND reading its receiver: take up to in_limit bytes from each ring. */
+static void nd_reads(void)
+{
+    int i;
+    for (i = 0; i < LINES; i++)
+    {
+        fake_line *f = &g_line[i];
+        uint32_t n = 0u;
+        while (f->r_count > 0u && n < f->in_limit)
+        {
+            uint8_t b = f->ring[f->r_head];
+            f->r_head = (f->r_head + 1u) % RING;
+            f->r_count--;
+            if (b != pattern((uint8_t)(i + 100), f->in_count))
+                f->in_errors++;
+            f->in_count++;
+            n++;
+        }
+    }
 }
 
 static uint16_t f_tx_get(void *ctx, uint8_t line, uint8_t *buf, uint16_t max)
@@ -79,14 +107,8 @@ static void f_owner(void *ctx, uint8_t line, bool to_link)
 
 static void f_brk(void *ctx, uint8_t line) { (void)ctx; g_line[line].breaks++; }
 
-static const ndm_char_ops g_ops = { f_rx_put, f_tx_get, f_owner, f_brk };
+static const ndm_char_ops g_ops = { f_rx_put, f_rx_level, f_tx_get, f_owner, f_brk };
 
-static void new_pass(void)
-{
-    int i;
-    for (i = 0; i < LINES; i++)
-        g_line[i].in_this_pass = 0u;
-}
 
 static void setup(ndm_char_link *l)
 {
@@ -109,6 +131,7 @@ static void setup(ndm_char_link *l)
         memset(&c, 0, sizeof(c));
         c.cls = cls[i]; c.unit = 0; c.line = (uint8_t)i; c.caps = caps[i];
         c.iox_base = iox[i];
+        c.rx_window = (caps[i] & NDM_CHAR_CAP_INPUT) ? (uint16_t)RING : 0u;
         strcpy(c.name, names[i]);
         c.ops = &g_ops;
         g_line[i].in_limit = 1000000u;
@@ -245,46 +268,85 @@ static void test_open(void)
     }
 }
 
+static uint32_t credit_in(uint8_t port)
+{
+    ndm_link_msg m;
+    uint32_t sum = 0u;
+    int j = 0;
+    while (find_msg(NDM_LINK_MSG_CHAR_CREDIT, j++, &m))
+    {
+        CHECK_EQ(m.len, 3u, "CHAR_CREDIT is 3 bytes");
+        if (m.data[0] == port)
+            sum += (uint32_t)(m.data[1] | (m.data[2] << 8));
+    }
+    return sum;
+}
+
 static void test_rx(void)
 {
     ndm_char_link l;
     uint8_t d[1 + 300];
-    ndm_link_msg m;
-    uint32_t i, granted;
+    uint32_t i, granted, sent;
     setup(&l);
     printf("3. ESP -> ND bytes, credit\n");
-    open_port(&l, 1u, 1u, 0u, 0u);
+
+    {   /* the OPEN reply, then at once the first credit: the ring's room */
+        uint8_t o[2] = { 1u, 0u };
+        ndm_link_msg m;
+        esp_send(&l, NDM_LINK_MSG_CHAR_OPEN, 1u, o, 2u);
+        rp_fill(&l);
+        CHECK(find_msg(NDM_LINK_MSG_CHAR_RESULT, 0, &m), "OPEN answered");
+        CHECK_EQ(credit_in(1u), RING, "first CHAR_CREDIT = the ring's room");
+        rp_fill(&l);
+        CHECK_EQ(credit_in(1u), 0u, "and only once");
+    }
 
     d[0] = 1u;
     for (i = 0; i < 300u; i++)
         d[1 + i] = pattern(100u, i);
-    g_line[0].in_limit = 10u;          /* the ND reads 10 bytes per pass */
     esp_send(&l, NDM_LINK_MSG_CHAR_DATA, 0u, d, 301u);
-    CHECK_EQ(l.stats.rx_bytes, 256u, "256 implied credit taken");
-    CHECK_EQ(l.stats.rx_overrun, 44u, "44 bytes past the credit dropped and counted");
+    CHECK_EQ(l.stats.rx_bytes, RING, "the credit's worth taken, straight into the ring");
+    CHECK_EQ(l.stats.rx_overrun, 300u - RING, "bytes past the credit dropped and counted");
+    CHECK_EQ(g_line[0].r_count, RING, "the ring is full, not overfull");
 
-    new_pass();
-    ndm_char_service(&l);
-    CHECK_EQ(g_line[0].in_count, 10u, "slow controller took 10");
+    g_line[0].in_limit = 3u;           /* the ND reads 3 bytes per pass */
+    nd_reads();
     rp_fill(&l);
-    CHECK_EQ(count_msgs(NDM_LINK_MSG_CHAR_CREDIT), 0, "no credit for 10 (batch is 64, buffer not empty)");
+    CHECK_EQ(credit_in(1u), 0u, "no credit for 3 (a quarter is 8, ring not empty)");
+    nd_reads();
+    nd_reads();
+    rp_fill(&l);
+    CHECK_EQ(credit_in(1u), 9u, "a quarter free: 9 granted back");
 
+    /* Now the ESP keeps to its credit; 500 more bytes, all must arrive. */
     granted = 0u;
-    for (i = 0; i < 40u; i++)
+    sent    = RING;
     {
-        new_pass();
-        ndm_char_service(&l);
-        rp_fill(&l);
-        if (find_msg(NDM_LINK_MSG_CHAR_CREDIT, 0, &m))
+        uint32_t credit = 9u;
+        for (i = 0; i < 2000u && g_line[0].in_count < RING + 500u; i++)
         {
-            CHECK_EQ(m.len, 3u, "CHAR_CREDIT is 3 bytes");
-            CHECK_EQ(m.data[0], 1u, "credit for port 1");
-            granted += (uint32_t)(m.data[1] | (m.data[2] << 8));
+            uint32_t n = 0u;
+            while (n < credit && sent < RING + 500u)
+            {
+                d[1 + n] = pattern(100u, sent);
+                n++; sent++;
+            }
+            if (n > 0u)
+                esp_send(&l, NDM_LINK_MSG_CHAR_DATA, 0u, d, (uint16_t)(n + 1u));
+            credit -= n;
+            nd_reads();
+            rp_fill(&l);
+            {
+                uint32_t c = credit_in(1u);
+                credit += c;
+                granted += c;
+            }
         }
     }
-    CHECK_EQ(g_line[0].in_count, 256u, "all 256 delivered");
+    CHECK_EQ(g_line[0].in_count, RING + 500u, "every byte the ESP was allowed to send arrived");
     CHECK_EQ(g_line[0].in_errors, 0u, "in order");
-    CHECK_EQ(granted, 256u, "every byte taken was granted back, once");
+    CHECK_EQ(l.stats.rx_overrun, 300u - RING, "no new overrun while the ESP keeps to the credit");
+    CHECK(granted >= 500u - 9u, "credit kept flowing");
 }
 
 static void test_tx(void)
@@ -311,7 +373,7 @@ static void test_tx(void)
                     CHECK(0, "ND output order");
         }
     }
-    CHECK_EQ(got, NDM_CHAR_WINDOW, "stops at the 256 credit");
+    CHECK_EQ(got, NDM_CHAR_ESP_WINDOW, "stops at the 256 credit");
 
     d[0] = 1u; d[1] = 0x00u; d[2] = 0x01u;   /* +256 */
     esp_send(&l, NDM_LINK_MSG_CHAR_CREDIT, 0u, d, 3u);
@@ -440,6 +502,18 @@ static uint32_t rng(void) { g_rng = g_rng * 1103515245u + 12345u; return g_rng >
 
 #define E2E_PORTS 3
 #define E2E_BYTES 20000u
+/* The three ports with input and output: TERM 0, TERM 1, TAPE (port 3 is
+ * the printer, output only). Model index i uses port E2E_PORT[i]. */
+static const uint8_t E2E_PORT[E2E_PORTS] = { 1u, 2u, 4u };
+
+static int e2e_index(uint8_t port)
+{
+    int i;
+    for (i = 0; i < E2E_PORTS; i++)
+        if (E2E_PORT[i] == port)
+            return i;
+    return -1;
+}
 
 typedef struct
 {
@@ -457,23 +531,28 @@ static void esp_take(esp_model *e, const uint8_t *pl, uint16_t len)
     ndm_link_msg m;
     while (ndm_link_msg_next(pl, len, &off, &m))
     {
-        if (m.type == NDM_LINK_MSG_CHAR_RESULT && m.tag >= 1u && m.tag <= E2E_PORTS && m.data[0] == 0u)
+        if (m.type == NDM_LINK_MSG_CHAR_RESULT && m.data[0] == 0u && e2e_index(m.data[1]) >= 0)
         {
-            e->open[m.tag - 1u] = 1;
-            e->credit[m.tag - 1u] = NDM_CHAR_WINDOW;
+            int k = e2e_index(m.data[1]);
+            e->open[k] = 1;
+            e->credit[k] = 0u;   /* the RP's first CHAR_CREDIT follows */
         }
-        else if (m.type == NDM_LINK_MSG_CHAR_CREDIT)
-            e->credit[m.data[0] - 1u] = (uint16_t)(e->credit[m.data[0] - 1u] + (m.data[1] | (m.data[2] << 8)));
-        else if (m.type == NDM_LINK_MSG_CHAR_DATA)
+        else if (m.type == NDM_LINK_MSG_CHAR_CREDIT && e2e_index(m.data[0]) >= 0)
         {
-            uint8_t  p = (uint8_t)(m.data[0] - 1u);
+            int k = e2e_index(m.data[0]);
+            e->credit[k] = (uint16_t)(e->credit[k] + (m.data[1] | (m.data[2] << 8)));
+        }
+        else if (m.type == NDM_LINK_MSG_CHAR_DATA && e2e_index(m.data[0]) >= 0)
+        {
+            int      k    = e2e_index(m.data[0]);
+            uint8_t  line = (uint8_t)(m.data[0] - 1u);
             uint16_t b;
             for (b = 1u; b < m.len; b++)
             {
-                if (m.data[b] != pattern(p, e->got[p]))
+                if (m.data[b] != pattern(line, e->got[k]))
                     e->got_errors++;
-                e->got[p]++;
-                e->to_grant[p]++;   /* the "network" takes it at once */
+                e->got[k]++;
+                e->to_grant[k]++;   /* the "network" takes it at once */
             }
         }
     }
@@ -487,7 +566,7 @@ static void esp_build(esp_model *e, ndm_link_payload *p, int opened)
     {
         for (i = 0; i < E2E_PORTS; i++)
         {
-            uint8_t d[2] = { (uint8_t)(i + 1), 0u };
+            uint8_t d[2] = { E2E_PORT[i], 0u };
             ndm_link_msg_put(p, NDM_LINK_MSG_CHAR_OPEN, (uint8_t)(i + 1), d, 2u);
         }
         return;
@@ -500,7 +579,7 @@ static void esp_build(esp_model *e, ndm_link_payload *p, int opened)
             continue;
         if (e->to_grant[i] > 0u)
         {
-            uint8_t c[3] = { (uint8_t)(i + 1), (uint8_t)e->to_grant[i], (uint8_t)(e->to_grant[i] >> 8) };
+            uint8_t c[3] = { E2E_PORT[i], (uint8_t)e->to_grant[i], (uint8_t)(e->to_grant[i] >> 8) };
             if (ndm_link_msg_put(p, NDM_LINK_MSG_CHAR_CREDIT, 0u, c, 3u))
                 e->to_grant[i] = 0u;
         }
@@ -508,12 +587,12 @@ static void esp_build(esp_model *e, ndm_link_payload *p, int opened)
         if (want > e->credit[i]) want = e->credit[i];
         while (n < want && e->typed[i] < E2E_BYTES)
         {
-            d[1 + n] = pattern((uint8_t)(i + 100), e->typed[i]);
+            d[1 + n] = pattern((uint8_t)(E2E_PORT[i] - 1u + 100u), e->typed[i]);
             n++; e->typed[i]++;
         }
         if (n == 0u)
             continue;
-        d[0] = (uint8_t)(i + 1);
+        d[0] = E2E_PORT[i];
         if (ndm_link_msg_put(p, NDM_LINK_MSG_CHAR_DATA, 0u, d, (uint16_t)(n + 1u)))
             e->credit[i] = (uint16_t)(e->credit[i] - n);
         else
@@ -540,8 +619,8 @@ static void test_end_to_end(void)
     setup(&l);
     for (i = 0; i < E2E_PORTS; i++)
     {
-        g_line[i].out_total = E2E_BYTES;
-        g_line[i].in_limit  = 37u;      /* the ND reads slower than the ESP types */
+        g_line[E2E_PORT[i] - 1u].out_total = E2E_BYTES;
+        g_line[E2E_PORT[i] - 1u].in_limit  = 5u;   /* the ND reads slower than the ESP types */
     }
     memset(&e, 0, sizeof(e));
     ndm_link_arq_init(&rp, 11u);
@@ -551,8 +630,7 @@ static void test_end_to_end(void)
     {
         const uint8_t *pl; uint16_t len; unsigned r;
 
-        new_pass();
-        ndm_char_service(&l);
+        nd_reads();
         if (ndm_link_arq_can_queue(&rp))
         {
             ndm_link_payload_clear(&p_rp);
@@ -600,7 +678,7 @@ static void test_end_to_end(void)
 
         done = 1;
         for (i = 0; i < E2E_PORTS; i++)
-            if (e.got[i] < E2E_BYTES || g_line[i].in_count < E2E_BYTES)
+            if (e.got[i] < E2E_BYTES || g_line[E2E_PORT[i] - 1u].in_count < E2E_BYTES)
                 done = 0;
     }
     printf("   %d exchanges, %lu frames resent, %lu bad frames\n", ex,
@@ -610,11 +688,12 @@ static void test_end_to_end(void)
     for (i = 0; i < E2E_PORTS; i++)
     {
         CHECK_EQ(e.got[i], E2E_BYTES, "ND -> ESP: every byte once");
-        CHECK_EQ(g_line[i].in_count, E2E_BYTES, "ESP -> ND: every byte once");
-        CHECK_EQ(g_line[i].in_errors, 0u, "ESP -> ND in order");
+        CHECK_EQ(g_line[E2E_PORT[i] - 1u].in_count, E2E_BYTES, "ESP -> ND: every byte once");
+        CHECK_EQ(g_line[E2E_PORT[i] - 1u].in_errors, 0u, "ESP -> ND in order");
     }
     CHECK_EQ(e.got_errors, 0u, "ND -> ESP in order");
-    CHECK_EQ(l.stats.rx_overrun, 0u, "credit kept the receive buffer from overflowing");
+    CHECK_EQ(l.stats.rx_overrun, 0u, "credit kept the 32-byte rings from overflowing");
+    CHECK_EQ(l.stats.rx_not_open + l.stats.bad_msg, 0u, "nothing dropped or refused");
     CHECK((rp.stats.rx_bad + esp.stats.rx_bad) > 0u, "corruption really happened");
 }
 

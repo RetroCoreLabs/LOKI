@@ -48,6 +48,11 @@
 #include "timekeep.h"
 #include "ndm_link_proto.h"
 #include "ndm_link_spi.h"
+#include "ndm_link_char.h"
+#include "ndm_char_ports.h"
+#if NDM_ENABLE_BUSSIM
+#include "nd_terminal_backend.h"  /* console hook: USB `connect` vs network sessions */
+#endif
 
 #if NDM_ENABLE_BUSSIM
 #include "nd_master_clear.h"
@@ -75,6 +80,7 @@ static ndm_link_payload  s_out;
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t      s_task;
 static ndm_link_rx_handler s_rx_handler;
+static ndm_char_link       s_char;     /* character ports; under s_lock */
 
 static uint8_t s_tx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
 static uint8_t s_rx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
@@ -234,6 +240,10 @@ static void refill_and_set_req(void)
         }
         if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
         {
+            /* Character traffic first (typing echo must not wait behind a
+             * bulk transfer), only once the ESP has said HELLO. */
+            if (s_up)
+                ndm_char_fill(&s_char, &s_out);
             if (s_out.len > 0u && ndm_link_arq_queue(&s_arq, s_out.buf, s_out.len))
             {
                 ndm_link_payload_clear(&s_out);
@@ -319,7 +329,16 @@ static void dispatch(const uint8_t *payload, uint16_t len)
             break;
 
         default:
-            if (s_rx_handler != NULL)
+            if ((m.type & 0xF0u) == 0x40u)
+            {
+                /* CHAR_*: character ports (ndm_link_char.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    (void)ndm_char_handle(&s_char, &m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
+            else if (s_rx_handler != NULL)
             {
                 s_rx_handler(&m);
             }
@@ -332,6 +351,24 @@ static void dispatch(const uint8_t *payload, uint16_t len)
         }
     }
 }
+
+#if NDM_ENABLE_BUSSIM
+/* The USB console's `connect n` / Ctrl-\ (console task, core 0): the line it
+ * leaves goes back to free, the line it takes is taken from a network
+ * session if one has it (that session gets CHAR_CLOSE, reason console). */
+static void link_console_hook(int prev, int next)
+{
+    if (xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    if (prev >= 0)
+        ndm_char_console_release(&s_char, ndm_char_ports_terminal((uint8_t)prev));
+    if (next >= 0)
+        (void)ndm_char_console_take(&s_char, ndm_char_ports_terminal((uint8_t)next), true);
+    xSemaphoreGive(s_lock);
+    if (s_task != NULL)
+        xTaskNotifyGive(s_task);   /* send the CHAR_CLOSE soon */
+}
+#endif
 
 /* ---- one exchange: a frame out and a frame in, full duplex ---------------- */
 
@@ -364,6 +401,7 @@ static void exchange(void)
         s_up = false;
         if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
         {
+            ndm_char_peer_reset(&s_char);   /* its sessions are gone */
             ndm_link_payload_clear(&s_out);
             xSemaphoreGive(s_lock);
         }
@@ -471,6 +509,10 @@ void ndm_link_start(void)
     ndm_link_payload_clear(&s_out);
     s_lock = xSemaphoreCreateMutex();
     s_last_tx_tick = 0;
+    ndm_char_ports_init(&s_char);
+#if NDM_ENABLE_BUSSIM
+    nd_terminal_backend_set_console_hook(link_console_hook);
+#endif
 
     xTaskCreateAffinitySet(link_task, "link",
                            LINK_TASK_STACK / sizeof(StackType_t),

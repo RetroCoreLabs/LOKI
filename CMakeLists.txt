@@ -436,6 +436,7 @@ if(NDM_ENABLE_LINK)
     target_sources(ndmodule_core PRIVATE
         src/link/ndm_link_proto.c        # portable frames/messages/go-back-N (host-tested)
         src/link/ndm_link_char.c         # CHAR_* ports: terminals, printer, tape (host-tested)
+        src/link/ndm_char_ports.c        # the port table: terminal lines + LOKI console
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
     )
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/link)
