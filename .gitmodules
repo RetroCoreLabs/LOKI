@@ -7,3 +7,6 @@
 [submodule "lib/norskdata-ndfs"]
 	path = lib/norskdata-ndfs
 	url = https://github.com/RetroCoreLabs/norskdata-ndfs.git
+[submodule "lib/libxmsg"]
+	path = lib/libxmsg
+	url = https://github.com/RetroCoreLabs/libxmsg.git

@@ -144,6 +144,29 @@ ndm_host_test(host_link_char test_link_char.c
     ${REPO_ROOT}/src/link/ndm_link_char.c ${REPO_ROOT}/src/link/ndm_link_proto.c)
 target_include_directories(host_link_char PRIVATE ${REPO_ROOT}/src/link)
 
+# 2c2. The ESP32 side of the character link (ndm_char_client) against the
+#      real RP2350 side over the real frame layer, corrupted frames.
+ndm_host_test(host_char_client test_char_client.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_char.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c)
+target_include_directories(host_char_client PRIVATE ${REPO_ROOT}/src/link)
+
+# 2c3. Telnet protocol layer of the ESP32 terminal server: negotiation without
+#      loops, IAC escapes, sub-negotiation, BREAK, CR handling both ways.
+ndm_host_test(host_telnet test_telnet.c ${REPO_ROOT}/src/net/ndm_telnet.c)
+target_include_directories(host_telnet PRIVATE ${REPO_ROOT}/src/net)
+
+# 2c4. HDLC TCP route of the ESP32 (RFC 1662 on TCP <-> HDLC_FRAME pieces with
+#      frame credit), two routes back to back; libxmsg's byte_frame coder.
+ndm_host_test(host_hdlc_route test_hdlc_route.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_hdlc_route PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
 # 2d4. Terminal backend: one ring per line, output held (transmitter busy)
 #      while a network session's ring is full without blocking the other
 #      lines, master clear drops a held byte, console vs network sessions.
