@@ -167,6 +167,19 @@ ndm_host_test(host_hdlc_route test_hdlc_route.c
 target_include_directories(host_hdlc_route PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
+# 2c5. Terminal server of the ESP32 (login, menu, CONNECT, Ctrl-], flow control
+#      both ways) against the real RP2350 port side over the real frame layer.
+set(LIBXMSG_AUTH ${REPO_ROOT}/lib/libxmsg/src/libxmsg/auth)
+ndm_host_test(host_term_server test_term_server.c
+    ${REPO_ROOT}/src/net/ndm_term_server.c
+    ${REPO_ROOT}/src/net/ndm_telnet.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_char.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${LIBXMSG_AUTH}/auth_login.c ${LIBXMSG_AUTH}/auth_user.c ${LIBXMSG_AUTH}/auth_hash.c)
+target_include_directories(host_term_server PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
 # 2d4. Terminal backend: one ring per line, output held (transmitter busy)
 #      while a network session's ring is full without blocking the other
 #      lines, master clear drops a held byte, console vs network sessions.

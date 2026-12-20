@@ -292,12 +292,16 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 
 - The ESP listens for telnet on port 23 (later also SSH). After login (users and PBKDF2 passwords,
   libxmsg's login code) it shows a small menu:
-  - `TERMINALS`: the list from `CHAR_LIST`, e.g. `1) TERM 0  IOX 300  free`, `2) TERM 1  IOX 310  busy`;
-  - `CONNECT-TERM <n>`: `CHAR_OPEN`; on success raw bytes flow until the user's escape key or a
-    disconnect, then `CHAR_CLOSE`;
-  - `LOKI`: `CHAR_OPEN` on the LOKI CONSOLE port: LOKI's own command shell over the network, the
+  - `TERMINALS`: the list from `CHAR_LIST`, e.g. `  1) TERM 1  terminal  IOX 000300  free`;
+  - `CONNECT <n>`, or just `<n>`: `CHAR_OPEN`; on success raw bytes flow until **Ctrl-]** (back
+    to the menu) or a disconnect, then `CHAR_CLOSE`;
+  - `CONSOLE`: `CHAR_OPEN` on the LOKI CONSOLE port: LOKI's own command shell over the network, the
     same shell as on the USB serial port and at the same time (for a board with no USB cable).
+    **Admin users only**, because that shell changes the configuration;
+  - `PASSWORD` (change one's own), `BYE`, `HELP`.
   Optionally one TCP port per line (2300 + n) straight onto a line, without the menu.
+  Code: `src/net/ndm_term_server.c`, host test `host_term_server` (login, menu, both directions
+  with a stalled client, the USB console taking a line over, an RP2350 restart).
 - **The RP2350 owns the lines.** The USB console's `connect` uses the same lines, so the RP2350
   answers `CHAR_OPEN` with "in use" when a line is taken, and sends `CHAR_CLOSE` (reason 1) if the
   USB console is allowed to take a line over.
@@ -370,7 +374,9 @@ time, port 21, passive data port 2121, the same users as telnet. No SINTRAN file
   | `src/net/ndm_telnet.c` | telnet options for the terminal server (ECHO, SGA, BINARY; others refused, no loops), IAC escapes, sub-negotiation skipped, BREAK, CR LF / CR NUL | `host_telnet` |
   | `src/net/ndm_hdlc_route.c` | RFC 1662 on TCP ↔ `HDLC_FRAME` pieces under frame credit, FCS checked and added, `HDLC_LINK` | `host_hdlc_route` |
 
-  Not written yet: the sketch itself (SPI slave, Wi-Fi, TCP servers, menu, settings, login).
+  | `src/net/ndm_term_server.c` | the terminal server: login, menu, sessions onto ports, flow control (§7) | `host_term_server` |
+
+  Not written yet: the sketch itself (SPI slave, Wi-Fi, sockets, settings, the user store).
 - **S3 board settings used for the size builds below** (XMSGGW was built only as a size reference;
   the LOKI firmware does not use its code) (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
 
