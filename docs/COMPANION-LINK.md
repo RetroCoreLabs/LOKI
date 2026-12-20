@@ -374,6 +374,7 @@ time, port 21, passive data port 2121, the same users as telnet. No SINTRAN file
   | `src/net/ndm_telnet.c` | telnet options for the terminal server (ECHO, SGA, BINARY; others refused, no loops), IAC escapes, sub-negotiation skipped, BREAK, CR LF / CR NUL | `host_telnet` |
   | `src/net/ndm_hdlc_route.c` | RFC 1662 on TCP ↔ `HDLC_FRAME` pieces under frame credit, FCS checked and added, `HDLC_LINK` | `host_hdlc_route` |
 
+  | `src/link/ndm_esp_link.c` | the ESP's message layer: HELLO, PING, CHAR to the terminal server and HDLC to its channel's route, terminal bytes first, RP2350 restart (the first pairing is not one) | `host_esp_link` |
   | `src/net/ndm_term_server.c` | the terminal server: login, menu, sessions onto ports, flow control (§7) | `host_term_server` |
 
   Not written yet: the sketch itself (SPI slave, Wi-Fi, sockets, settings, the user store).

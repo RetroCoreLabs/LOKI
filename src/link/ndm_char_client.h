@@ -142,7 +142,8 @@ void ndm_cc_fill(ndm_char_client *c, ndm_link_payload *p);
 
 /** The RP2350 restarted (new peer session): every session ends
  *  (closed(port, NDM_CC_CLOSED_PEER_RESET)), the port list is forgotten,
- *  waiting requests are dropped. */
+ *  waiting requests are dropped, and a port list asked for and not yet
+ *  answered ends with list_done(NDM_CC_CLOSED_PEER_RESET, 0). */
 void ndm_cc_peer_reset(ndm_char_client *c);
 
 #ifdef __cplusplus

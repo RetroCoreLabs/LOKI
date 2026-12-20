@@ -394,6 +394,13 @@ void ndm_cc_peer_reset(ndm_char_client *c)
         if (was && c->cb != NULL && c->cb->closed != NULL)
             c->cb->closed(c->ctx, (uint8_t)k, NDM_CC_CLOSED_PEER_RESET);
     }
+    /* A port list asked for and not answered will never be answered: say so,
+     * or the caller waits for it for ever. (Opens are told above, through
+     * closed(), because their port was marked opening.) */
+    for (k = 0u; k < NDM_CC_MAX_PENDING; k++)
+        if (c->pending[k].used && c->pending[k].type == NDM_LINK_MSG_CHAR_LIST &&
+            c->cb != NULL && c->cb->list_done != NULL)
+            c->cb->list_done(c->ctx, NDM_CC_CLOSED_PEER_RESET, 0u);
     memset(c->pending, 0, sizeof(c->pending));
     c->req_head  = 0u;
     c->req_count = 0u;

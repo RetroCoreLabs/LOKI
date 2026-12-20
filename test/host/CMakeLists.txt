@@ -180,6 +180,19 @@ ndm_host_test(host_term_server test_term_server.c
 target_include_directories(host_term_server PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
+# 2c6. The ESP32's message layer (HELLO, PING, dispatch to the terminal client
+#      and the HDLC routes, RP2350 restart) against a real-frame RP2350 end.
+ndm_host_test(host_esp_link test_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_char.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_esp_link PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
 # 2d4. Terminal backend: one ring per line, output held (transmitter busy)
 #      while a network session's ring is full without blocking the other
 #      lines, master clear drops a held byte, console vs network sessions.
