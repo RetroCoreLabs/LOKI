@@ -21,6 +21,12 @@ for a real ND-100 / ND-110 / ND-120 computer, using an RP2350 microcontroller.**
 This repository holds the card's **firmware** (C, FreeRTOS, pico-sdk), its **KiCad hardware**, and
 its design documents.
 
+![LOKI rev1: the card in 3D, with the DIN 41612 backplane connector, the bus latches and the sockets for the two modules](docs/hardware/loki-rev1-3d.png)
+
+**[Open the interactive BOM](https://retrocorelabs.github.io/LOKI/loki-rev1-ibom.html)** — board
+front and back with every part, track and net. Files to order the board and what it is estimated to
+cost are under [The board (rev1)](#the-board-rev1).
+
 ## Why it exists
 
 The ND-100 family is a Norwegian 16-bit minicomputer range from the 1970s and 1980s. The machines
@@ -170,6 +176,10 @@ front and back with every part, track and net.
 Gerbers, placement file and BOM for JLCPCB:
 [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/).
 
+Estimated cost, not a quote: about 28 USD a board assembled in a batch of five, roughly 50 USD for a
+finished card with its two modules, before shipping and tax. The sum and what it leaves out:
+[docs/COST.md](docs/COST.md).
+
 ### Testing a new board (`hwtest`)
 
 Power a new board up step by step with the [power-up checklist](docs/BRINGUP-REV1.md) first. Then,
@@ -204,6 +214,7 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 | [Bus interface hardware](docs/BUS-INTERFACE-HW.md) | glue logic, latches, drive review, DBUS bit order, IDENT and E9 decisions |
 | [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |
 | [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM, future cards |
+| [Cost](docs/COST.md) | what a batch of five rev1 boards is estimated to cost at JLCPCB, and how the estimate is made |
 | [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, SMD/ECC target |
 | [Configuration](docs/CONFIGURATION.md) | devices, thumbwheels, memory card, disc images; kept in flash and on the SD card |
 | [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |
