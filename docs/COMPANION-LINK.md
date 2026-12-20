@@ -377,7 +377,25 @@ time, port 21, passive data port 2121, the same users as telnet. No SINTRAN file
   | `src/link/ndm_esp_link.c` | the ESP's message layer: HELLO, PING, CHAR to the terminal server and HDLC to its channel's route, terminal bytes first, RP2350 restart (the first pairing is not one) | `host_esp_link` |
   | `src/net/ndm_term_server.c` | the terminal server: login, menu, sessions onto ports, flow control (§7) | `host_term_server` |
 
-  Not written yet: the sketch itself (SPI slave, Wi-Fi, sockets, settings, the user store).
+- **The sketch: `esp32/loki-esp/`**, built with `esp32/loki-esp/build.ps1` (arduino-cli, LOLIN S3
+  Mini, `CDCOnBoot=cdc`, `PartitionScheme=min_spiffs`; `-Port COMx` also uploads). One wrapper file
+  per portable C source (`part_*.c`) compiles it from its one home; nothing is copied.
+  - `link_spi.cpp`: SPI2 slave, RDY from the driver's setup/end callbacks, a transaction queued
+    when this end has something to send or REQ is high.
+  - `net.cpp`: telnet port 23 into the terminal server; per HDLC channel a listener (one peer at
+    a time) or a dial-out (300 ms connect timeout, retried every 10 s).
+  - `users.cpp`: users in NVS, admin/admin on a new board (must be changed at first login),
+    PBKDF2 2000 rounds through mbedTLS, as XMSGGW.
+  - `console.cpp`: USB serial setup: `STATUS`, `WIFI`, `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
+    | DIAL <host> <port> | ESCAPE ALL|NONE`, `USERS`, `USER ADD|DEL|PASSWORD`, `RESTART`.
+  - Size of the first build: program 918 343 bytes (46 % of the app slot), static RAM
+    157 748 bytes (48 %). The four HDLC routes take 74 272 bytes of that whether a channel is on or
+    not (frame queues of 4 × 2048 bytes each way); the terminal server 16 744 bytes.
+  - **Nothing of it has run on a board yet.** NOT VERIFIED: the SPI slave timing against the
+    RP2350, Wi-Fi, the socket write behaviour when a client stalls, the login time on the S3.
+  - Not done yet: `HDLC_CONFIG` from LOKI's console (routes are set on the ESP's console only), SSH,
+    the one-TCP-port-per-line option, the RP2350 side of the HDLC messages (NDDeviceCore has no
+    HDLC controller yet).
 - **S3 board settings used for the size builds below** (XMSGGW was built only as a size reference;
   the LOKI firmware does not use its code) (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
 
