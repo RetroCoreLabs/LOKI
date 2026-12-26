@@ -180,9 +180,9 @@ download in one place.
 Gerbers, placement file and BOM for JLCPCB:
 [`hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`](hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/).
 
-Estimated cost, not a quote: about 28 USD a board assembled in a batch of five, roughly 50 USD for a
-finished card with its two modules, before shipping and tax. The sum and what it leaves out:
-[docs/COST.md](docs/COST.md).
+JLCPCB's quote for five boards (green, Economic PCBA, 2026-12-26): PCB 8.00 + PCBA 128.19 =
+**136.19 USD, 27.24 USD a board** assembled; roughly 50 USD for a finished card with its two modules,
+before shipping and tax. Every fee and every part: [docs/COST.md](docs/COST.md).
 
 ### Testing a new board (`hwtest`)
 
@@ -218,7 +218,7 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 | [Bus interface hardware](docs/BUS-INTERFACE-HW.md) | glue logic, latches, drive review, DBUS bit order, IDENT and E9 decisions |
 | [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |
 | [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM, future cards |
-| [Cost](docs/COST.md) | what a batch of five rev1 boards is estimated to cost at JLCPCB, and how the estimate is made |
+| [Cost](docs/COST.md) | what a batch of five rev1 boards costs at JLCPCB: the quote, every fee and every part |
 | [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, SMD/ECC target |
 | [Configuration](docs/CONFIGURATION.md) | devices, thumbwheels, memory card, disc images; kept in flash and on the SD card |
 | [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |

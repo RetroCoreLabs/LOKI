@@ -97,10 +97,39 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
    - The modules themselves (outlines MOD1 and MOD2 on the board) are bought separately and are in no list.
    - **J10**: holes only, no part (J9 is removed in the 2026-11-30 schematic). **J8** (logic analyser header) is fitted; untick it at JLCPCB to
      leave it off.
-3. **Rotation and position are not checked against JLCPCB's own part models.** `positions.csv` is KiCad's
-   placement with JLCPCB's column names; no correction table is applied. Confirm in JLCPCB's placement
-   preview, package by package: SOIC-20W (U1–U3, U7–U9, U16), TSSOP-48 (U4, U5), SOIC-14 (U10–U12, U14),
-   SOT-523 (Q1–Q9), SOT-353 (U19), SOT-23-6 (U17, U18), the diodes D1, D3, D4, D5, the LEDs LED1–LED3, J6 (placed 0.6 mm off the middle of its pads), J7, J1, J2–J5 and J8.
+3. **Rotation and position checked against JLCPCB's own part models (2026-12-26).** The first
+   `positions.csv` was KiCad's placement with JLCPCB's column names, and JLCPCB's preview showed most
+   chips and connectors turned or off their pads. It was regenerated from the board with the corrections
+   found by TDV2USB's
+   [`jlcpcb_placement_check.py`](https://github.com/RetroCoreLabs/TDV2USB/blob/master/hardware/kicad/tools/jlcpcb_placement_check.py)
+   (how it works: TDV2USB `docs/JLCPCB-PLACEMENT.md`), which lays JLCPCB's footprint for each LCSC number
+   on the board's pads and matches every pin by number. The check now exits 0: all 110 parts on their
+   pads, pin 1 on pin 1.
+
+   | Parts | LCSC | JLCPCB footprint | Correction to KiCad's row |
+   |---|---|---|---|
+   | U1-U3, U7-U9, U16 74LVC574A | C2677739 | SOIC-20 | +270 |
+   | U4, U5 74LVT16245B | C458772 | TSSOP-48 | +270 |
+   | U10-U12 74LVC14A, U14 74AHCT125 | C6065, C155176 | SOIC-14 | +270 |
+   | U17, U18 USBLC6-2SC6 | C7519 | SOT-23-6 | +270 |
+   | U19 74LVC1G86 | C52350 | SC-70-5 | +180 |
+   | Q1-Q9 DMG1012T | C20512 | SOT-523 | +180 |
+   | J1 C connector | C53054908 | DIN 41612 3x32 | +180, placed by its pad centre |
+   | J2, J3 Olimex sockets 1x27 | C56435451 | 1x27 female header | +270 |
+   | J4, J5 S3 Mini sockets 2x8 | C30734 | 2x8 female header | +270 |
+   | J8 logic analyser header 2x10 | C109406 | IDC 2x10 | +270, placed by its pad centre |
+   | J6 UART MX1.25 | C7430470 | MX1.25-4P | Mid X 104.55 (0.55 mm from KiCad's pad centre) |
+
+   - **J6:** the board has the Molex 53261 land pattern, the part is the Megastar ZX-MX1.25-4PWT (see
+     item 4). At X 104.55 the four signal pins land exactly; the two retention tabs sit 0.4 mm toward
+     the back, inside LOKI's larger tab pads. ODIN rev1 has the Megastar pattern itself; LOKI rev2
+     should take it over.
+   - **LED1-LED3** (C2297, C2296): the check reports JLCPCB's pin 1 on the board's pin 2. JLCPCB's
+     `LED0805-R-RD` footprint numbers its pads the other way round (its pad 2 is the cathode); the
+     cathode lands on the board's pad 1, GND. Correct as it is; check the cathode mark in the preview.
+   - The file before the check is kept nowhere in the repository on purpose: do not use an older
+     `positions.csv` from a fork or a download made before 2026-12-26.
+   - Still look at every chip's pin 1 mark in JLCPCB's preview before paying.
 4. **Stock**, read from JLCPCB's parts list on 2026-11-28 for the 27 lines of that day; the parts added
    since (74LVT16245B, DMG1012T, 74AHCT125, 74LVC1G86, 100 k, 100 pF) were checked when chosen. Not
    re-read when the 31-line `bom-jlcpcb.csv` of 2026-12-15 was made. Stock moves; the order page has the last word. The parts that were short were swapped

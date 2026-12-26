@@ -23,6 +23,6 @@ Read with it:
 
 - [Hardware](HARDWARE.md): notes on these files, the checks, the manufacturer's limits and what to
   confirm before ordering; mechanics and routing, orientation in the crate, edge distances, supplies.
-- [Estimated cost](COST.md): about 28 USD a board assembled in a batch of five, before the two
-  modules, shipping and tax. An estimate, not a quote.
+- [Cost](COST.md): JLCPCB's quote for five boards (green): PCB 8.00 + PCBA 128.19 = 136.19 USD,
+  27.24 USD a board, before the two modules, shipping and tax.
 - [The KiCad folders](../hardware/kicad/README.md): how they are laid out.
