@@ -1131,8 +1131,9 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 >   the A-column control pins.
 > - **Numbers:** 9.8 m of track, 862 vias (the old board: 8.0 m, 502). KiCad DRC with schematic parity:
 >   0 errors, 0 warnings, 0 unconnected, 0 parity differences, both planes filled.
-> - The manufacturing files in the repo (Gerber, drill, BOM, CPL, iBOM) are from the old board and must be
->   generated again before ordering.
+> - The manufacturing files in the repo (Gerber, drill, BOM, CPL, iBOM) were generated again from this
+>   board on 2026-12-15; the CPL was checked against JLCPCB's footprints and corrected on 2026-12-26
+>   ("Before ordering", item 3).
 
 #### Where copper is kept away from the edges
 
