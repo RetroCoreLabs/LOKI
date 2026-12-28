@@ -13,7 +13,7 @@
 
 #include "ndm_fs.h"
 #include "ndm_media.h"
-#include "ndm_dbglog.h"
+#include "ndm_in_use.h"
 #if NDM_ENABLE_BUSSIM
 #include "nd_core1_bridge.h"
 #endif
@@ -30,7 +30,6 @@
 #define TURN_MAX_MS      500u
 
 #define PART             ".part"
-#define LOG_FILE         "/log.txt"         /* ndm_dbglog.c */
 
 static ndm_file_srv      s_srv;
 static SemaphoreHandle_t s_lock;
@@ -109,92 +108,12 @@ static FRESULT next_entry(void)
     return f_readdir(&s_dir, &s_fi);
 }
 
-/* Where the card keeps a file's or a folder's data: its first cluster. A file
- * has more names than its own (the short one, "LONGNA~1.IMG"; other capitals;
- * a dot at the end), and f_stat() answers with the name it was asked for, so
- * names cannot tell whether two are the same file; this can.
- * 0: not there, or an empty file. */
-static uint32_t place_of(const char *path)
-{
-    static union { FIL file; DIR dir; } u;
-    uint32_t at = 0u;
-
-    if (f_opendir(&u.dir, path) == FR_OK)
-    {
-        at = u.dir.obj.sclust;
-        (void)f_closedir(&u.dir);
-    }
-    else if (f_open(&u.file, path, FA_READ) == FR_OK)
-    {
-        at = u.file.obj.sclust;
-        (void)f_close(&u.file);
-    }
-    return at;
-}
-
-/* Is `path` the thing kept at `at`, or inside it? */
-static bool inside(const char *path, uint32_t at)
-{
-    static char part[NDM_NAME_MAX + NDM_FILE_PATH_MAX + 1u];
-    size_t      n;
-
-    if (at == 0u)
-        return false;
-    for (n = 1u; n < sizeof(part); n++)
-        if (path[n] == '/' || path[n] == '\0')
-        {
-            memcpy(part, path, n);
-            part[n] = '\0';
-            if (place_of(part) == at)
-                return true;
-            if (path[n] == '\0')
-                break;
-        }
-    return false;
-}
-
-/* Is an attached image this file, or inside this folder? `surely` also finds it
- * under its other names, which costs reads of the card. */
-static bool in_use(const char *path, bool surely, bool *writable)
-{
-    static char full[2u * NDM_NAME_MAX + 32u];
-    uint32_t    at   = surely ? place_of(path) : 0u;
-    bool        used = false;
-    int         c;
-    uint8_t     u;
-
-    *writable = false;
-    ndm_media_lock();
-    for (c = 0; c < (int)NDM_CTRL_COUNT; c++)
-        for (u = 0u; u < ndm_media_ctrl_units((ndm_ctrl)c); u++)
-        {
-            const char *name = ndm_media_attached((ndm_ctrl)c, u);
-
-            if (name == NULL)
-                continue;
-            snprintf(full, sizeof(full), "%s%s%s", (name[0] == '/') ? "" : ndm_media_ctrl_folder((ndm_ctrl)c),
-                     (name[0] == '/') ? "" : "/", name);
-            if (ndm_file_path_in(full, path) || inside(full, at))
-            {
-                used = true;
-                if (!ndm_media_readonly((ndm_ctrl)c, u))
-                    *writable = true;
-            }
-        }
-    ndm_media_unlock();
-    return used;
-}
-
 /* May this be written, renamed or deleted? */
 static uint8_t may_change(const char *path)
 {
-    bool w;
-
     if (path[1] == '\0')
         return NDM_LINK_ERR_BAD_DATA;           /* the card itself */
-    if (in_use(path, true, &w))
-        return NDM_LINK_ERR_IN_USE;
-    if (ndm_dbglog_active() && (ndm_file_path_same(path, LOG_FILE) || inside(LOG_FILE, place_of(path))))
+    if (ndm_image_in_use(path, true, NULL, NULL, 0u) || ndm_log_in_use(path))
         return NDM_LINK_ERR_IN_USE;
     return 0u;
 }
@@ -224,7 +143,7 @@ static uint8_t look(const char *path, ndm_file_info *info)
     if (rc == 0u)
     {
         info_of(&s_fi, info);
-        if (!(info->flags & NDM_FILE_IS_FOLDER) && in_use(path, true, &w))
+        if (!(info->flags & NDM_FILE_IS_FOLDER) && ndm_image_in_use(path, true, &w, NULL, 0u))
             info->flags |= NDM_FILE_IS_USED;
     }
     return rc;
@@ -258,7 +177,7 @@ static uint8_t open_it(uint8_t mode, uint32_t start, const char *path, ndm_file_
         return (info->flags & NDM_FILE_IS_FOLDER) ? code_of(f_opendir(&s_dir, path)) : NDM_LINK_ERR_NOT_FOUND;
     if (info->flags & NDM_FILE_IS_FOLDER)
         return NDM_LINK_ERR_NOT_FOUND;
-    if (in_use(path, true, &w) && w)
+    if (ndm_image_in_use(path, true, &w, NULL, 0u) && w)
         return NDM_LINK_ERR_IN_USE;
     if (start > info->size)
         return NDM_LINK_ERR_BAD_DATA;
@@ -323,7 +242,7 @@ static uint8_t f_next_op(void *c, ndm_file_info *e)
     info_of(&s_fi, e);
     memcpy(e->name, s_fi.fname, n + 1u);
     snprintf(full, sizeof(full), "%s/%s", (s_path[1] == '\0') ? "" : s_path, e->name);
-    if (!(e->flags & NDM_FILE_IS_FOLDER) && in_use(full, false, &w))
+    if (!(e->flags & NDM_FILE_IS_FOLDER) && ndm_image_in_use(full, false, &w, NULL, 0u))
         e->flags |= NDM_FILE_IS_USED;
     return 0u;
 }
@@ -411,9 +330,9 @@ static uint8_t f_rename_op(void *c, const char *from, const char *to)
         rc = may_change(to);
     if (rc == 0u && !ndm_file_path_same(to, from))
     {
-        uint32_t at = place_of(from);
+        uint32_t at = ndm_place_of(from);
 
-        if (place_of(to) != at && inside(to, at))
+        if (ndm_place_of(to) != at && ndm_place_inside(to, at))
             rc = NDM_LINK_ERR_BAD_DATA;         /* a folder into itself: FatFs would do it */
     }
     if (rc == 0u)

@@ -19,6 +19,7 @@
 
 #include "ff.h"
 #include "ndfs/ndfs.h"
+#include "ndm_in_use.h"
 #include "ndm_media.h"
 #include "ndm_fs.h"
 #include "ndm_psram_heap.h"   /* ndfs allocations land here (decision 6) */
@@ -70,38 +71,6 @@ static void resolve_abspath(const char *arg, char *out, size_t n)
         snprintf(out, n, "/%s", arg);
     else
         snprintf(out, n, "%s/%s", cwd, arg);
-}
-
-/* If `path` is attached to any controller unit, return true and (if `where`)
- * fill it with e.g. "floppy0". This is the "eject first" interlock. */
-static bool attached_to_controller(const char *path, char *where, size_t wn)
-{
-    int c;
-    for (c = 0; c < NDM_CTRL_COUNT; c++)
-    {
-        const char *folder = ndm_media_ctrl_folder((ndm_ctrl)c);
-        uint8_t     units  = ndm_media_ctrl_units((ndm_ctrl)c);
-        uint8_t     u;
-        for (u = 0; u < units; u++)
-        {
-            const char *name = ndm_media_attached((ndm_ctrl)c, u);
-            char        full[128];
-            if (name == NULL)
-                continue;
-            if (name[0] == '/')
-                snprintf(full, sizeof full, "%s", name);
-            else
-                snprintf(full, sizeof full, "%s/%s", folder, name);
-            if (strcasecmp(full, path) == 0)
-            {
-                if (where != NULL)
-                    snprintf(where, wn, "%s%u", ndm_media_ctrl_name((ndm_ctrl)c),
-                             (unsigned)u);
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 /* --- tiny line reader for the nested sub-shell ------------------------- */
@@ -742,17 +711,19 @@ void handle_ndfs(const char *args)
 
     resolve_abspath(args, path, sizeof path);
 
-    /* Interlock: never open an image a controller is serving. */
-    if (attached_to_controller(path, where, sizeof where))
-    {
-        printf("ndfs: '%s' is attached to %s - eject it from the controller first\r\n",
-               path, where);
-        return;
-    }
-
     if (ndm_fs_mount() != FR_OK)
     {
         printf("ndfs: no card\r\n");
+        return;
+    }
+
+    /* Interlock: never open an image a controller is serving ("eject first"),
+     * under any of the names it has. */
+    if (ndm_image_in_use(path, true, NULL, where, sizeof where))
+    {
+        printf("ndfs: '%s' is attached to %s - eject it from the controller first\r\n",
+               path, where);
+        ndm_fs_unmount();
         return;
     }
 

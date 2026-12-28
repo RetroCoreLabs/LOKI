@@ -60,6 +60,7 @@ void    ndm_media_unlock(void) { g_lock--; }
 uint8_t ndm_media_ctrl_units(ndm_ctrl c) { return (c == NDM_CTRL_FLOPPY) ? 2u : 0u; }
 const char *ndm_media_ctrl_folder(ndm_ctrl c) { (void)c; return "/floppy"; }
 const char *ndm_media_attached(ndm_ctrl c, uint8_t u) { (void)c; return g_attached[u][0] ? g_attached[u] : NULL; }
+const char *ndm_media_ctrl_name(ndm_ctrl c) { (void)c; return "floppy"; }
 bool ndm_media_readonly(ndm_ctrl c, uint8_t u) { (void)c; return g_ro[u]; }
 bool ndm_dbglog_active(void) { return g_log; }
 uint32_t nd_core1_bridge_io_count(void) { return g_io; }
@@ -167,6 +168,25 @@ static void test_card(BYTE type)
     }
     CHECK_EQ(OPS.rename(NULL, "/README", "/floppy/ALONGNAME.IMG"), NDM_LINK_ERR_IN_USE, "onto it");
     CHECK_EQ(OPS.rename(NULL, "/FLOPPY", "/f2"), NDM_LINK_ERR_IN_USE, "its folder");
+    /* as the console asks: names from the current folder, and which drive */
+    {
+        char where[16] = "";
+
+        CHECK_EQ(ndm_fs_mount(), FR_OK, "mounted");
+        CHECK_EQ(f_chdir("/floppy"), FR_OK, "in the folder");
+        CHECK(ndm_image_in_use("alongname.img", true, NULL, where, sizeof(where)), "by its bare name");
+        CHECK(strcmp(where, "floppy1") == 0, "says which drive");
+        /* FatFs knows no ".." on exFAT: what cannot be reached cannot be harmed */
+        CHECK(ndm_image_in_use("../floppy/ALONGNAME.IMG", true, NULL, NULL, 0u) ||
+              (!fat && f_stat("../floppy/ALONGNAME.IMG", &s_fi) != FR_OK), "the long way round");
+        CHECK(ndm_image_in_use(".", true, NULL, NULL, 0u), "the folder it is in");
+        if (fat)
+            CHECK(ndm_image_in_use("ALONGN~1.IMG", true, NULL, NULL, 0u), "by its short name");
+        CHECK(!ndm_image_in_use("../README", true, NULL, NULL, 0u), "another file");
+        CHECK(!ndm_image_in_use("nothing", true, NULL, NULL, 0u), "not there");
+        CHECK_EQ(f_chdir("/"), FR_OK, "back");
+        ndm_fs_unmount();
+    }
     if (fat)
     {
         CHECK_EQ(put("/floppy/ALONGN~1.IMG", "bad", true), NDM_LINK_ERR_IN_USE, "by its short name");

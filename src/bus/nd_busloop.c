@@ -337,8 +337,12 @@ static void busloop_task(void *pv)
             continue;
         }
 #else
-        /* Drain all injected cycles: dispatch to the device, drive the reply. */
-        while (t->sample(t->ctx, &c))
+        /* One injected cycle a pass: dispatch to the device, drive the reply.
+         * On the bus the next cycle cannot begin before this one is answered.
+         * A test command queues a whole register sequence at once, and taking
+         * all of it here made one pass of 60 us that no ND-100 can cause
+         * (`buspass`, measured on the rev1 board 2026-12-28). */
+        if (t->sample(t->ctx, &c))
         {
             g_core1_sampled++;
             C1_STAGE(20);

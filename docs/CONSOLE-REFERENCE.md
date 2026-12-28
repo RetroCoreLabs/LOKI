@@ -70,8 +70,8 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `cd <path>` | | change directory (`cd ..` = up) |
 | `mkdir <path>` | | make a directory |
 | `copy <src> <dst>` | | copy a file |
-| `rename <old> <new>` | | rename |
-| `delete <file\|dir>` | | delete (dir must be empty, file not open) |
+| `rename <old> <new>` | | rename (not an image in a drive: eject it first) |
+| `delete <file\|dir>` | | delete (dir must be empty; not an image in a drive: eject it first) |
 | `del` / `erase` / `rm` | | hidden aliases for `delete` |
 | `type <file>` | | print a text file |
 | `ndfs <file>` | | open an ND filesystem image (norskdata-ndfs) |

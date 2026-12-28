@@ -369,12 +369,15 @@ to do nothing, and it was taken out.
 - The test only shows what happens for a given length of a bus-loop pass.
   **A pass of the bus loop, measured on the first rev1 board, 2026-12-28** (console `buspass`; build without
   real bus pins, so the time to read the PIO is not in it): about 1.9 µs on average and 2.8 µs at most, also
-  during SD card and FTP work. **Still too long: a disc command.** The longest pass is then 21 µs
-  with a floppy and 63 µs with an SMD disc, two such passes per command. Timed for the floppy: it is the
-  step in which the storage operation ends, where the controller code turns all bytes of a sector around
-  in one loop. The SMD code has the same loop; its step was not timed by itself. A bus cycle that begins just then can be answered too late (the ND-100 waits
-  8 µs). To be fixed in NDDeviceCore (`pack_bytes_to_words` and its like in the floppy, SMD and
-  Winchester controllers): a few words per pass.
+  during SD card and FTP work. **During disc commands**
+  (256 words, 20 commands of each kind): at most 10.6 µs with a floppy, 12.2 µs for an SMD read and
+  11.4 µs for an SMD write, one such pass per command: the one in which the command is started. Of
+  that, about 2.3 µs is the log of the simulated bus, which the real bus does not have. The end of a
+  disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
+  the bytes around one word at a time, as the words pass. **Still open: the SMD start command.** The
+  register write that starts it takes about 5 µs in the controller code (7 µs when the image size
+  is a new one), see `docs/PIO-BUS-ENGINE.md`, open point 2. The Winchester code has the same
+  changes but is not measured: tested on the PC only.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.

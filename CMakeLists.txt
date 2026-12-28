@@ -320,6 +320,7 @@ if(NDM_ENABLE_FAT)
         src/fs/sd_csd.c              # pure CSD capacity decode (host-tested)
         src/fs/ndm_fs.c              # shared ref-counted mount (dos + debug log)
         src/fs/ndm_media.c           # controller-unit <-> image-file backend
+        src/fs/ndm_in_use.c          # is a file an attached image? (host-tested)
         src/fs/ndm_media_parse.c     # pure /ndm.cfg line parser (host-tested)
         src/fs/ndm_blockcache.c      # PSRAM write-through block cache (host-tested)
         src/app/floppy_cmd.c         # `floppy` image-swap sub-shell

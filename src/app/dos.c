@@ -18,6 +18,7 @@
 #include "sd_spi.h"
 #include "sd_proto.h"     /* sd_proto_crc_errors() */
 #include "ndm_fs.h"       /* shared, ref-counted FAT mount */
+#include "ndm_in_use.h"   /* images attached to a drive stay as they are */
 #include "ndm_media.h"    /* bench: read through a mounted image */
 #include "ndm_blockcache.h" /* bench: invalidate / bypass the block cache */
 #include "commands.h"
@@ -443,6 +444,23 @@ static void dos_copy(const char *args)
     }
 }
 
+/* An image in an emulated drive, or the log while it runs, must stay as it is:
+ * whoever has it open would go on writing into space given to other files.
+ * Says so and answers true. Call it with the media lock held, and keep the lock
+ * until the file is changed. */
+static bool refuse_in_use(const char *what, const char *path)
+{
+    char where[16];
+
+    if (ndm_image_in_use(path, true, NULL, where, sizeof(where)))
+        printf("%s: '%s' is in use by drive %s - eject it from the drive first\r\n", what, path, where);
+    else if (ndm_log_in_use(path))
+        printf("%s: '%s' is in use by the log - stop the log first\r\n", what, path);
+    else
+        return false;
+    return true;
+}
+
 static void dos_rename(const char *args)
 {
     char from[128], to[128];
@@ -454,7 +472,14 @@ static void dos_rename(const char *args)
         return;
     }
 
+    ndm_media_lock();
+    if (refuse_in_use("rename", from))
+    {
+        ndm_media_unlock();
+        return;
+    }
     fr = f_rename(from, to);
+    ndm_media_unlock();
     if (fr != FR_OK)
         print_err("rename", fr);
     else
@@ -471,7 +496,14 @@ static void dos_delete(const char *args)
         return;
     }
 
+    ndm_media_lock();
+    if (refuse_in_use("delete", args))
+    {
+        ndm_media_unlock();
+        return;
+    }
     fr = f_unlink(args);
+    ndm_media_unlock();
     if (fr != FR_OK)
     {
         print_err("delete", fr);
@@ -561,7 +593,14 @@ static void dos_speed(const char *args)
         g_speedbuf[i] = (BYTE)(i ^ (i >> 8) ^ 0x5A);
 
     /* --- WRITE (overwrite: FA_CREATE_ALWAYS) --- */
+    ndm_media_lock();
+    if (refuse_in_use("speed", name))
+    {
+        ndm_media_unlock();
+        return;
+    }
     fr = f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS);
+    ndm_media_unlock();
     if (fr != FR_OK) { print_err(name, fr); return; }
 
     printf("\r\nwriting %lu MB to %s ...\r\n", (unsigned long)mb, name);
