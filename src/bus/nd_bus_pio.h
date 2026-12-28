@@ -105,7 +105,29 @@ typedef struct nd_bus_pio_ll
      * on the bus is a rising edge at the pin), read AND cleared. A pulse
      * shorter than a pass is not lost. NULL: only the level is looked at. */
     bool (*mcl_latched)(void *ctx);
+
+    /* NDB_EDGE_* bits: the CPU's strobes that fell since the last call, from
+     * the pads' edge latches, read AND cleared. */
+    unsigned (*strobe_edges)(void *ctx);
+
+    /* Keep nd_bus_pio_event() out, and let it in again. NULL: not needed. */
+    uint32_t (*lock)(void *ctx);
+    void (*unlock)(void *ctx, uint32_t was);
 } nd_bus_pio_ll;
+
+#define NDB_EDGE_BIOXE    1u
+#define NDB_EDGE_INIDENT  2u
+
+/** THE INTERRUPT. One step of the state machine; the PIO and the pads call for
+ *  it: BIOXE~, BINIDENT~ or BMCL~ fell, ndb_dbus delivered (address, data,
+ *  mask written), a script ended, our DMA cycle ended. Core 1 only. */
+void nd_bus_pio_event(void);
+
+/** Around everything the bus task does with the devices. A write is taken
+ *  meanwhile; a read or an IDENT waits and is carried out by work_end. Keep
+ *  each piece short: that wait is part of the ND-100's 8 us. */
+void nd_bus_pio_work_begin(void);
+void nd_bus_pio_work_end(void);
 
 /** Bind to a PIO and put everything into its idle state. The state machines
  *  must already be loaded, configured and running (the ll owner does that). */

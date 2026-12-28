@@ -237,13 +237,16 @@ The PIO moves in clock cycles; the board and the bus move in picoseconds, as a l
 ("line BAPR goes low at 18 554.4 ns"). One step of the test (`tick()`) is:
 
 1. run every event that is due before the next clock edge;
-2. if it is the driver's turn, call it once (`poll_driver()`): this is one pass of the bus loop;
+2. if it is the bus task's turn, run one pass of the bus loop (`poll_driver()`); if an interrupt
+   cause has been there for `g_irq_latency` cycles (75 = 0.5 µs), run the driver's interrupt
+   (`nd_bus_pio_event()`), also in the middle of a pass that takes time;
 3. hand the simulator the level of every pin at that clock edge and run one cycle;
 4. for every pin the PIO changed, add an event: that pin changes one cycle later plus the pad
    delay, and from there the chip behind it adds its own delay.
 
-"The driver's turn" comes every N cycles, and N is a test parameter: from 8 cycles (0.05 µs
-per pass) to 300 (2 µs), and 600 and 700 for the case where the loop is too slow. On the board
+"The bus task's turn" comes every N cycles, and N is a test parameter: from 8 cycles (0.05 µs
+per pass) to 300 (2 µs), The answers may not depend on it. For the case where the interrupt
+is too slow `g_irq_latency` is 450 to 700. On the board
 the driver takes time itself; in the test one pass happens in an instant.
 
 ### Delays
@@ -295,7 +298,7 @@ driver's counters are right and it had nothing to recover from.
 | `test_ident_race` | the card behind us is flagged and the CPU searches; we raise the same level at 141 moments before, during and after |
 | `test_ident_slow_bus` | the same on a slow bus: the search reaches our slot 0.8 µs or 1.2 µs after BAPR rises; we raise level 12 at 121 moments from before BAPR through the pulse and the gap into the search, at three loop speeds; who answers must follow from what C had asked for at the search's BAPR edge |
 | `test_dma_during_cycle` | a DMA word asked for at every 23 ns through an IOX read, an IOX write and an IDENT to us |
-| `test_cpu_gives_up`, `test_script_abort` | the bus loop far too slow; a CPU that never gives BINACK |
+| `test_cpu_gives_up`, `test_script_abort` | the interrupt far too slow; a CPU that never gives BINACK |
 | `test_master_clear` | BMCL~ in the middle of our DMA read with BINT12 low (everything released within 1 µs, the word dropped, the bus loop told once; afterwards an IOX read, a write, an interrupt + IDENT and a DMA word); a 60 ns BMCL~ pulse with one pass every 2 µs (caught by the pad latch); BMCL~ held for 12 µs while an interrupt and a DMA word are asked for (nothing goes out until it is released, then both do). The test plays BMCL~ itself: the bus model's CPU does not clear its own state |
 
 The sweeps are the point. A fault in bus timing usually shows only when two things happen within
@@ -313,7 +316,9 @@ change of a bus line goes through it) and run that one case.
 
 A test that passes proves little until it has been seen to fail on a known fault. So 23 copies of
 the code were made, each with one fault put in on purpose, and the test was run on each. All 23
-made it fail (last run against commit `1b5ce86`). Nothing in the repo is broken: the copies were
+made it fail (last run against commit `1b5ce86`, before the driver was moved by interrupts). On
+2026-12-29 each of the five interrupt causes was taken away in turn, and so were the wait of a read for
+device work and the write queue's order: each made a test fail. Nothing in the repo is broken: the copies were
 thrown away.
 
 | # | Where | Fault put in | Check that fails |
@@ -366,7 +371,7 @@ to do nothing, and it was taken out.
 - **`nd_bus_pio_hw.c` is compiled, never executed.** It sets up the real pins and state machines.
   Its pin mappings were written to match `pio_setup()` in the test, by hand; nothing checks that
   they do.
-- The test only shows what happens for a given length of a bus-loop pass.
+- The test only shows what happens for a given time per interrupt; 0.5 µs is assumed.
   **A pass of the bus loop, measured on the first rev1 board, 2026-12-28** (console `buspass`; build without
   real bus pins, so the time to read the PIO is not in it): about 1.9 µs on average and 2.8 µs at most, also
   during SD card and FTP work. **During disc commands**
@@ -376,7 +381,7 @@ to do nothing, and it was taken out.
   disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
   the bytes around one word at a time, as the words pass. The register write
   that starts an SMD command takes about 5 µs in the controller code (7 µs when the image size is a
-  new one); the ND-100 has its answer before that (`docs/PIO-BUS-ENGINE.md`, open point 2). The Winchester code has the same
+  new one); the ND-100 has its answer before that, but a read just after it waits (`docs/PIO-BUS-ENGINE.md`, open point 2). The Winchester code has the same
   changes but is not measured: tested on the PC only.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
@@ -430,7 +435,7 @@ Set-up:
 |---|---|---|
 | 1 | Reset, and record the output pins until the console prompt | No output pin makes a pulse on the way. At rest: GPIO41-45 high (BAPR, BDRY, BINPUT, BDAP, BREQ released), GPIO32 high (BD drivers off), GPIO26-28 high (input latches off DBUS), GPIO29-31 low, GPIO46 and GPIO47 low (both chains pass), GPIO12-19 not driven. GPIO3 high all the time, before the engine runs (the module's 2.2 kΩ) and after (the engine rests it high): no edge on it at reset or start. GPIO40 (`OE_INT`) high, then low 50 µs after the engine starts. |
 | 2 | In the same recording, the moment the engine starts | One `ndb_dbus` operation, the driver writing "no interrupt" into U16: DBUS is driven for about 5 steps with two LOW pulses of one step each on `LE_INT`; then GPIO26 low for 7 steps, GPIO26-28 all high for 2 steps, GPIO27 low for 7 steps. (Counts read from the listing in `nd_bus_engine.pio`.) |
-| 3 | Read `nd_busloop_pass_max_us()` after a minute | Under 2. It counts whole microseconds, so 1 is good and 2 or more means the driver's poll needs a loop of its own (`docs/PIO-BUS-ENGINE.md`, "How fast the bus loop must be"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
+| 3 | Read `nd_busloop_pass_max_us()` after a minute | Under 2. It counts whole microseconds, so 1 or 2 is good. The answers no longer depend on it, only on the longest piece of device work (`docs/PIO-BUS-ENGINE.md`, "The interrupts"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
 
 More than this cannot be started on a module alone. In a build with a real-pins backend the
 bus loop does not serve the console's `iox` and `ident` (it polls the pins instead of the virtual
@@ -516,7 +521,7 @@ Order on the rig, each with the counters read before and after:
 4. The same seven cases as on the rig, in the same order. The first one is the important one: the
    machine must boot and run with LOKI in the slot doing nothing.
 5. ND-100 or ND-120: the bus timer is 8 µs on an ND-100 (ND-06.016.01) and 19.5 to 32.5 µs on an
-   ND-120, so a pass of the bus loop that is good enough for an ND-120 can still be too slow for
+   ND-120, so an answer that is good enough for an ND-120 can still be too slow for
    an ND-100.
 
 ### The figures to compare
@@ -531,8 +536,8 @@ What LOKI does, from the simulation (`docs/PIO-BUS-ENGINE.md`), against what to 
 | DMA: BAPR low | 83-159 ns | - |
 | DMA: write data on BD before BDAP falls | 50 ns | 40 ns at least |
 | DMA read: word taken after BDRY falls | 119 ns at most | memory must hold it that long |
-| IOX read: BAPR falls to our BDRY falls | 2 passes + 0.6 µs | under the bus timer |
-| IOX write / IDENT: the same | 3 passes + 0.4 µs / 0.5 µs | under the bus timer |
+| IOX read: BAPR falls to our BDRY falls | 1.84 µs at most (0.5 µs per interrupt assumed) | under the bus timer |
+| IOX write / IDENT: the same | 2.22 µs / 2.41 µs at most (the same) | under the bus timer |
 | Answer on BD before our BDRY falls | 122 ns at least | 40 ns at least |
 | BDRY let go after BIOXE or BINIDENT rises | 107 ns at most | - |
 | IDENT chain changes after a BAPR falling edge | within 80 ns (checked), only then | before the search reaches our slot |

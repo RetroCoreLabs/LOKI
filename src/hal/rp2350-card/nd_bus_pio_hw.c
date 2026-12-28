@@ -18,6 +18,8 @@
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/irq.h"
+#include "hardware/sync.h"
 #include "hardware/structs/io_bank0.h"   /* the raw edge bits: BMCL~ latch */
 
 #include "nd_bus_pio_hw.h"
@@ -194,8 +196,8 @@ static void ll_release_bus(void *ctx)
 
 /* BMCL~ since the last call. The pad's edge detector keeps a rising edge in
  * the RAW interrupt register (IO_BANK0 INTR) until a 1 is written to it,
- * whether or not an interrupt is enabled; none is enabled for this pin, so
- * the SDK's shared GPIO handler never acknowledges it behind our back. The
+ * whether or not an interrupt is enabled. Our own handler is registered as a
+ * raw one, so the SDK's shared GPIO handler never acknowledges it behind our back. The
  * pin is behind the 74LVC14: BMCL~ falling on the bus = rising at the pin.
  * Read, then cleared: two edges between two calls count as one, which is
  * what a master clear is anyway. Same mechanism as the polled backend's
@@ -212,6 +214,40 @@ static bool ll_mcl_latched(void *ctx)
     return true;
 }
 
+/* The falling edges of BIOXE~ and BINIDENT~ (rising at the pins), same latch. */
+#define EDGE_WORD(gpio)  ((gpio) / 8u)
+#define EDGE_BIT(gpio)   ((uint32_t)GPIO_IRQ_EDGE_RISE << (4u * ((gpio) % 8u)))
+
+static unsigned ll_strobe_edges(void *ctx)
+{
+    unsigned seen = 0u;
+
+    (void)ctx;
+    if (io_bank0_hw->intr[EDGE_WORD(NDB_PIN_BIOXE_IN)] & EDGE_BIT(NDB_PIN_BIOXE_IN))
+    {
+        io_bank0_hw->intr[EDGE_WORD(NDB_PIN_BIOXE_IN)] = EDGE_BIT(NDB_PIN_BIOXE_IN);
+        seen |= NDB_EDGE_BIOXE;
+    }
+    if (io_bank0_hw->intr[EDGE_WORD(NDB_PIN_INIDENT_IN)] & EDGE_BIT(NDB_PIN_INIDENT_IN))
+    {
+        io_bank0_hw->intr[EDGE_WORD(NDB_PIN_INIDENT_IN)] = EDGE_BIT(NDB_PIN_INIDENT_IN);
+        seen |= NDB_EDGE_INIDENT;
+    }
+    return seen;
+}
+
+static uint32_t ll_lock(void *ctx)
+{
+    (void)ctx;
+    return save_and_disable_interrupts();
+}
+
+static void ll_unlock(void *ctx, uint32_t was)
+{
+    (void)ctx;
+    restore_interrupts(was);
+}
+
 static const nd_bus_pio_ll g_ll = {
     .ctx           = NULL,
     .tx_put        = ll_tx_put,
@@ -225,7 +261,10 @@ static const nd_bus_pio_ll g_ll = {
     .chain_request = ll_chain_request,
     .chain_open_now = ll_chain_open_now,
     .release_bus   = ll_release_bus,
-    .mcl_latched   = ll_mcl_latched
+    .mcl_latched   = ll_mcl_latched,
+    .strobe_edges  = ll_strobe_edges,
+    .lock          = ll_lock,
+    .unlock        = ll_unlock
 };
 
 /* ---- set-up ---------------------------------------------------------------- */
@@ -404,4 +443,55 @@ void nd_bus_pio_hw_init(void)
     nd_bus_pio_init(&g_ll);
     busy_wait_us(50u);
     gpio_put(NDB_PIN_OE_INT, 0);
+}
+
+/* ---- the interrupts ----------------------------------------------------------- *
+ * Five causes, one handler, one step of the driver's state machine each:
+ *   pads   BIOXE~, BINIDENT~, BMCL~ fell           IO_IRQ_BANK0
+ *   PIO0   ndb_dbus delivered a word (RX FIFO)     PIO0_IRQ_0
+ *   PIO2   our DMA cycle ended (RX FIFO),
+ *          an answer script ended (flag 3)         PIO2_IRQ_0
+ * Priority 0, above configMAX_SYSCALL_INTERRUPT_PRIORITY: nothing in FreeRTOS
+ * can hold it up, and so the handler may call nothing of FreeRTOS. All on one
+ * priority: they do not interrupt each other. */
+static void bus_isr(void)
+{
+    nd_bus_pio_event();
+}
+
+/* The vector table is shared by both cores, so core 0 comes here too, for its
+ * own pins (the ESP32 link). The pads' enables are per core. */
+static void bus_pad_isr(void)
+{
+    if (get_core_num() == 1u)
+        nd_bus_pio_event();
+}
+
+void nd_bus_pio_hw_start(const nd_bus_slave_dev *dev)
+{
+    static const uint pads[] = { NDB_PIN_BIOXE_IN, NDB_PIN_INIDENT_IN, NDB_PIN_BMCL_IN };
+    uint64_t mask = 0u;
+    uint i;
+
+    hard_assert(get_core_num() == 1u);
+    nd_bus_pio_poll(dev);               /* binds the devices */
+
+    pio_set_irq0_source_enabled(PIO_DATA,  pio_get_rx_fifo_not_empty_interrupt_source(g_sm[NDB_SM_DBUS].sm), true);
+    pio_set_irq0_source_enabled(PIO_CYCLE, pio_get_rx_fifo_not_empty_interrupt_source(g_sm[NDB_SM_CYCLE].sm), true);
+    pio_set_irq0_source_enabled(PIO_CYCLE, pis_interrupt3, true);       /* NDB_FLAG_SCRIPT_DONE */
+    irq_set_exclusive_handler(PIO0_IRQ_0, bus_isr);
+    irq_set_exclusive_handler(PIO2_IRQ_0, bus_isr);
+
+    for (i = 0u; i < sizeof pads / sizeof pads[0]; i++)
+        mask |= BIT64(pads[i]);
+    gpio_add_raw_irq_handler_masked64(mask, bus_pad_isr);
+    for (i = 0u; i < sizeof pads / sizeof pads[0]; i++)
+        gpio_set_irq_enabled(pads[i], GPIO_IRQ_EDGE_RISE, true);
+
+    irq_set_priority(PIO0_IRQ_0, 0u);
+    irq_set_priority(PIO2_IRQ_0, 0u);
+    irq_set_priority(IO_IRQ_BANK0, 0u);
+    irq_set_enabled(PIO0_IRQ_0, true);
+    irq_set_enabled(PIO2_IRQ_0, true);
+    irq_set_enabled(IO_IRQ_BANK0, true);
 }

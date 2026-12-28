@@ -16,14 +16,22 @@
 #ifndef ND_BUS_PIO_HW_H
 #define ND_BUS_PIO_HW_H
 
+#include "nd_bus_slave.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /** Every ND-bus pin to its safe state, the engine loaded and running, the
  *  driver bound (nd_bus_pio_init), interrupt lines released. Call once,
- *  before the bus loop starts. After it: nd_bus_pio_poll() every pass. */
+ *  before the bus loop starts. After it, on core 1: nd_bus_pio_hw_start(). */
 void nd_bus_pio_hw_init(void);
+
+/** Bind the devices and switch the bus interrupts on, for the core that
+ *  calls: core 1. After it the interrupts answer the bus; the bus task calls
+ *  nd_bus_pio_poll() every pass and puts nd_bus_pio_work_begin/_end around
+ *  its work on the devices. */
+void nd_bus_pio_hw_start(const nd_bus_slave_dev *dev);
 
 #ifdef __cplusplus
 }

@@ -39,6 +39,7 @@ checking), not bare metal.
 | Core | Runs | Rules |
 |---|---|---|
 | 1 | PIO, bus protocol, the `nd_device` cores | A FreeRTOS task, PINNED to core 1 at top priority and never-blocking, so it OWNS core 1. Avoids the kernel on the hot path (latency) — a *choice* for the 8 µs deadline, not a hard limit. |
+| 1, interrupts | the PIO bus engine's C state machine (`nd_bus_pio_event`): every answer to the ND-100 | Priority 0, above FreeRTOS: calls nothing of it. Interrupts the bus task; shares the devices with it only through `nd_bus_pio_work_begin/_end` and the write queue |
 | 0 | FreeRTOS: console/menu, SD, USB CDC, config, media images, LEDs, diagnostics | Everything with slack. |
 | — | lock-free SPSC ring (`src/bus/nd_spsc.h`) between them | **Not** a FreeRTOS queue and **not** a pico `queue_t` — a kernel/spinlock on the 8 µs hot path costs latency. |
 

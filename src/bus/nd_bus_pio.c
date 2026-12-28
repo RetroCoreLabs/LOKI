@@ -152,6 +152,14 @@ static struct
     nd_bus_ident_gate       gate;
     slave_state             sl;
 
+    /* strobe edges seen and not yet used (nd_bus_pio_ll.strobe_edges) */
+    bool     edge_iox;          /* BIOXE~ fell: a cycle C has not looked at    */
+    bool     edge_ident;        /* BINIDENT~ fell                              */
+
+    /* the devices belong to the bus task just now (nd_bus_pio_work_begin) */
+    volatile bool work;
+    bool     dev_wait;          /* a cycle waits for the end of that work      */
+
     /* interrupt lines */
     uint8_t  int_want;          /* what the devices want                       */
     uint8_t  int_bus;           /* what is in U16 = on the bus                 */
@@ -190,6 +198,31 @@ static struct
 } g;
 
 /* ---- small helpers -------------------------------------------------------- */
+
+/* The interrupt and the bus task share all of `g`. The task's calls keep the
+ * interrupt out for their few instructions; the interrupt itself needs
+ * nothing, the task cannot run while it does. */
+static uint32_t lock(void)
+{
+    return (g.ll->lock != NULL) ? g.ll->lock(g.ll->ctx) : 0u;
+}
+
+static void unlock(uint32_t was)
+{
+    if (g.ll->unlock != NULL)
+        g.ll->unlock(g.ll->ctx, was);
+}
+
+/* May no device be asked now? While the bus task works on them their registers
+ * may be half changed; after a master clear they are still to be cleared. The
+ * cycle then waits, and nd_bus_pio_work_end() goes on with it. */
+static bool devices_taken(void)
+{
+    if (!g.work && !g.mcl_taken)
+        return false;
+    g.dev_wait = true;
+    return true;
+}
 
 /* One command for ndb_dbus: the word first, then the token for ndb_cgate. */
 static void dbus_command(uint8_t first, uint8_t second, uint8_t tag)
@@ -299,6 +332,8 @@ static void engine_reset(void)
 
     g.cmd_busy   = false;
     g.got_addr   = g.got_data = false;
+    g.edge_iox   = g.edge_ident = false;
+    g.dev_wait   = false;
     g.dma_queued = false;
     g.int_bus    = 0u;
     mask_write(0u);
@@ -352,9 +387,11 @@ static bool mcl_service(void)
 
 bool nd_bus_pio_take_master_clear(void)
 {
+    const uint32_t was = lock();
     const bool taken = g.mcl_taken;
 
     g.mcl_taken = false;
+    unlock(was);
     return taken;
 }
 
@@ -377,13 +414,16 @@ void nd_bus_pio_init(const nd_bus_pio_ll *ll)
 
 void nd_bus_pio_set_int(uint16_t level, bool assert)
 {
-    uint8_t bit;
+    uint8_t  bit;
+    uint32_t was;
 
     if (level < 10u || level > 13u)
         return;
     bit = (uint8_t)(1u << (level - 10u));
+    was = lock();                       /* an IDENT answer changes it too */
     if (assert) g.int_want |= bit;
     else        g.int_want &= (uint8_t)~bit;
+    unlock(was);
 }
 
 void nd_bus_pio_get_stats(nd_bus_pio_stats *out)
@@ -394,28 +434,48 @@ void nd_bus_pio_get_stats(nd_bus_pio_stats *out)
 
 /* ---- DMA: the nd_bus_hal ---------------------------------------------------- */
 
+static void dma_service(void);
+
 static bool pio_dma_start(void *ctx, uint32_t address, bool is_write, uint16_t wdata)
 {
+    uint32_t was;
+
     (void)ctx;
-    if (g.dma_busy)
+    was = lock();
+    /* After a master clear the device that asks is itself about to be cleared:
+     * its word must not reach the bus. */
+    if (g.dma_busy || g.mcl_taken)
+    {
+        unlock(was);
         return false;
+    }
     g.dma_addr  = address & 0xFFFFFFu;
     g.dma_wr    = is_write;
     g.dma_wdata = wdata;
     g.dma_busy  = true;
     g.dma_queued = g.dma_cycle_done = g.dma_have_data = g.dma_acked = g.dma_err = false;
-    return true;                        /* queued by the next poll */
+    if (!g.mcl_held)                    /* held: the poll does it when BMCL~ is gone */
+        dma_service();                  /* into the PIO at once */
+    unlock(was);
+    return true;
 }
 
 static bool pio_dma_poll(void *ctx, uint16_t *out_rdata, bool *out_err)
 {
+    uint32_t was;
+    bool     done;
+
     (void)ctx;
-    if (!g.dma_busy || !g.dma_acked)
-        return false;
-    if (out_rdata) *out_rdata = g.dma_rdata;
-    if (out_err)   *out_err   = g.dma_err;
-    g.dma_busy = false;
-    return true;
+    was  = lock();
+    done = g.dma_busy && g.dma_acked;
+    if (done)
+    {
+        if (out_rdata) *out_rdata = g.dma_rdata;
+        if (out_err)   *out_err   = g.dma_err;
+        g.dma_busy = false;
+    }
+    unlock(was);
+    return done;
 }
 
 static bool pio_dma_busy(void *ctx)
@@ -464,7 +524,11 @@ static void dma_service(void)
     uint32_t word;
 
     if (!g.dma_busy || g.dma_acked)
+    {
+        while (g.ll->rx_get(g.ll->ctx, NDB_SM_CYCLE, &word))
+            ;                           /* nobody's: it would interrupt for ever */
         return;
+    }
 
     if (!g.dma_queued)
     {
@@ -485,10 +549,15 @@ static void dma_service(void)
         g.dma_acked  = true;
         if (g.dma_err) g.stats.dma_berror++;
         else           g.stats.dma_words++;
-        return;
     }
+}
 
-    /* Granted and never ended: there is no CPU to time the cycle out. */
+/* Granted and never ended: there is no CPU to time the cycle out. Counted in
+ * passes of the bus task, not in interrupts. */
+static void dma_watch(void)
+{
+    if (!g.dma_busy || g.dma_acked || !g.dma_queued)
+        return;
     if (g.ll->flag(g.ll->ctx, NDB_FLAG_DMA_CYCLE))
     {
         if (++g.dma_cycle_polls >= DMA_STUCK_POLLS)
@@ -538,7 +607,10 @@ static void take_results(void)
             break;
         }
     }
+}
 
+static void cmd_watch(void)
+{
     /* A command is held back while our own DMA cycle runs: that time does not
      * count (a cycle that never ends is dma_service's case). */
     if (g.cmd_busy && !g.ll->flag(g.ll->ctx, NDB_FLAG_DMA_CYCLE) &&
@@ -594,35 +666,30 @@ static void mask_service(uint8_t allowed)
     mask_write(allowed);
 }
 
-/* The IOX cycle whose address or data came back is not ours, or is over.
- * If BIOXE~ is low now it is still that cycle - or already the next one,
- * which may be ours: the latches tell, so they are read again at once. */
-static void iox_look_again(bool bioxe)
+/* The IOX cycle whose address or data came back is not ours, or is over. The
+ * next one announces itself: every fall of BIOXE~ is latched at the pad, also
+ * while this one is being looked at (edge_iox). */
+static void iox_leave(void)
 {
     slave_released();
-    if (bioxe)
-    {
-        read_latches();
-        g.sl = SL_IOX_ADDR;
-    }
-    else
-    {
-        g.sl = SL_IDLE;
-    }
+    g.sl = SL_IDLE;
 }
 
-/* Has the answer script run to its end? `strobe_low` = the CPU's strobe of
- * this cycle is still low. A script that has not ended although the strobe is
- * high started after its cycle was over (the CPU gave up) and may hang with a
- * line pulled low: everything is restarted. */
-static bool script_finished(bool strobe_low)
+/* Has the answer script run to its end? Its flag also raised the interrupt. */
+static bool script_finished(void)
 {
-    if (g.ll->flag(g.ll->ctx, NDB_FLAG_SCRIPT_DONE))
-    {
-        g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
-        return true;
-    }
-    if (strobe_low)
+    if (!g.ll->flag(g.ll->ctx, NDB_FLAG_SCRIPT_DONE))
+        return false;
+    g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
+    return true;
+}
+
+/* A script that has not ended although the CPU's strobe is high started after
+ * its cycle was over (the CPU gave up) and may hang with a line pulled low:
+ * everything is restarted. Counted in passes of the bus task. */
+static void script_watch(bool strobe_low)
+{
+    if (strobe_low || g.ll->flag(g.ll->ctx, NDB_FLAG_SCRIPT_DONE))
     {
         g.script_polls = 0u;
     }
@@ -631,9 +698,11 @@ static bool script_finished(bool strobe_low)
         g.stats.script_aborts++;
         engine_reset();
     }
-    return false;
 }
 
+/* One step. `bioxe` and `binident` were sampled BEFORE the edge latches were
+ * read: a strobe that is low then, with no new edge after, is still the cycle
+ * the latches were read for. */
 static void slave_step(bool bioxe, bool binident)
 {
     nd_bus_slave_in   in;
@@ -647,8 +716,14 @@ static void slave_step(bool bioxe, bool binident)
     switch (g.sl)
     {
     case SL_IDLE:
+        /* Here the other way round: sampled after the edge latches were read.
+         * High now = that cycle is over already; one that begins after this
+         * look latches a new edge and interrupts again. */
+        bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
+        binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
         if (!bioxe && !binident)
         {
+            g.edge_iox = g.edge_ident = false;
             /* Nothing at our slot: let the gate block or open the chain and
              * put interrupt lines on the bus. The block is asked for first and
              * the line goes out at once, in the same pass: there is no block
@@ -671,13 +746,20 @@ static void slave_step(bool bioxe, bool binident)
             break;
         }
         if (g.cmd_busy)
-            break;                      /* a mask write is on its way: next pass */
+            break;                      /* a mask write is on its way: its end interrupts */
         if (bioxe)
         {
+            if (!g.edge_iox)
+                break;                  /* seen already: a cycle for another card */
+            g.edge_iox = false;
             read_latches();
             g.sl = SL_IOX_ADDR;
+            break;
         }
-        else if (g.chain_blocked)
+        if (!g.edge_ident)
+            break;
+        g.edge_ident = false;
+        if (g.chain_blocked)
         {
             read_latches();             /* the search stops at us: is it ours? */
             g.sl = SL_IDENT_ADDR;
@@ -692,13 +774,14 @@ static void slave_step(bool bioxe, bool binident)
         if (!g.got_addr)
             break;
         g.got_addr = false;
-        if (!bioxe || !RX_BIOXE_BOTH(g.rx_word))
+        if (!bioxe || g.edge_iox || !RX_BIOXE_BOTH(g.rx_word))
         {
-            /* BIOXE~ was not low all through the read, or is high now: that
-             * cycle is over (somebody else answered it) and the two bytes may
-             * not even be from one address. Never act on that. */
+            /* BIOXE~ was not low all through the read, is high now, or has
+             * fallen again: that cycle is over (somebody else answered it) and
+             * the two bytes may not even be from one address. Never act on
+             * that. */
             g.stats.stale_cycles++;
-            iox_look_again(bioxe);
+            iox_leave();
             break;
         }
         raw = RX_BD16(g.rx_word) | 0xFF0000u;
@@ -716,6 +799,11 @@ static void slave_step(bool bioxe, bool binident)
         }
         else if (g.slave.phase == ND_BUS_SLAVE_READ)
         {
+            if (devices_taken())
+            {
+                g.got_addr = true;                      /* the same step again, later */
+                break;
+            }
             slave_levels(&in, raw);
             in.bioxe_n = false;                         /* the data phase: BINPUT~ */
             nd_bus_slave_step(&g.slave, &in, &out);
@@ -728,7 +816,7 @@ static void slave_step(bool bioxe, bool binident)
         }
         else
         {
-            iox_look_again(bioxe);                      /* a cycle for somebody else */
+            iox_leave();                                /* a cycle for somebody else */
         }
         break;
 
@@ -736,12 +824,21 @@ static void slave_step(bool bioxe, bool binident)
         if (!g.got_data)
             break;
         g.got_data = false;
-        if (!bioxe || !RX_BIOXE_BOTH(g.rx_word))
+        if (!bioxe || g.edge_iox || !RX_BIOXE_BOTH(g.rx_word))
         {
             /* The cycle is over (the CPU gave up on us): no write to the
              * device, no BDRY~. */
             g.stats.stale_cycles++;
-            iox_look_again(bioxe);
+            iox_leave();
+            break;
+        }
+        /* The device layer only takes the word (write_take in nd_devices.c), so
+         * a write need not wait for the devices - except when its queue is
+         * full, or when a master clear would throw the word away. */
+        if (g.mcl_taken || (g.dev->write_room != NULL && !g.dev->write_room(g.dev->ctx)))
+        {
+            g.dev_wait = true;
+            g.got_data = true;                          /* the same step again, later */
             break;
         }
         raw = RX_BD16(g.rx_word) | 0xFF0000u;
@@ -754,7 +851,7 @@ static void slave_step(bool bioxe, bool binident)
         break;
 
     case SL_IOX_ANSWER:
-        if (!script_finished(bioxe))
+        if (!script_finished())
             break;
         slave_levels(&in, BD_RELEASED);                 /* BIOXE~ high: the end */
         nd_bus_slave_step(&g.slave, &in, &out);
@@ -765,12 +862,18 @@ static void slave_step(bool bioxe, bool binident)
         if (!g.got_addr)
             break;
         g.got_addr = false;
-        if (!binident || RX_BAPR_ANY(g.rx_word))
+        if (!binident || g.edge_ident || RX_BAPR_ANY(g.rx_word))
         {
             /* The search is gone, or a new address was being clocked in while
              * the latches were read. Look again from the start. */
             g.stats.stale_cycles++;
+            g.edge_ident = true;                        /* if BINIDENT~ is low, once more */
             g.sl = SL_IDLE;
+            break;
+        }
+        if (devices_taken())
+        {
+            g.got_addr = true;                          /* the same step again, later */
             break;
         }
         raw = RX_BD16(g.rx_word) | 0xFF0000u;
@@ -837,7 +940,7 @@ static void slave_step(bool bioxe, bool binident)
         break;
 
     case SL_IDENT_ANSWER:
-        if (!script_finished(binident))
+        if (!script_finished())
             break;
         gate_levels(&gin, BD_RELEASED);                 /* BINIDENT~ high: the end */
         nd_bus_ident_gate_step(&g.gate, &gin, &gout);
@@ -848,9 +951,9 @@ static void slave_step(bool bioxe, bool binident)
 
     case SL_IDENT_PASSING:
         gate_levels(&gin, BD_RELEASED);
-        gin.inident_n = !binident;
+        gin.inident_n = !binident || g.edge_ident;      /* a new edge: that search is over */
         nd_bus_ident_gate_step(&g.gate, &gin, &gout);
-        if (binident)
+        if (!gin.inident_n)
         {
             if (!gout.chain_block)
                 chain_apply(false);                     /* opening is always safe */
@@ -867,24 +970,88 @@ static void slave_step(bool bioxe, bool binident)
     }
 }
 
-static void slave_service(void)
+static void slave_service(bool bioxe, bool binident)
 {
-    const bool bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
-    const bool binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
     const slave_state before = g.sl;
 
     slave_step(bioxe, binident);
 
-    /* A cycle was wrapped up in this pass: look at the bus at once. The CPU's
-     * next cycle may be waiting already, and a pass is long. */
+    /* A cycle was wrapped up in this step: the CPU's next cycle may be waiting
+     * already, its edge taken while this one was not finished. */
     if (before != SL_IDLE && g.sl == SL_IDLE)
         slave_step(bioxe, binident);
 }
 
-/* ---- the poll ------------------------------------------------------------------- */
+/* The levels first, the edge latches after them (see slave_step). */
+static void slave_look(void)
+{
+    const bool bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
+    const bool binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
+    const unsigned edges = g.ll->strobe_edges(g.ll->ctx);
 
+    if (edges & NDB_EDGE_BIOXE)
+        g.edge_iox = true;
+    if (edges & NDB_EDGE_INIDENT)
+        g.edge_ident = true;
+    slave_service(bioxe, binident);
+
+    /* A script's end that nobody waits for would interrupt for ever. */
+    if (g.sl != SL_IOX_ANSWER && g.sl != SL_IDENT_ANSWER)
+        g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
+}
+
+/* ---- the interrupt --------------------------------------------------------------- */
+
+void nd_bus_pio_event(void)
+{
+    if (g.dev == NULL)
+        return;
+
+    /* BMCL~ first: a master clear beats everything else. While it is held
+     * only the engine's own bookkeeping runs (the mask write of the reset
+     * finishing): nothing is driven, nothing is started. */
+    if (mcl_service())
+    {
+        (void)g.ll->strobe_edges(g.ll->ctx);
+        take_results();
+        return;
+    }
+    take_results();
+    dma_service();
+    slave_look();
+}
+
+/* ---- the bus task's side ----------------------------------------------------------- */
+
+void nd_bus_pio_work_begin(void)
+{
+    g.work = true;                      /* one store: the interrupt sees it or not */
+}
+
+void nd_bus_pio_work_end(void)
+{
+    const uint32_t was = lock();
+
+    g.work = false;
+    if (g.dev_wait)
+    {
+        g.dev_wait = false;
+        if (g.dev != NULL && !g.mcl_held)
+            slave_look();
+    }
+    unlock(was);
+}
+
+/* What no interrupt tells: something that did NOT happen in time, a new wish
+ * for the interrupt lines, the bus having gone quiet. A cycle is never begun
+ * or answered here - an interrupt that is missing must show up as an
+ * unanswered cycle in the tests, not be covered up by this. */
 void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
 {
+    uint32_t was;
+    bool     bioxe, binident;
+
+    was = lock();
     if (g.dev != dev)
     {
         nd_bus_slave_init(&g.slave, dev);
@@ -892,16 +1059,36 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
     }
     g.polls++;
 
-    /* BMCL~ first: a master clear beats everything else in this pass. While
-     * it is held only the engine's own bookkeeping runs (the mask write of
-     * the reset finishing): nothing is driven, nothing is started. */
     if (mcl_service())
     {
-        take_results();
+        unlock(was);
         return;
     }
+    cmd_watch();
+    dma_watch();
+    if (g.dma_busy && !g.dma_queued)
+        dma_service();                  /* after an engine reset: the word again */
 
-    take_results();
-    dma_service();
-    slave_service();
+    bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
+    binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
+    switch (g.sl)
+    {
+    case SL_IDLE:
+        slave_step(bioxe, binident);            /* the chain and the interrupt lines; a  *
+                                                 * cycle only if an interrupt saw its edge */
+        break;
+    case SL_IOX_ANSWER:
+        script_watch(bioxe);
+        break;
+    case SL_IDENT_ANSWER:
+        script_watch(binident);
+        break;
+    case SL_IDENT_PASSING:
+    case SL_WAIT_QUIET:
+        slave_step(bioxe, binident);
+        break;
+    default:
+        break;                                  /* waiting for the PIO: it interrupts */
+    }
+    unlock(was);
 }

@@ -72,7 +72,7 @@ static uint16_t dv_ident(void *ctx, uint16_t level)
 
 static test_dev          g_dev_state;
 static nd_bus_slave_dev  g_dev = {
-    dv_claims, dv_read, dv_write, dv_ident, &g_dev_state, NULL
+    dv_claims, dv_read, dv_write, dv_ident, &g_dev_state, NULL, NULL
 };
 
 /* --- LOKI as several devices in one slot -------------------------------- *
@@ -127,7 +127,7 @@ static uint16_t mm_int_bits(void *ctx)
 }
 
 static nd_bus_slave_dev g_multi = {
-    mm_claims, mm_read, mm_write, mm_ident, NULL, mm_int_bits
+    mm_claims, mm_read, mm_write, mm_ident, NULL, mm_int_bits, NULL
 };
 
 /* What the bus loop does every pass: hand the devices' interrupt state on. */

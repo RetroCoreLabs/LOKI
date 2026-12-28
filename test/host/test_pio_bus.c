@@ -200,6 +200,7 @@ typedef struct
     bool     pulls[L_COUNT][SRC_COUNT];
     sig      line[L_COUNT];
     sig      in_pad[L_COUNT];               /* the receivers' outputs */
+    unsigned strobe_edge;                   /* the same of BIOXE_IN and INIDENT_IN: NDB_EDGE_* */
     bool     mcl_edge;                      /* the BMCL_IN pad's rising-edge latch (IO_BANK0 INTR) */
     bool     mem_drives;                    /* memory or another card drives BD */
     uint32_t mem_bd;
@@ -915,6 +916,10 @@ static void dispatch(const event *e)
         W.in_pad[e->a].t = W.now;
         if (e->a == L_BMCL && e->b == 1u)
             W.mcl_edge = true;
+        if (e->a == L_BIOXE && e->b == 1u)
+            W.strobe_edge |= NDB_EDGE_BIOXE;
+        if (e->a == L_INIDENT && e->b == 1u)
+            W.strobe_edge |= NDB_EDGE_INIDENT;
         if (e->a == L_BAPR)
             at(W.now + W.d_xor, EV_LATCHCLK, 0, (uint32_t)(W.in_pad[L_BAPR].v ^ W.capture.v));
         if (e->a == L_BAPR && e->b == 1u)
@@ -1458,6 +1463,15 @@ static bool ll_mcl_latched(void *ctx)
     return seen;
 }
 
+static unsigned ll_strobe_edges(void *ctx)
+{
+    const unsigned seen = W.strobe_edge;
+
+    (void)ctx;
+    W.strobe_edge = 0u;
+    return seen;
+}
+
 static const nd_bus_pio_ll g_ll = {
     .ctx         = NULL,
     .tx_put      = ll_tx_put,
@@ -1471,7 +1485,8 @@ static const nd_bus_pio_ll g_ll = {
     .chain_request = ll_chain_request,
     .chain_open_now = ll_chain_open_now,
     .release_bus = ll_release_bus,
-    .mcl_latched = ll_mcl_latched
+    .mcl_latched = ll_mcl_latched,
+    .strobe_edges = ll_strobe_edges     /* no lock: a call into the driver takes no time here */
 };
 
 /* ---- the devices behind the driver --------------------------------------- *
@@ -1582,6 +1597,34 @@ static void poll_driver(void)
     }
 }
 
+/* THE INTERRUPT, with the sources nd_bus_pio_hw.c enables. It comes
+ * g_irq_latency cycles after its cause - entry and the C code together, since
+ * the code takes no time here - whatever the bus task is doing (slow_work). */
+#define IRQ_LATENCY  75u                    /* 0.5 us (assumed; the board has to show it) */
+static unsigned g_irq_latency = IRQ_LATENCY;
+static unsigned g_irq_wait    = 0u;
+
+static bool irq_line(void)
+{
+    return W.strobe_edge != 0u || W.mcl_edge ||
+           S.blk[k_sm_block[NDB_SM_DBUS]].sm[k_sm_index[NDB_SM_DBUS]].rx_n > 0u ||
+           S.blk[k_sm_block[NDB_SM_CYCLE]].sm[k_sm_index[NDB_SM_CYCLE]].rx_n > 0u ||
+           ll_flag(NULL, NDB_FLAG_SCRIPT_DONE);
+}
+
+static void irq_service(void)
+{
+    if (!irq_line())
+    {
+        g_irq_wait = 0u;
+    }
+    else if (++g_irq_wait >= g_irq_latency)
+    {
+        g_irq_wait = 0u;
+        nd_bus_pio_event();
+    }
+}
+
 /* One cycle of the system clock. */
 static void tick(void)
 {
@@ -1600,6 +1643,7 @@ static void tick(void)
         edge = g_t0 + (ps_t)S.cycle * T_CLK;
         run_events_until(edge);
     }
+    irq_service();
 
     /* what the pads show at this clock edge */
     for (k = 0; k < 3; k++)
@@ -1674,6 +1718,7 @@ static void world_reset(corner c, uint32_t seed, unsigned sync_stages, unsigned 
     g_rng = seed * 2654435761u + 12345u;
     g_polling = true;
     g_poll_phase = seed % g_poll_period;
+    g_irq_wait = 0u;
 
     W.d_pad = pick(D_PAD);
     for (i = 0; i < 3; i++)
@@ -2949,8 +2994,11 @@ static void test_cpu_gives_up(void)
         nd_bus_pio_stats st;
         bool ok;
 
+        /* An interrupt that takes 4 us (nothing on core 1 may hold it up that
+         * long). The pace of the bus task does not matter: see test_slave. */
         g_poll_period = 600u;
         world_reset(CORNER_RANDOM, seed, 2u, 1u, (ps_t)(seed * 409u % (uint32_t)T_CLK));
+        g_irq_latency = 600u;
         cpu_request(is_write ? CPU_IOX_WRITE : CPU_IOX_READ, is_write ? DEV_WRITE_ADDR : DEV_READ_ADDR,
                     0x4242u, false, NS(20) + (ps_t)seed * NS(170));
         cpu_finish(9000u);
@@ -2965,6 +3013,7 @@ static void test_cpu_gives_up(void)
 
         /* at a normal pace the next cycle is answered */
         g_poll_period = 30u;
+        g_irq_latency = IRQ_LATENCY;
         W.violations = 0;
         D.read_value = 0x2468u;
         ok = ok && cpu_cycle(CPU_IOX_READ, DEV_READ_ADDR, 0u, false) && W.cpu_got == 0x2468u;
@@ -2979,20 +3028,20 @@ static void test_cpu_gives_up(void)
                        (unsigned)W.cpu_got, W.violations, W.violations ? W.first_violation : "-");
         }
     }
-    printf("  a pass every 4 us: the CPU gave up on %d of 24 cycles; the engine was restarted %d times\n",
+    printf("  an interrupt that takes 4 us: the CPU gave up on %d of 24 cycles; the engine was restarted %d times\n",
            timeouts, restarts);
     CHECK(timeouts >= 12, "too slow: the CPU's timer does run out (every write, at this pace)");
     CHECK_EQ(late_writes, 0, "too slow: a write the CPU gave up on is not done to the device");
     CHECK_EQ(bad, 0, "too slow: afterwards nothing of ours is on the bus and the next cycle is answered");
 
-    /* Two cases with the passes placed on purpose. A cycle begins right after
-     * a pass, so the next passes come one and two periods later. */
+    /* Two cases with the interrupts placed on purpose: a step comes one
+     * latency after its cause. */
     {
-        static const struct { unsigned period; bool is_write; const char *what; } cases[2] = {
-            /* passes at 4 and 8 us: the address is read in time, the data word
-             * comes back after the CPU gave up */
-            { 600u, true,  "too slow: a write given up on between its address and its data touches nothing" },
-            /* passes at 4.7 and 9.3 us: even the address comes back too late */
+        static const struct { unsigned latency; bool is_write; const char *what; } cases[2] = {
+            /* steps at 3, 6 and 9 us: the address is read in time, the data word
+             * is looked at after the CPU gave up */
+            { 450u, true,  "too slow: a write given up on between its address and its data touches nothing" },
+            /* steps at 4.7 and 9.3 us: even the address comes back too late */
             { 700u, false, "too slow: a read given up on before its address was seen touches nothing" }
         };
         unsigned k;
@@ -3001,14 +3050,14 @@ static void test_cpu_gives_up(void)
         {
             nd_bus_pio_stats st;
 
-            g_poll_period = cases[k].period;
+            g_poll_period = 300u;
             world_reset(CORNER_TYP, 31u + k, 2u, 1u, 777);
-            while ((S.cycle % g_poll_period) != (g_poll_phase + 5u) % g_poll_period)
-                tick();
+            g_irq_latency = cases[k].latency;
             cpu_request(cases[k].is_write ? CPU_IOX_WRITE : CPU_IOX_READ,
                         cases[k].is_write ? DEV_WRITE_ADDR : DEV_READ_ADDR, 0x4242u, false, NS(20));
             cpu_finish(9000u);
-            run_cycles(6u * g_poll_period);
+            run_cycles(6u * cases[k].latency);
+            g_irq_latency = IRQ_LATENCY;
             nd_bus_pio_get_stats(&st);
             CHECK(W.cpu_timed_out && W.cpu_done && D.reads == 0 && D.writes == 0 &&
                   W.loki_bdry_falls == 0 && W.loki_binput_falls == 0 && W.violations == 0 &&

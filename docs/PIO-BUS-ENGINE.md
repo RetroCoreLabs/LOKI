@@ -10,21 +10,24 @@ and queues it. Three kinds of cycle:
 |---|---|---|---|
 | DMA (LOKI is bus master) | BMEM~ low (bus allocated) → BDRY~ low | **1.03 µs** | 8 µs |
 | | of that, LOKI's own part: grant at our slot → BDAP~ low | 0.53–0.65 µs | – |
-| IOX read to one of our registers | BAPR~ low → our BDRY~ low | 2 passes of the bus loop + 0.6 µs | 8 µs |
-| IOX write | same | 3 passes + 0.4 µs | 8 µs |
-| IDENT for one of our interrupts | same | 3 passes + 0.5 µs (2 if another request waits on that level) | 8 µs |
+| IOX read to one of our registers | BAPR~ low → our BDRY~ low | **1.84 µs** (2 interrupts) | 8 µs |
+| IOX write | same | **2.22 µs** (3 interrupts) | 8 µs |
+| IDENT for one of our interrupts | same | **2.41 µs** (3 interrupts; 2 if another request waits on that level) | 8 µs |
 
-The 8 µs is the CPU's bus timer (ND-06.016.01; 19.5–32.6 µs on the ND-120). A "pass" is one turn of
-the bus loop in `src/bus/nd_busloop.c`. **The DMA cycle does not depend on the loop at all; the IOX
-and IDENT answers do** (see "How fast the bus loop must be").
+The 8 µs is the CPU's bus timer (ND-06.016.01; 19.5–32.6 µs on the ND-120). The IOX and IDENT
+figures count 0.5 µs from an interrupt's cause to the end of the C step it starts: **assumed, not
+measured**. An IOX read or an IDENT that comes while the bus task is working on a device waits for
+the end of that piece of work on top (see "The interrupts"). The pace of the bus loop in
+`src/bus/nd_busloop.c` does not matter to any of them (changed 2026-12-29; before, C looked at the
+bus once a pass of that loop).
 
 Files:
 
 | File | What |
 |---|---|
 | `src/bus/nd_bus_engine.pio` | the eight PIO programs |
-| `src/bus/nd_bus_pio.c`, `src/bus/nd_bus_pio.h` | the driver: watches the bus, asks the devices, queues words and scripts. No pico-sdk call in it |
-| `src/hal/rp2350-card/nd_bus_pio_hw.c`, `nd_bus_pio_hw.h` | the RP2350 half: loads the programs, sets up state machines and pins |
+| `src/bus/nd_bus_pio.c`, `src/bus/nd_bus_pio.h` | the driver: a state machine moved by interrupts. Asks the devices, queues words and scripts. No pico-sdk call in it |
+| `src/hal/rp2350-card/nd_bus_pio_hw.c`, `nd_bus_pio_hw.h` | the RP2350 half: loads the programs, sets up state machines and pins, switches the interrupts on |
 | `test/host/pio_sim.c`, `pio_sim.h` | a cycle-accurate model of the RP2350 PIO |
 | `test/host/test_pio_bus.c` | the board and the bus in picoseconds, the real driver on top, and the checks. CTest name `host_pio_bus` |
 
@@ -88,21 +91,52 @@ on the ND's bus. The rules:
 
 ## An IOX cycle to us, step by step
 
-The CPU's address is latched by hardware at BAPR~ (U1–U3). C does not have to see BAPR~: it sees
-the cycle itself, BIOXE~ low, and the CPU waits there until it is answered.
+The CPU's address is latched by hardware at BAPR~ (U1–U3). C does not have to see BAPR~: it is
+called by the cycle itself, BIOXE~ low, and the CPU waits there until it is answered.
 
-| Step | Who | What |
+| Step | Who | What | C state after it |
+|---|---|---|---|
+| 1 | C, interrupt: BIOXE~ fell | One command to `ndb_dbus`: read U1/U2 (the address) | `SL_IOX_ADDR` |
+| 2 | `ndb_dbus` | Reads the two bytes, each with the levels of BAPR~, BIOXE~, BDAP~, BDRY~ at that moment (about 0.2 µs), and interrupts | |
+| 3 | C, interrupt: address there | BIOXE~ was low at both bytes, is low now and has not fallen again since step 1: the address is this cycle's. Asks which device it is for (`nd_bus_slave`, as the polled backend does) | |
+| 4a | read | C reads the device, queues the word for `ndb_load` and the read script: **BINPUT~ low → wait for BINACK~ → word into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BIOXE~ high → BINPUT~ and BDRY~ released → BD drivers off** | `SL_IOX_ANSWER` |
+| 4b | write | C has `ndb_dbus` clock U1–U3 again (CAPTURE strobe) and read them: the data word | `SL_IOX_DATA` |
+| | C, interrupt: data there | Puts the word into the write queue of `nd_devices.c` and queues the write script: **BDRY~ low → wait for BIOXE~ high → BDRY~ released** | `SL_IOX_ANSWER` |
+| 5 | script | Its last instruction raises a flag, and that interrupts. C starts nothing new before it | `SL_IDLE` |
+
+A cycle for another card: step 3 finds no device for the address, nothing is driven, and C is done
+with it. The next cycle announces itself: the pad latches every fall of BIOXE~, also while C is busy
+with the one before.
+
+## The interrupts
+
+The C state machine (`slave_state` in `nd_bus_pio.c`) takes one step per interrupt, and each
+interrupt is the end of a step of a PIO state machine or of the CPU:
+
+| Cause | From | Wakes C in |
 |---|---|---|
-| 1 | C, pass 1 | Sees BIOXE~ low. One command to `ndb_dbus`: read U1/U2 (the address) |
-| 2 | `ndb_dbus` | Reads the two bytes, each with the levels of BAPR~, BIOXE~, BDAP~, BDRY~ at that moment (about 0.2 µs) |
-| 3 | C, pass 2 | BIOXE~ was low at both bytes and is low now: the address is this cycle's. Asks the devices (`nd_bus_slave`, as the polled backend does) |
-| 4a | read | C reads the device, queues the word for `ndb_load` and the read script: **BINPUT~ low → wait for BINACK~ → word into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BIOXE~ high → BINPUT~ and BDRY~ released → BD drivers off** |
-| 4b | write | C has `ndb_dbus` clock U1–U3 again (CAPTURE strobe) and read them: the data word. Pass 3: writes the device and queues the write script: **BDRY~ low → wait for BIOXE~ high → BDRY~ released** |
-| 5 | script | Its last instruction raises a flag. C starts nothing new before it has seen that flag |
+| BIOXE~, BINIDENT~ or BMCL~ fell | the pads' edge latches | `SL_IDLE`; BMCL~ in any state |
+| `ndb_dbus` delivered: address, data, or "mask is in U16" | PIO0, RX FIFO not empty | `SL_IOX_ADDR`, `SL_IOX_DATA`, `SL_IDENT_ADDR`, `SL_IDENT_MASK`; the data word of our own DMA read |
+| `ndb_exec` ran an answer script to its end | PIO2, flag 3 | `SL_IOX_ANSWER`, `SL_IDENT_ANSWER` |
+| `ndb_dma_cycle` ended | PIO2, RX FIFO not empty | our own DMA word |
 
-A cycle for another card: step 3 finds no device for the address, and nothing is driven. While
-BIOXE~ stays low C reads the address again every pass: the low it sees may already be the next
-cycle, and that one may be ours.
+All on core 1, all on priority 0. That is above everything FreeRTOS can hold back
+(`configMAX_SYSCALL_INTERRUPT_PRIORITY`), so the handler calls nothing of FreeRTOS.
+
+**The bus task shares the devices with the interrupt.** It works on them in short pieces, between
+`nd_bus_pio_work_begin()` and `nd_bus_pio_work_end()`; a device's registers may be half changed there.
+
+- **A write does not wait.** The word goes into a queue of eight and the answer goes out; the bus
+  task hands it to the device later.
+- **A read or an IDENT waits** until the piece of work is over, then all queued writes are carried
+  out, then the device is asked. A program that starts a command and reads the status sees the
+  command started. This wait is part of the 8 µs: with 5 µs of work (an SMD command being started)
+  the read is answered after at most 6.5 µs (`test_slow_write`).
+
+**The bus task still calls `nd_bus_pio_poll()` every pass**, for what no interrupt tells: a command, a
+script or a DMA cycle that did *not* end in time, a new wish for the interrupt lines, the bus having
+gone quiet. It never begins or answers a cycle, so a missing interrupt shows up in the tests as an
+unanswered cycle.
 
 ## Interrupts and IDENT, step by step
 
@@ -110,11 +144,11 @@ cycle, and that one may be ours.
 |---|---|---|
 | 1 | C | A device wants an interrupt. C tells `ndb_ichain` it wants the IDENT chain blocked (one word: "want blocked") |
 | 2 | `ndb_ichain` | Applies the wish at the next BAPR~ falling edge and holds it until the one after. The chain never changes in between, so never while a search passes, however long the bus takes between BAPR~ and the search. A wish that comes after an edge waits for the next edge. Refresh cycles carry no BAPR~ and change nothing |
-| 3 | C | In the same pass, without reading the pin back, puts the interrupt line on the bus through U16. The wish is in `ndb_ichain` before the line is out, so any search the line causes finds the block at its own BAPR~ edge |
+| 3 | C | In the same step, without reading the pin back, puts the interrupt line on the bus through U16. The wish is in `ndb_ichain` before the line is out, so any search the line causes finds the block at its own BAPR~ edge |
 | 4 | CPU | IDENT: level code + BAPR~, then BINIDENT~ down the chain. It stops at our blocked slot |
-| 5 | C, pass 1 | Sees BINIDENT~ low with the chain blocked: reads the level code out of U1/U2 |
-| 6 | C, pass 2 | Asks the gate (`nd_bus_ident_gate`) and the devices. **Not our level:** opens the chain; the search goes on to the next slot, late but whole. **Ours:** the device gives its ident code and drops its request |
-| 7 | C | If no other device waits on that level: writes the new interrupt mask first (line released), one pass |
+| 5 | C, interrupt: BINIDENT~ fell | The chain is blocked, so the search stopped at us: reads the level code out of U1/U2 |
+| 6 | C, interrupt: level code there | Asks the gate (`nd_bus_ident_gate`) and the devices. **Not our level:** opens the chain; the search goes on to the next slot, late but whole. **Ours:** the device gives its ident code and drops its request |
+| 7 | C | If no other device waits on that level: writes the new interrupt mask first (line released); its end interrupts |
 | 8 | script | **Ident code into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BINIDENT~ high → BDRY~ released → BD drivers off.** No BINPUT~, no BINACK~ |
 
 A search that arrives while the chain is open passes straight through U14; C only watches it go.
@@ -134,27 +168,21 @@ rule (block after 320 ns with BINIDENT~ high and no BAPR~) blocked in the gap be
 search whenever the search came more than 320 ns after BAPR~, and on a bus with no such quiet gap
 it never blocked at all.
 
-## How fast the bus loop must be
+## How fast the interrupt must be
 
-Simulated worst case, BAPR~ low → our BDRY~ low (ns), with the driver called every N clock cycles:
+Simulated worst case, BAPR~ low → our BDRY~ low (ns), with 0.5 µs (75 clock cycles) per interrupt:
 
-| One pass every | IOX read | IOX write | IDENT |
-|---|---|---|---|
-| 0.05 µs | 897 | 835 | 1004 |
-| 0.2 µs | 1164 | 1203 | 1417 |
-| 1 µs | 2564 | 2897 | 3104 |
-| 2 µs | 4244 | 5897 | 6104 |
-| 4 µs | the CPU gives up on every write | | |
+| IOX read | IOX write | IDENT |
+|---|---|---|
+| 1841 | 2224 | 2411 |
 
-These are the worst cases seen, not bounds; the bound is the number of passes in the first table,
-with the first pass up to one whole period after the strobe. Three passes and 0.5 µs inside 8 µs
-means at most 2.5 µs per pass.
+The same four times, with a pass of the bus loop every 0.05, 0.2, 1 and 2 µs. An answer takes two or
+three interrupts and at most 0.9 µs besides, so three interrupts inside 8 µs means at most 2.3 µs
+each. With 4 µs each the CPU gives up on every cycle (`test_cpu_gives_up`).
 
-So **a pass of the bus loop has to stay under about 2 µs, and 1 µs leaves margin.** The loop also
-ticks every device in each pass; how long a pass takes with the real pins is **not measured** (open point 2).
-`nd_busloop_pass_max_us()` records the longest time between two polls so it can be read on the
-board. If a pass is too long, the driver's poll has to get a loop of its own (or run from an
-interrupt), with the device ticks elsewhere.
+What can make it slower: code on core 1 that switches interrupts off (the driver's own calls and the
+debug log do, for a few instructions; FreeRTOS cannot hold this priority back), and for a read or an
+IDENT the piece of device work in progress.
 
 The read data and the ident code are on BD at least 122 ns before BDRY~ (the 3207: about 100 ns),
 and BDRY~ is let go at most 107 ns after BIOXE~ or BINIDENT~ goes high. Both are PIO-timed and do
@@ -183,7 +211,7 @@ driver code.
 | An interrupt raised around the moment of a search | 423 | exactly one card answers; no search is cut short; the interrupt line never goes low before C has asked for the block |
 | A slow bus: the search 0.8 µs and 1.2 µs after BAPR~ rises, our interrupt raised before BAPR~, inside the pulse, in the gap and during the search | 726 | the chain changes only just after a BAPR~ edge and is never blocked while BINIDENT~ is low (the step-6 re-open aside); no search cut short; a block asked for before an edge is in place after it, one asked for after it waits for the next edge; so we answer when the block was asked for before the search's BAPR~, the card behind us when not, and our request is answered by the next search |
 | A DMA word asked for at every moment of a cycle to us | 966 | the CPU's cycle is answered right, and the DMA word after it |
-| The bus loop far too slow (4 µs a pass) | 26 | the CPU gives up; nothing of ours is left on the bus; a write given up on is not done to the device; the next cycle is answered |
+| The interrupt far too slow (3 to 4.7 µs each) | 26 | the CPU gives up; nothing of ours is left on the bus; a write given up on is not done to the device; the next cycle is answered |
 | A CPU that never gives BINACK~ | 1 | the hanging answer is taken back within 1.5 µs of the end of the cycle; everything works afterwards |
 | A granted DMA cycle that never ends | 1 | given up with an error; everything released; next word clean |
 
@@ -246,8 +274,8 @@ Faults the simulation found in the first versions, now fixed:
 
 `-DNDM_BUS_PIO=ON` builds the engine in (it needs `NDM_ENABLE_BUSSIM`, and is an alternative to
 `NDM_ENABLE_BUSGPIO`; `-DNDM_DMA_VIA_PINS=ON` on top sends the devices' DMA words over the pins).
-`nd_bus_pio_hw_init()` loads the programs into PIO0–PIO2 and starts them; the bus loop then calls
-`nd_bus_pio_poll()` every pass. The polled backend (`nd_bus_gpio.c`) stays for the slow Tang rig.
+`nd_bus_pio_hw_init()` loads the programs into PIO0–PIO2 and starts them; the bus task on core 1
+then calls `nd_bus_pio_hw_start()`, which switches the interrupts on, and `nd_bus_pio_poll()` every pass. The polled backend (`nd_bus_gpio.c`) stays for the slow Tang rig.
 
 Counters (`nd_bus_pio_get_stats()`): IOX and IDENT answered, DMA words, DMA words ended by BERROR~,
 DMA cycles that never ended, cycles that were over before their address was read, commands that
@@ -265,14 +293,16 @@ LOKI does the same in firmware and does **not** restart the RP2350: the USB cons
 the status can be read while the ND is cleared, and the ESP32 link stays up, so its clients can be
 told. Implemented 2026-12-15, in both back ends.
 
-**How it is seen.** At the top of every bus-loop pass the back end looks at BMCL~ twice: the level
+**How it is seen.** The PIO back end is interrupted when BMCL~ falls. It then, and both back ends at
+the top of every bus-loop pass, looks at BMCL~ twice: the level
 at the pin, and the pad's rising-edge latch (IO_BANK0 raw interrupt register, the same mechanism
-as the BERROR~ latch of the polled back end; no interrupt is enabled, the bit is read and cleared).
+as the BERROR~ latch of the polled back end; the bit is read and cleared).
 Behind the 74LVC14 a falling BMCL~ is a rising edge at the pin. So a pulse that comes and goes
 between two passes is still seen, and one long assertion is cleared once, not once per pass. An
 edge seen while BMCL~ is held means it went away and came back: a new master clear.
 
-**What is cleared, in this order, in the same pass:**
+**What is cleared, in this order** (PIO back end: 1 in the interrupt, 2 to 4 in the next pass of the
+bus task; until 2 is done no cycle reaches a device):
 
 1. **The bus side** (`nd_bus_pio.c` / `nd_bus_gpio.c`). Everything of ours off the bus: strobes
    released, BD drivers off, BREQ~ released, mask 0 written to U16 (all BINT lines released), both
@@ -329,15 +359,13 @@ uncommitted work in it); not run on hardware.
    (module alone, Tang rig, board on the bench, a real machine) and what each needs first is in
    `docs/TESTING.md (was 07-testing.md)` §7.8. The console command `buspass` prints the
    passes; none prints the driver's counters yet, and the first step needs one.
-2. **The length of a bus-loop pass with the real pins is not known.** It must be under about 2 µs (see
-   above). Without them it is 1.9 µs on average and 2.8 µs at most, but longer in the pass that
-   starts a disc command (`docs/TESTING.md`, search "A pass of the bus loop"). First thing to
-   read on the board: `buspass`, `nd_busloop_pass_max_us()`.
-   A write is answered before the device code runs (`nd_devices.c`, `write_take`), because
-   starting an SMD command is about 5 µs of work. Simulated with that and a pass of 2 µs
-   (`test_pio_devices.c`, `test_slow_write`): the write is answered after at most 6.2 µs, a status
-   read right after it after at most 3.3 µs. With the device code before the answer every such
-   write came too late.
+2. **The time an interrupt takes on the board is not measured**: from BIOXE~ falling to the end of the
+   C step. It must stay under 2.3 µs; the simulation assumes 0.5 µs.
+   **The longest piece of device work is close to the limit.** Starting an SMD command is about 5 µs,
+   7 µs for the first command after the disc image was changed to one of another size
+   (`docs/TESTING.md`, search "A pass of the bus loop"). A status read that comes just then waits for
+   it: at most 6.5 µs with 5 µs of work, simulated, and over 8 µs with 7. To be fixed in the SMD code
+   of NDDeviceCore, by starting a command in smaller pieces.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot
@@ -356,7 +384,7 @@ uncommitted work in it); not run on hardware.
    it. The bus model in `test/host/test_pio_bus.c` follows that rule: no CPU cycle and no new DMA
    round starts while a round's BDRY~ is still low.
 6. **A search right after another one.** After a search for another level went through our blocked
-   slot the chain is open until C has asked for the block again (two to three passes) and the next
+   slot the chain is open until C has asked for the block again (up to two passes of the bus task) and the next
    BAPR~ edge has come. A search for our own level whose BAPR~ comes before C's wish is passed on;
    our interrupt stays and is found by the next search.
 7. **The freeze at BAPR~ is exact for the chain, approximated for the level.** The chain block is

@@ -50,12 +50,18 @@
 #define ND_REAL_PINS (NDM_BUS_PIO || NDM_ENABLE_BUSGPIO)
 #if NDM_BUS_PIO
 #define nd_real_bus_init()            nd_bus_pio_hw_init()
+#define nd_real_bus_start(dev)        nd_bus_pio_hw_start(dev)   /* interrupts on */
+#define nd_real_bus_work_begin()      nd_bus_pio_work_begin()
+#define nd_real_bus_work_end()        nd_bus_pio_work_end()
 #define nd_real_bus_poll(dev)         nd_bus_pio_poll(dev)
 #define nd_real_bus_set_int(lvl, on)  nd_bus_pio_set_int((lvl), (on))
 #define nd_real_bus_take_mcl()        nd_bus_pio_take_master_clear()
 #define nd_real_bus_mcl_held()        nd_bus_pio_master_clear_held()
 #elif NDM_ENABLE_BUSGPIO
 #define nd_real_bus_init()            nd_bus_gpio_init()
+#define nd_real_bus_start(dev)        ((void)0)      /* no interrupts: it polls */
+#define nd_real_bus_work_begin()      ((void)0)
+#define nd_real_bus_work_end()        ((void)0)
 #define nd_real_bus_poll(dev)         nd_bus_gpio_poll(dev)
 #define nd_real_bus_set_int(lvl, on)  nd_bus_gpio_set_int((lvl), (on))
 #define nd_real_bus_take_mcl()        nd_bus_gpio_take_master_clear()
@@ -272,6 +278,9 @@ static void busloop_task(void *pv)
     m33_hw->demcr   |= M33_DEMCR_TRCENA_BITS;
     m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
     pass_last = m33_hw->dwt_cyccnt;
+#if ND_REAL_PINS
+    nd_real_bus_start(slave_dev);
+#endif
 
     for (;;)
     {
@@ -291,6 +300,9 @@ static void busloop_task(void *pv)
         if (g_guard_trip_stage != 0)
         {
             C1_STAGE(99);            /* corruption detected - parked, not hung */
+#if ND_REAL_PINS
+            nd_real_bus_work_begin();    /* and no interrupt touches a device either */
+#endif
             g_core1_hb++;
             tight_loop_contents();
             continue;
@@ -299,7 +311,9 @@ static void busloop_task(void *pv)
 #if ND_REAL_PINS
         /* One real-bus step: sample pins -> nd_bus_slave handshake (which calls
          * the device layer at the right edges) -> drive pins. With the PIO
-         * engine: take what the PIO delivered, queue what it has to do next. */
+         * engine the bus is answered by its interrupts (nd_bus_pio_event), also
+         * in the middle of the work below; this call only watches for things
+         * that did not happen in time and puts interrupt lines out. */
         C1_STAGE(20);
         {
             const uint32_t now_us = time_us_32();
@@ -310,6 +324,10 @@ static void busloop_task(void *pv)
         }
         nd_real_bus_poll(slave_dev);
         g_core1_sampled++;
+
+        /* From here to the end of the pass the devices are ours: a read or an
+         * IDENT that comes meanwhile waits for work_end, a write is taken. */
+        nd_real_bus_work_begin();
 
         /* MASTER CLEAR (BMCL~, nd_master_clear.h). The poll has already
          * taken everything of ours off the bus and dropped its DMA word. Now
@@ -330,6 +348,7 @@ static void busloop_task(void *pv)
 
             for (level = 10u; level <= 13u; level++)
                 nd_real_bus_set_int(level, false);
+            nd_real_bus_work_end();
             prev_bits = 0u;
             C1_STAGE(50);
             g_core1_hb++;
@@ -376,6 +395,7 @@ static void busloop_task(void *pv)
             for (level = 10u; level <= 13u; level++)
                 nd_real_bus_set_int(level, ((bits >> level) & 1u) != 0u);
         }
+        nd_real_bus_work_end();
 #endif
         if (bits != prev_bits)
         {

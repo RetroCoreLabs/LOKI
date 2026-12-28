@@ -55,6 +55,7 @@ static void firmware_pass(void)
     uint16_t level;
 
     nd_bus_pio_poll(nd_devices_bus_slave_dev());
+    nd_bus_pio_work_begin();
 
     /* master clear, as nd_busloop.c */
     if (nd_bus_pio_take_master_clear())
@@ -66,6 +67,7 @@ static void firmware_pass(void)
     {
         for (level = 10u; level <= 13u; level++)
             nd_bus_pio_set_int(level, false);
+        nd_bus_pio_work_end();
         return;
     }
 
@@ -73,6 +75,7 @@ static void firmware_pass(void)
     bits = nd_devices_int_bits();
     for (level = 10u; level <= 13u; level++)
         nd_bus_pio_set_int(level, ((bits >> level) & 1u) != 0u);
+    nd_bus_pio_work_end();
 }
 
 static uint16_t g_mem[TEST_RAM_WORDS];
@@ -522,6 +525,7 @@ static void test_devices_master_clear(void)
 #define REAL_PASS      300u                    /* 2 us            */
 
 static bool g_slow_armed;
+static unsigned g_slow_cycles = SLOW_GO_CYCLES;
 static int  g_slow_count;
 
 static void slow_go(uint8_t ctrl)
@@ -530,7 +534,7 @@ static void slow_go(uint8_t ctrl)
         return;
     g_slow_armed = false;                      /* once a command */
     g_slow_count++;
-    slow_work(SLOW_GO_CYCLES);
+    slow_work(g_slow_cycles);
 }
 
 static void test_slow_write(void)
@@ -575,6 +579,34 @@ static void test_slow_write(void)
     expect_clean("slow write");
 }
 
+/* A long piece of device work and the CPU writing on meanwhile, more words
+ * than the queue has places: none lost, none out of turn, each answered. */
+static void test_writes_during_work(void)
+{
+    unsigned n, late = 0u;
+    uint16_t v = 0u;
+
+    printf("test_writes_during_work\n");
+    machine_reset();
+    g_poll_period = REAL_PASS;
+    CHECK(iox_write(01545u, 0020u), "device clear answered");
+    run_cycles(4u * REAL_PASS);
+    host_storage_info_hook = slow_go;
+    g_slow_cycles = 3600u;                     /* 24 us */
+    g_slow_armed = true;
+    CHECK(iox_write(01545u, 0004u), "the write that starts the long work");
+    for (n = 1u; n <= 12u; n++)
+        if (!iox_write(01541u, (uint16_t)(01000u + n)))
+            late++;
+    CHECK(!g_slow_armed, "the long work ran meanwhile");
+    CHECK_EQ(late, 0u, "every write answered inside 8 us");
+    CHECK(iox_read(01540u, &v), "the read after them answered");
+    CHECK_EQ(v, 01014u, "the last write is the one that stands");
+    host_storage_info_hook = NULL;
+    g_slow_cycles = SLOW_GO_CYCLES;
+    expect_clean("writes during work");
+}
+
 int main(void)
 {
     g_hal = nd_bus_pio_dma_hal();
@@ -586,6 +618,7 @@ int main(void)
     test_floppy_1560();
     test_devices_master_clear();
     test_slow_write();
+    test_writes_during_work();
 
     TD_DONE();
 }

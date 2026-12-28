@@ -398,8 +398,12 @@ void __not_in_flash_func(ndm_dbg_emit)(uint8_t msg_type, uint8_t dev_type, uint8
      * a plain SIO read, safe on either core. */
     if (get_core_num() != 0u)
     {
+        /* The bus interrupt and the bus task both come here: one at a time. */
+        const uint32_t was = save_and_disable_interrupts();
+
         if (!nd_spsc_try_add(&g_c1evt, &m))   /* core 1 PRODUCER; wait-free */
             g_dropped++;
+        restore_interrupts(was);
         return;
     }
 #endif

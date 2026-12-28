@@ -84,6 +84,11 @@ typedef struct nd_bus_slave_dev
      *  device is left pending on that level. Last in the struct so that
      *  existing five-member initialisers leave it NULL. */
     uint16_t (*int_bits)(void *ctx);
+
+    /** OPTIONAL (may be NULL = always): is there room for one more write()?
+     *  Asked by the PIO backend, whose writes come in an interrupt while the
+     *  bus task may be busy with the ones before. */
+    bool (*write_room)(void *ctx);
 } nd_bus_slave_dev;
 
 /** Raw bus inputs sampled this step (all active low; see convention above). */

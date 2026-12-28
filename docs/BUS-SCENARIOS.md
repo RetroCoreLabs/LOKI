@@ -20,6 +20,22 @@ Primary sources (read for this doc):
 - `src/hal/rp2350-card/nd_bus_pins.h` — the GPIO pin map + latch/driver front-end.
 - `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)` — the wire-protocol reference the C ports cite.
 
+**Who calls the handshake.** The polled backend (`nd_bus_gpio.c`) calls it from the bus loop. The PIO
+engine (`nd_bus_pio.c`) calls it from interrupts, one step each, and the bus task works on the devices
+in between; a read or an IDENT waits for the end of a piece of that work, a write does not. The steps
+and the C states: `docs/PIO-BUS-ENGINE.md`, "An IOX cycle to us" and "The interrupts".
+
+```mermaid
+flowchart TD
+    CAUSE["BIOXE, BINIDENT or BMCL fell<br/>address or data read<br/>answer or DMA cycle ended"] --> STEP["interrupt on core 1:<br/>one step of the C state machine"]
+    STEP --> ASK{"device needed?"}
+    ASK -->|"no"| QUEUE["queue the next PIO step"]
+    ASK -->|"write"| TAKE["word into the write queue"] --> QUEUE
+    ASK -->|"read or IDENT"| FREE{"bus task working<br/>on a device?"}
+    FREE -->|"no"| DO["queued writes first,<br/>then ask the device"] --> QUEUE
+    FREE -->|"yes"| WAIT["wait: the end of that work<br/>makes the same step again"] --> DO
+```
+
 ---
 
 ## 1. Signal legend / conventions
@@ -218,8 +234,8 @@ so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase
 
 Address LSB=1 → write. The write data is on BD at BIOXE; the device layer **takes the word** and
 we assert BDRY (accepted) immediately — no BINACK is involved (that is the read/ident path).
-**The device gets the word after the answer**, in the same pass of the bus loop
-(`nd_devices.c`: `write_take`, `write_finish`; changed 2026-12-28). The ND-100 waits 8 µs, and
+**The device gets the word after the answer**, when the bus task comes to it
+(`nd_devices.c`: `write_take`, `write_finish`; up to eight words can wait; changed 2026-12-28). The ND-100 waits 8 µs, and
 starting an SMD command is about 5 µs of work. **Nothing overtakes the waiting word**: a read, an
 IDENT, the interrupt state and the next write carry it out first, so a program that starts a
 command and then reads the status sees the command started. A master clear drops it. Source:
@@ -242,7 +258,7 @@ sequenceDiagram
     Note over SL: bioxe_fall + WRITE + claimed:<br/>data = ~bd & 0xFFFF<br/>dev->write(address, data)<br/>bdry_n = false (accepted)
     SL->>REG: write(address, data): the word waits here
     SL->>CPU: assert BDRY (accepted)
-    REG->>DEV: write(address, data), next piece of the same pass<br/>(or before a read, IDENT or the next write)
+    REG->>DEV: write(address, data), from the bus task<br/>(or before a read, IDENT or the next write)
     CPU->>SL: release BIOXE (bioxe_n rises)
     Note over SL: bioxe_rise: release BDRY/BDAP/BINPUT,<br/>bd_in_n = 0xFFFFFF, phase = IDLE
 ```

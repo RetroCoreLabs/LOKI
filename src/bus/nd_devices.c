@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "hardware/sync.h"      /* __dmb - the write queue */
 #include "pico/time.h"          /* time_us_64 - the hal tick counter */
 
 #include "nd_device.h"
@@ -654,40 +655,77 @@ void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
  * waits at most 8 us for the answer to a bus cycle. For a write the answer only
  * says that the word is taken, and what it starts may take long: about 5 us for
  * the write that starts an SMD command. So the bus side leaves the word here and
- * answers; the next nd_devices_tick_step() - the same pass of the bus loop -
+ * answers; a later nd_devices_tick_step() - the same pass of the bus loop -
  * hands it to the device.
  *
  * NOTHING MAY OVERTAKE IT: a read, an IDENT, the interrupt state and the next
  * write carry out the waiting write before anything else. A program that starts
- * a command and then reads the status must see the command started. One place is
- * enough for that reason: the word never waits longer than to the next cycle.
+ * a command and then reads the status must see the command started.
+ *
+ * Several places, because with the PIO engine the word comes in an interrupt
+ * (nds_write) while the bus task may still be busy with the one before. The
+ * interrupt only adds, the task takes out; the interrupt takes out too, but
+ * only when the task is not at work on the devices (nd_bus_pio_work_begin).
  *
  * Core 1 only, like everything here that a bus cycle reaches. */
+#define WRITE_PLACES 8u             /* a power of two */
+
 static struct
 {
-    nd_device *dev;                 /* NULL = nothing waits */
-    uint32_t   address;
-    uint16_t   data;
-} g_write;
+    struct
+    {
+        nd_device *dev;
+        uint32_t   address;
+        uint16_t   data;
+    } w[WRITE_PLACES];
+    volatile uint32_t in, out;      /* free-running; in == out: nothing waits */
+} g_writes;
 
-/* Carry out the waiting write. @return true if there was one. */
+/* Carry out the oldest waiting write. @return true if there was one. */
 static bool write_finish(void)
 {
-    nd_device *d = g_write.dev;
+    const uint32_t out = g_writes.out;
+    const unsigned n   = out % WRITE_PLACES;
+    nd_device *d;
+    uint32_t   address;
+    uint16_t   data;
 
-    if (d == NULL)
+    if (out == g_writes.in)
         return false;
-    g_write.dev = NULL;
-    d->vt->write(d, g_write.address, g_write.data);
+    __dmb();
+    d       = g_writes.w[n].dev;
+    address = g_writes.w[n].address;
+    data    = g_writes.w[n].data;
+    __dmb();
+    g_writes.out = out + 1u;        /* the place is free before the long work */
+    d->vt->write(d, address, data);
     return true;
+}
+
+/* All of them, in the order they came. */
+static void writes_finish(void)
+{
+    while (write_finish())
+        ;
+}
+
+static bool write_room(void)
+{
+    return g_writes.in - g_writes.out < WRITE_PLACES;
 }
 
 static void write_take(nd_device *d, uint32_t address, uint16_t data)
 {
-    (void)write_finish();           /* in the order they came */
-    g_write.address = address;
-    g_write.data    = data;
-    g_write.dev     = d;
+    unsigned n;
+
+    if (!write_room())              /* not from the interrupt: it asks first */
+        writes_finish();
+    n = g_writes.in % WRITE_PLACES;
+    g_writes.w[n].dev     = d;
+    g_writes.w[n].address = address;
+    g_writes.w[n].data    = data;
+    __dmb();                        /* the word before the count */
+    g_writes.in = g_writes.in + 1u;
 }
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
@@ -697,7 +735,7 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
     memset(r, 0, sizeof *r);
     if (c == NULL)
         return;
-    (void)write_finish();
+    writes_finish();
 
     for (i = 0; i < g_dev_count; i++)
     {
@@ -774,7 +812,7 @@ static uint16_t nds_read(void *ctx, uint32_t address)
 {
     int i;
     (void)ctx;
-    (void)write_finish();
+    writes_finish();
     for (i = 0; i < g_dev_count; i++)
         if (nd_device_claims(g_devs[i].dev, address))
             return g_devs[i].dev->vt->read(g_devs[i].dev, address);
@@ -797,7 +835,7 @@ static uint16_t nds_ident(void *ctx, uint16_t level)
 {
     int i;
     (void)ctx;
-    (void)write_finish();
+    writes_finish();
     for (i = 0; i < g_dev_count; i++)   /* first (nearest) answerer wins */
     {
         uint16_t code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
@@ -816,8 +854,14 @@ static uint16_t nds_int_bits(void *ctx)
     return nd_devices_int_bits();
 }
 
+static bool nds_write_room(void *ctx)
+{
+    (void)ctx;
+    return write_room();
+}
+
 static const nd_bus_slave_dev g_slave_dev = {
-    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits
+    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits, nds_write_room
 };
 
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)
@@ -953,7 +997,7 @@ void nd_devices_master_clear(void)
 {
     int i;
 
-    g_write.dev = NULL;             /* the device it was for is cleared below */
+    g_writes.out = g_writes.in;     /* the devices they were for are cleared below */
 
 #if NDM_ENABLE_FAT
     nd_mcl_abort_dma(&g_dma_engine);
@@ -981,7 +1025,7 @@ uint16_t nd_devices_int_bits(void)
     uint16_t bits = 0;
     int i;
 
-    (void)write_finish();           /* it may raise or drop an interrupt */
+    writes_finish();           /* it may raise or drop an interrupt */
     for (i = 0; i < g_dev_count; i++)
         bits |= g_devs[i].dev->interrupt_bits;
     return bits;
