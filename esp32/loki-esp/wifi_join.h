@@ -1,7 +1,8 @@
 /**************************************************************************
 ** LOKI ESP32 - joining the Wi-Fi network and staying joined              **
 **                                                                        **
-** Joins the stored network and tries again every 20 s while it is away.  **
+** Joins the stored network, and again when it is lost or was not there   **
+** (ndm_wifi_retry.h has the times and what the board's light shows).     **
 ** A new network (LOKI's `wifi join`, or WIFI on this console) is tried   **
 ** first and stored only once it has joined: a typing mistake never loses **
 ** the network that worked. The join, trial and retry rules are those of  **
@@ -19,11 +20,9 @@
 
 #include "settings.h"
 #include "ndm_esp_link.h"
+#include "ndm_wifi_retry.h"
 
-/* A WPA2 join can take 5..8 s, and starting again in the middle tears it
- * down (HDLCGW, bench 2026-11-08): long on purpose. */
-#define WIFI_RETRY_MS 20000u
-#define WIFI_TRY_MS   15000u     /* how long a new network gets to join */
+#define WIFI_TRY_MS   NDM_WR_JOIN_MS     /* how long a new network gets to join */
 #define WIFI_SCAN_MS  20000u     /* a scan that takes longer has failed */
 
 /** Start the radio side and let LOKI set it over the link. */

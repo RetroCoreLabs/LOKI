@@ -9,6 +9,7 @@
 
 #include "net.h"
 #include "wifi_join.h"
+#include "ftp.h"
 #include "libhdlc/byte_frame.h"
 
 /* A socket with what it read and what it still has to write. */
@@ -196,7 +197,7 @@ void net_status(char *buf, unsigned cap)
             sessions++;
     wifi_status(buf, cap);
     n = (unsigned)strlen(buf);
-    n += (unsigned)snprintf(buf + n, cap - n, "telnet sessions %u\r\n", sessions);
+    n += (unsigned)snprintf(buf + n, cap - n, "telnet sessions %u\r\nftp: %s\r\n", sessions, ftp_status());
     for (i = 0u; i < LOKI_HDLC_CHANNELS && n < cap; i++)
     {
         const ndm_hr_stats *st = &s_routes[i].stats;

@@ -82,7 +82,10 @@
 
 /* Timers */
 #define configUSE_TIMERS                        1
-#define configTIMER_TASK_PRIORITY               (configMAX_PRIORITIES - 1)
+/* One below the top: the bus task is alone at the top. With both on the same
+ * level the clock tick makes them take turns, and core 1 left the ND-100 bus for
+ * 9..17 us each time the timer task had something to do (measured 2026-12-28). */
+#define configTIMER_TASK_PRIORITY               (configMAX_PRIORITIES - 2)
 #define configTIMER_QUEUE_LENGTH                16
 #define configTIMER_TASK_STACK_DEPTH            1024
 

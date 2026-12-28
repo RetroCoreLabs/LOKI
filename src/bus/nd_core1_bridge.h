@@ -81,6 +81,10 @@ bool nd_core1_bridge_iolog_enabled(void);
  *  LED machine polls; the caller compares successive values for CHANGE. */
 uint32_t nd_core1_bridge_io_count(void);
 
+/** An emulated disc waits for the SD card right now (core 0: others that use
+ *  the card stand back). */
+bool nd_core1_bridge_storage_waiting(void);
+
 #ifdef __cplusplus
 }
 #endif

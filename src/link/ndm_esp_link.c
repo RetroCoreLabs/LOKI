@@ -34,6 +34,11 @@ void ndm_el_set_net(ndm_esp_link *l, ndm_net_srv *net)
     l->net = net;
 }
 
+void ndm_el_set_file(ndm_esp_link *l, ndm_file_cli *file)
+{
+    l->file = file;
+}
+
 bool ndm_el_fw_restart_ready(const ndm_esp_link *l)
 {
     /* tx_count: frames the RP2350 has not acknowledged yet */
@@ -73,6 +78,8 @@ static void fill(ndm_esp_link *l, ndm_link_payload *p)
         ndm_fw_rx_fill(l->fw, p);
     if (l->net != NULL)
         ndm_net_srv_fill(l->net, p);
+    if (l->file != NULL)                   /* last: it takes all the room that is left */
+        ndm_file_cli_fill(l->file, p);
 }
 
 bool ndm_el_wants_exchange(ndm_esp_link *l)
@@ -114,6 +121,8 @@ static void peer_reset(ndm_esp_link *l)
         ndm_fw_rx_peer_reset(l->fw);
     if (l->net != NULL)
         ndm_net_srv_peer_reset(l->net);
+    if (l->file != NULL)
+        ndm_file_cli_peer_reset(l->file);
 }
 
 static void dispatch(ndm_esp_link *l, const ndm_link_msg *m)
@@ -161,6 +170,8 @@ static void dispatch(ndm_esp_link *l, const ndm_link_msg *m)
     if (l->fw != NULL && ndm_fw_rx_handle(l->fw, m))
         return;
     if (l->net != NULL && ndm_net_srv_handle(l->net, m))
+        return;
+    if (l->file != NULL && ndm_file_cli_handle(l->file, m))
         return;
     l->unknown_msgs++;
 }

@@ -16,7 +16,7 @@
 **      diskette (host_storage_stub.c)                                    **
 **                                                                       **
 ** Each bus-loop pass is the firmware's (nd_busloop.c): poll the driver   **
-** with the registry, nd_devices_tick(), hand every level to the driver.  **
+** with the registry, one tick step, hand every level to the driver.      **
 **                                                                       **
 ** Scripts:                                                              **
 **   1. every IOX port of every registered device: read the even ones,   **
@@ -67,7 +67,7 @@ static void firmware_pass(void)
         return;
     }
 
-    nd_devices_tick();
+    (void)nd_devices_tick_step();       /* one piece, as nd_busloop.c */
     bits = nd_devices_int_bits();
     for (level = 10u; level <= 13u; level++)
         nd_bus_pio_set_int(level, ((bits >> level) & 1u) != 0u);

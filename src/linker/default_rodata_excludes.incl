@@ -1,0 +1,6 @@
+/* Constants that stay OUT of flash: see default_text_excludes.incl. */
+*(EXCLUDE_FILE(*libgcc.a: *libc.a: *lib*_a-mem*.o *libm.a:
+               *libnddevicecore.a:
+               *libndmodule_core.a:nd_*.c.obj
+               *libndmodule_core.a:ndm_media.c.obj
+               *hardware_timer/timer.c.obj) .rodata*)

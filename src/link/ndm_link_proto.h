@@ -89,16 +89,16 @@ typedef enum
     NDM_LINK_MSG_HDLC_CREDIT      = 0x52,
     NDM_LINK_MSG_HDLC_CONFIG      = 0x53,
     NDM_LINK_MSG_HDLC_RESULT      = 0x5F,
-    NDM_LINK_MSG_FILE_LIST        = 0x70,
-    NDM_LINK_MSG_FILE_ENTRY       = 0x71,
-    NDM_LINK_MSG_FILE_OPEN        = 0x72,
-    NDM_LINK_MSG_FILE_HANDLE      = 0x73,
-    NDM_LINK_MSG_FILE_READ        = 0x74,
-    NDM_LINK_MSG_FILE_DATA        = 0x75,
-    NDM_LINK_MSG_FILE_WRITE       = 0x76,
-    NDM_LINK_MSG_FILE_CLOSE       = 0x77,
-    NDM_LINK_MSG_FILE_DELETE      = 0x78,
-    NDM_LINK_MSG_FILE_RENAME      = 0x79,
+    /* 0x70-0x7F: files on LOKI's SD card (ndm_file.h) */
+    NDM_LINK_MSG_FILE_OPEN        = 0x70,
+    NDM_LINK_MSG_FILE_OPENED      = 0x71,
+    NDM_LINK_MSG_FILE_DATA        = 0x72,
+    NDM_LINK_MSG_FILE_ROOM        = 0x73,
+    NDM_LINK_MSG_FILE_CLOSE       = 0x74,
+    NDM_LINK_MSG_FILE_STAT        = 0x75,
+    NDM_LINK_MSG_FILE_DELETE      = 0x76,
+    NDM_LINK_MSG_FILE_RENAME      = 0x77,
+    NDM_LINK_MSG_FILE_MKDIR       = 0x78,
     NDM_LINK_MSG_FILE_RESULT      = 0x7F,
     /* 0x90-0x9F: new firmware for the ESP32 (ndm_fw_update.h) */
     NDM_LINK_MSG_FW_BEGIN         = 0x90,
@@ -132,7 +132,10 @@ typedef enum
     NDM_LINK_ERR_FAILED       = 4,
     NDM_LINK_ERR_IN_USE       = 5,   /* line taken, or image attached and active */
     NDM_LINK_ERR_NOT_FOUND    = 6,
-    NDM_LINK_ERR_READ_ONLY    = 7
+    NDM_LINK_ERR_READ_ONLY    = 7,
+    NDM_LINK_ERR_FULL         = 8,   /* no room left on the card */
+    NDM_LINK_ERR_EXISTS       = 9,
+    NDM_LINK_ERR_NO_CARD      = 10
 } ndm_link_err_code;
 
 #define NDM_LINK_ROLE_RP2350       1u

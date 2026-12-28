@@ -327,10 +327,12 @@ uncommitted work in it); not run on hardware.
 1. **Not run on hardware.** A simulation proves the programs and the driver against these models
    only. The firmware part compiles; no pin has been driven by it. The order of the first tests
    (module alone, Tang rig, board on the bench, a real machine) and what each needs first is in
-   `docs/TESTING.md (was 07-testing.md)` §7.8. No console command prints the driver's counters or the
-   longest bus-loop pass yet; the first step needs one.
-2. **The length of a bus-loop pass is not known.** It must be under about 2 µs (see above). First
-   thing to read on the board: `nd_busloop_pass_max_us()`.
+   `docs/TESTING.md (was 07-testing.md)` §7.8. The console command `buspass` prints the
+   passes; none prints the driver's counters yet, and the first step needs one.
+2. **The length of a bus-loop pass with the real pins is not known.** It must be under about 2 µs (see
+   above). Without them it is 1.9 µs on average, and up to 63 µs at the end of a disc read, which
+   must be fixed first (`docs/TESTING.md`, search "A pass of the bus loop"). First thing to
+   read on the board: `buspass`, `nd_busloop_pass_max_us()`.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot

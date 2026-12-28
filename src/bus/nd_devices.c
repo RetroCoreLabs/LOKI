@@ -107,6 +107,10 @@ static int       g_dev_count = 0;
 static volatile uint32_t g_dev_stage = 0;
 #define DEV_STAGE(n) (g_dev_stage = (uint32_t)(n))
 
+/* Where the round is: 0..g_dev_count-1 = tick that device, then the STEP_*
+ * pieces (nd_devices_tick_step). Core 1 only. */
+static int g_step = 0;
+
 uint32_t nd_devices_tick_stage(void)
 {
     return g_dev_stage;
@@ -315,10 +319,8 @@ static void guard_capture(void)
  *   3000   = g_dma_engine.hal changed
  *   4000   = a sentinel word changed
  * Latches the first failure (expect/got/idx) so it survives the hang. */
-uint32_t nd_devices_check_integrity(void)
+static uint32_t guard_check_common(void)
 {
-    int i;
-
     if (g_guard_code != 0)
         return g_guard_code;                /* already tripped - keep the first */
 
@@ -329,27 +331,6 @@ uint32_t nd_devices_check_integrity(void)
         g_guard_got    = g_guard_lo;
         return g_guard_code;
     }
-
-    for (i = 0; i < g_dev_count; i++)
-    {
-        if ((void *)g_devs[i].dev != g_expect_dev[i])
-        {
-            g_guard_code   = 1000u + (uint32_t)i;
-            g_guard_expect = (uint32_t)(uintptr_t)g_expect_dev[i];
-            g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev;
-            g_guard_idx    = i;
-            return g_guard_code;            /* dev ptr bad - do NOT deref it */
-        }
-        if ((const void *)g_devs[i].dev->vt != g_expect_vt[i])
-        {
-            g_guard_code   = 2000u + (uint32_t)i;
-            g_guard_expect = (uint32_t)(uintptr_t)g_expect_vt[i];
-            g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev->vt;
-            g_guard_idx    = i;
-            return g_guard_code;
-        }
-    }
-
 #if NDM_ENABLE_FAT
     if ((const void *)g_dma_engine.hal != g_expect_dma_hal)
     {
@@ -360,6 +341,48 @@ uint32_t nd_devices_check_integrity(void)
     }
 #endif
     return 0;
+}
+
+static uint32_t guard_check_dev(int i)
+{
+    if ((void *)g_devs[i].dev != g_expect_dev[i])
+    {
+        g_guard_code   = 1000u + (uint32_t)i;
+        g_guard_expect = (uint32_t)(uintptr_t)g_expect_dev[i];
+        g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev;
+        g_guard_idx    = i;
+        return g_guard_code;                /* dev ptr bad - do NOT deref it */
+    }
+    if ((const void *)g_devs[i].dev->vt != g_expect_vt[i])
+    {
+        g_guard_code   = 2000u + (uint32_t)i;
+        g_guard_expect = (uint32_t)(uintptr_t)g_expect_vt[i];
+        g_guard_got    = (uint32_t)(uintptr_t)g_devs[i].dev->vt;
+        g_guard_idx    = i;
+        return g_guard_code;
+    }
+    return 0;
+}
+
+uint32_t nd_devices_check_integrity(void)
+{
+    uint32_t code = guard_check_common();
+    int      i;
+
+    for (i = 0; i < g_dev_count && code == 0; i++)
+        code = guard_check_dev(i);
+    return code;
+}
+
+/* The device the next nd_devices_tick_step() calls, so every device is checked
+ * right before its tick and all of them once a round. */
+uint32_t nd_devices_check_integrity_step(void)
+{
+    uint32_t code = guard_check_common();
+
+    if (code == 0 && g_step < g_dev_count)
+        code = guard_check_dev(g_step);
+    return code;
 }
 
 void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, int *idx)
@@ -758,71 +781,111 @@ const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)
     return &g_slave_dev;
 }
 
-void nd_devices_tick(void)
+/* The pieces of a round after the devices, counted from g_dev_count. */
+enum
+{
+    STEP_PAPER = 0,                             /* line-printer byte backend    */
+    STEP_TERM,                                  /* one terminal's rx/tx byte op */
+    STEP_FLOPPY = STEP_TERM + NDM_TERM_LINES,
+                                                /* one controller's storage     */
+    STEP_SMD = STEP_FLOPPY + NDM_FLOPPY_MAX,
+    STEP_COUNT = STEP_SMD + NDM_SMD_MAX
+};
+
+#if NDM_ENABLE_FAT
+static void dma_step(void)
+{
+    if (nd_dma_engine_idle(&g_dma_engine))
+        return;
+    /* After a master clear core 0 may still be working on an abandoned
+     * storage op, in or out of a device's block buffer. No DMA word moves
+     * until it has let go: a new command's DMA would fill that same buffer
+     * (nd_devices_master_clear). Usually one SD access, a few ms. */
+    if (!nd_core1_bridge_storage_settled())
+        return;
+    DEV_STAGE(1300);
+    /* ONE step per pass of the bus loop. On the real pins a DMA word is a bus
+     * cycle, and its result only comes in with the backend's poll - once per
+     * pass, not in here: draining the engine in a loop would spin on a word that
+     * cannot complete, and keep the bus (IOX answers included) waiting.
+     * With the memory in SRAM (nd_ndmem) a word is done at once, but a loop over
+     * a whole sector still kept the bus waiting: 311 us for 256 words, measured
+     * on the rev1 board 2026-12-28. The ND-100 waits 8. */
+    nd_dma_engine_tick(&g_dma_engine);
+}
+#endif
+
+/* ONE piece of the round, so that the bus loop looks at the bus after every
+ * piece. The ND-100 waits 8 us for an answer, and that takes two or three looks:
+ * with the whole round between two looks (13 us measured on the rev1 board,
+ * 2026-12-28) no answer could be in time. */
+bool nd_devices_tick_step(void)
 {
     int i;
 
-    for (i = 0; i < g_dev_count; i++)
+#if NDM_ENABLE_FAT
+    /* Every pass, not once a round: a word a round would be slow. */
+    dma_step();
+#endif
+    if (g_step < g_dev_count)
     {
-        nd_device *d = g_devs[i].dev;
+        nd_device *d = g_devs[g_step].dev;
         /* Task #4 fine markers: 1000+i is set BEFORE the lib tick call, 1050+i
          * right AFTER it returns. If the heartbeat freezes with g_dev_stage
          * showing 1000+i, core 1 is stuck INSIDE device i's tick(); if it shows
          * 1050+i it already returned and the stall is later (next device or the
          * backend drains below). This splits the coarse "stage 30" hang into the
          * exact call. */
-        DEV_STAGE(1000 + i);
+        DEV_STAGE(1000 + g_step);
         (void)d->vt->tick(d);          /* returns int bits; submits any TX */
-        DEV_STAGE(1050 + i);
+        DEV_STAGE(1050 + g_step);
+        g_step++;
+        return false;
     }
-    DEV_STAGE(1100);
-    nd_char_queue_tick(&g_paper_q);    /* advance the line-printer byte backend */
-    DEV_STAGE(1200);
-    for (i = 0; i < NDM_TERM_LINES; i++)
-        if (g_term_tw[i] >= 0)
-            nd_char_queue_tick(&g_term_q[i]);   /* advance each terminal's rx/tx byte op */
 
+    i = g_step - g_dev_count;
+    if (i == STEP_PAPER)
+    {
+        DEV_STAGE(1100);
+        nd_char_queue_tick(&g_paper_q);
+    }
+    else if (i < STEP_FLOPPY)
+    {
+        DEV_STAGE(1200);
+        if (g_term_tw[i - STEP_TERM] >= 0)
+            nd_char_queue_tick(&g_term_q[i - STEP_TERM]);
+    }
 #if NDM_ENABLE_FAT
-    /* After a master clear core 0 may still be working on an abandoned
-     * storage op, in or out of a device's block buffer. No DMA word moves
-     * until it has let go: a new command's DMA would fill that same buffer
-     * (nd_devices_master_clear). Usually one SD access, a few ms. */
-    if (!nd_core1_bridge_storage_settled())
-    {
-        DEV_STAGE(1999);
-        return;
-    }
-
-    /* DMA is SRAM (nd_ndmem) and completes same-tick, so drain it fully this
-     * pass. STORAGE is now ASYNC across cores (the bridge marshals to core 0),
-     * so it does NOT complete same-tick - advance it ONE step and let the tight
-     * core-1 loop finish the transfer over subsequent passes. The floppy phase
+    /* STORAGE is ASYNC across cores (the bridge marshals to core 0), so it does
+     * NOT complete same-tick - advance it ONE step a round. The floppy phase
      * machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK) chains via
-     * completion callbacks either way. */
-#if NDM_DMA_VIA_PINS
-    /* On the real pins a DMA word is a bus cycle, and its result only comes
-     * in with the backend's poll - once per pass of the bus loop, not in here. So
-     * advance the engine ONE step per pass. Draining it in a loop would spin
-     * 4096 times on a word that cannot complete until the next poll, and
-     * keep the bus (IOX answers included) waiting all that time. */
-    DEV_STAGE(1300);
-    if (!nd_dma_engine_idle(&g_dma_engine))
-        nd_dma_engine_tick(&g_dma_engine);
-#else
+     * completion callbacks. Held like the DMA after a master clear. */
+    else if (nd_core1_bridge_storage_settled())
     {
-        int guard = 0;
-        DEV_STAGE(1300);
-        while (!nd_dma_engine_idle(&g_dma_engine) && ++guard < 4096)
-            nd_dma_engine_tick(&g_dma_engine);
+        DEV_STAGE(1400);
+        if (i < STEP_SMD)
+        {
+            if (i - STEP_FLOPPY < g_floppy_n)
+                nd_storage_queue_tick(&g_floppy_q[i - STEP_FLOPPY]);
+        }
+        else if (i - STEP_SMD < g_smd_n)
+            nd_storage_queue_tick(&g_smd_q[i - STEP_SMD]);
     }
 #endif
-    DEV_STAGE(1400);
-    for (i = 0; i < g_floppy_n; i++)      /* advance each controller's storage */
-        nd_storage_queue_tick(&g_floppy_q[i]);
-    for (i = 0; i < g_smd_n; i++)
-        nd_storage_queue_tick(&g_smd_q[i]);
-#endif
+    if (i + 1 < STEP_COUNT)
+    {
+        g_step++;
+        return false;
+    }
+    g_step = 0;
     DEV_STAGE(1999);
+    return true;
+}
+
+void nd_devices_tick(void)
+{
+    while (!nd_devices_tick_step())
+        ;
 }
 
 /* BMCL~: see nd_master_clear.h. The bus backend has already taken

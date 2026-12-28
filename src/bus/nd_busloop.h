@@ -37,6 +37,10 @@ uint32_t nd_busloop_core1_stage(void);
  *  in two to three passes: a pass has to stay under about 2 us. */
 uint32_t nd_busloop_pass_max_us(void);
 
+/** Print how long the passes were since the last call, and start afresh
+ *  (console `buspass`; core 0). */
+void nd_busloop_pass_print(void);
+
 /** Loop stage at which the corruption guard first tripped (0 = never). */
 uint32_t nd_busloop_guard_trip_stage(void);
 

@@ -249,21 +249,27 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
 | 0x53 | `HDLC_CONFIG` | RP → ESP | u8 channel, u8 route, u16 TCP port, host name or address (client route) → `HDLC_RESULT`. Stored by the ESP |
 | 0x5F | `HDLC_RESULT` | ESP → RP | u8 status |
 
-### 6.5 Files on LOKI's SD card (§9)
+### 6.5 Files on LOKI's SD card (§9) - implemented, host-tested, run on the rev1 board
+
+One operation at a time. A file, or a folder's list, is a stream of `FILE_DATA`; the receiving end says
+with `FILE_ROOM` how far the sender may go. Every message carries the TAG of its operation; one with
+another TAG is old and dropped.
 
 | Type | Name | Dir | Data |
 |---|---|---|---|
-| 0x70 | `FILE_LIST` | ESP → RP | path → `FILE_ENTRY`s, then `FILE_RESULT` |
-| 0x71 | `FILE_ENTRY` | RP → ESP | u8 flags (bit 0 folder, 1 read-only, 2 attached as a unit, 3 active), u32 size, u32 Unix time, name |
-| 0x72 | `FILE_OPEN` | ESP → RP | u8 mode (1 read, 2 write new / replace), path → `FILE_HANDLE` or `FILE_RESULT` with an error |
-| 0x73 | `FILE_HANDLE` | RP → ESP | u8 handle, u32 size |
-| 0x74 | `FILE_READ` | ESP → RP | u8 handle, u32 offset, u16 length (≤ 487) → `FILE_DATA` |
-| 0x75 | `FILE_DATA` | RP → ESP | u8 handle, u32 offset, bytes (none = end of file) |
-| 0x76 | `FILE_WRITE` | ESP → RP | u8 handle, u32 offset, bytes → `FILE_RESULT` |
-| 0x77 | `FILE_CLOSE` | ESP → RP | u8 handle → `FILE_RESULT` |
-| 0x78 | `FILE_DELETE` | ESP → RP | path → `FILE_RESULT` |
-| 0x79 | `FILE_RENAME` | ESP → RP | u8 length of the old path, old path, new path → `FILE_RESULT` |
-| 0x7F | `FILE_RESULT` | RP → ESP | u8 status, u8 count |
+| 0x70 | `FILE_OPEN` | ESP → RP | u8 mode (1 read, 2 write, 3 list a folder), u32 start position (reading only), path → `FILE_OPENED`, or `FILE_RESULT` with an error |
+| 0x71 | `FILE_OPENED` | RP → ESP | u8 flags (bit 0 folder, 1 read-only, 2 attached as a unit), u32 size (0xFFFFFFFF = 4 GB or more), u32 time as on the card (FAT date << 16, time) |
+| 0x72 | `FILE_DATA` | both | u32 position in the stream, bytes. In a list, per entry: flags, size and time as above, u8 length of the name, name |
+| 0x73 | `FILE_ROOM` | both | u32 position up to which the sender may go |
+| 0x74 | `FILE_CLOSE` | ESP → RP | u8: 1 = all of it was sent, keep the file; 0 = stop, throw a half written file away → `FILE_RESULT` |
+| 0x75 | `FILE_STAT` | ESP → RP | path → `FILE_OPENED`, or `FILE_RESULT` with an error |
+| 0x76 | `FILE_DELETE` | ESP → RP | path (a file or an empty folder) → `FILE_RESULT` |
+| 0x77 | `FILE_RENAME` | ESP → RP | u8 length of the old path, old path, new path → `FILE_RESULT` |
+| 0x78 | `FILE_MKDIR` | ESP → RP | path → `FILE_RESULT` |
+| 0x7F | `FILE_RESULT` | RP → ESP | u8 status: 0, or an error code of `ERROR` (8 card full, 9 there already, 10 no card) |
+
+Code: `src/link/ndm_file.c` (both ends; host test `host_ftp`), `src/link/ndm_file_fat.c` (the card; host
+test `host_file_fat`, on the real FatFs with a card in memory).
 
 ### 6.6 Block devices (design, not implemented)
 
@@ -326,11 +332,15 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
 | 0xA4 | `NET_JOIN` | RP → ESP | u8 length of the name, name, password → `NET_RESULT` |
 | 0xA5 | `NET_FORGET` | RP → ESP | – → `NET_RESULT` |
 | 0xA6 | `NET_PING` | RP → ESP | name or IPv4 address, 1–63 characters → 4 × `NET_PONG`, then `NET_RESULT` |
-| 0xA7 | `NET_PONG` | ESP → RP | u8 answered (1) or not (0), u16 milliseconds (high byte first), 4 bytes address pinged; sent as each ping ends |
+| 0xA7 | `NET_PONG` | ESP → RP | u8 answered (1) or not (0), u16 milliseconds, 4 bytes address pinged; sent as each ping ends |
 | 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined, 7 no address for that name; u8 reason (ESP-IDF code) |
 
 - A new network is **tried first (15 s) and stored only once it has joined**; otherwise the stored one is
-  kept and joined again. While the network is away the ESP tries again every 20 s.
+  kept and joined again. A network that is lost is joined again at once; a join gets 15 s, and after a
+  failed one the ESP tries again a minute later.
+- The light on the ESP board: on = on the network, or no network stored and LOKI and the ESP talk;
+  slow blink = joining; fast blink = could not join; off = no network stored and LOKI not heard.
+  Rules in `src/net/ndm_wifi_retry.c`, host test `host_wifi_retry`.
 - The password goes one way. No message returns it, and LOKI's console neither shows nor keeps it. The
   ESP keeps it in its NVS, not encrypted.
 - Console: `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget`;
@@ -384,34 +394,40 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 - Master clear resets the emulated controller; LAPB (in SINTRAN and at the far end) re-establishes
   the link by itself. The TCP connection stays.
 
-## 9. FTP to the SD card (a later step)
+## 9. FTP to the SD card - implemented, host-tested, run on the rev1 board
 
-Wanted (Ronny, 2026-12-28), not built yet: copying disc images over Wi-Fi without opening the case.
-One FTP user at a time, port 21, passive data port 2121, the same users as telnet. No SINTRAN files (no COSMOS).
+For copying disc images over Wi-Fi without opening the case. One FTP user at a time, port 21, data port
+2121, **admin users only** (the same users as telnet, and like its `CONSOLE`): the card holds the
+configuration too. A user who must still change the first password does that by telnet first. **The
+password and the files travel unencrypted**; use it on a network you trust.
 
-```
-/floppy/...      LOKI's SD card through FILE_* (images and loki.cfg)
-/smd/...
-```
+- In the FTP program: passive mode, and one connection at a time (FileZilla: Site Manager, Transfer
+  Settings, "Limit number of simultaneous connections" = 1). `curl` works as it is.
+- Can do: list, get (also continue a broken one), put, delete, rename, make and remove folders.
+  Cannot: continue a broken put, active mode.
+- **The ND-100 comes first.** Core 1, which answers the bus, takes no part. On core 0 the card is used
+  by a task of the lowest priority, 4 KB at a time, and before each piece it waits until the emulated
+  discs have been quiet for 20 ms (with discs that are never quiet: one piece every 0.5 s).
+- **An image attached to an emulated drive** cannot be written, replaced, renamed or deleted, nor can
+  the folder it is in, and it cannot be read either when the ND may write to it: eject it first. This
+  goes by where the card keeps the file, not by its name: a file also has a short name
+  (`LONGNA~1.IMG`). The same goes for `/log.txt` while the log runs.
+- An upload goes to `<name>.part` and takes the name when all of it is there; until then the old file
+  stays. LOKI losing its power halfway leaves the `.part` file.
+- Dates: LOKI's card code has no clock, so files LOKI writes are dated 1 June 2025.
+- Code: `src/net/ndm_ftp.c` (host test `host_ftp`: login, commands, transfers with damaged frames,
+  restarts, stalled and vanished programs), `esp32/loki-esp/ftp.cpp` (the sockets).
+- Run on the first rev1 board, 2026-12-28, with `curl`: files of 0 bytes, 1 byte and 3 MB came back the
+  same; about 200 KB/s up and 190 KB/s down; ten ways to harm an attached image were refused; 200 floppy
+  reads through the emulated controller during copies were all right. The bus loop's longest pass
+  was the same with and without copying (2.8 µs; no real bus pins in that build).
 
-- The SD card side uses the `FILE_*` group; the RP2350 owns the SD card (FatFs on core 0). File access
-  runs through the same core-0 service that does the emulated disks' SD I/O, so FatFs is never
-  entered twice at once.
-- **Safety rule, enforced by the RP2350:** a file attached as an emulated unit
-  (`ndm_media_attached()`) cannot be opened for writing, replaced, renamed or deleted (status 5,
-  "in use"): eject it first (`MEDIA_EJECT`). Reading an attached image is refused while the unit is
-  active and writable (`ndm_media_active()`), because the copy could be torn.
-- **What to reuse** from the HDLCGW repository: `src/XMSGGW/ftp_server.cpp` (plain FTP, passive and
-  active, reading and storing, but its files are on SINTRAN machines and an incoming file is held
-  whole in PSRAM: here the file side must become `FILE_*`, passed on piece by piece, because a disc
-  image does not fit), `src/common/update.cpp` + `update_http.cpp` (release list and download from GitHub over HTTPS) and
-  `src/common/wifi_station.cpp` (join, scan, set-up).
-- **Encrypted transfer** comes after plain FTP works. Neither SFTP nor FTPS exists in HDLCGW. SFTP
-  runs on the SSH server whose size is measured in §11, which also gives an encrypted terminal; to check first: whether
-  LibSSH-ESP32 has the server side of SFTP, and the RAM one session needs. FTPS needs TLS and a
-  certificate of our own, which clients will warn about.
-- Speed: one `FILE_DATA` per frame, several reads outstanding (tags): up to about 1 MB/s at 10 MHz
-  before SD and Wi-Fi limits. A floppy image takes seconds, a large SMD image minutes.
+Not built: **encrypted transfer.** SFTP runs on the SSH server whose size is measured in §11, which also
+gives an encrypted terminal; to check first: whether LibSSH-ESP32 has the server side of SFTP, and the
+RAM one session needs. FTPS needs TLS and a certificate of our own, which clients will warn about.
+
+For updates from GitHub (§12): `src/common/update.cpp` + `update_http.cpp` in the HDLCGW repository have
+the release list and the download over HTTPS.
 
 ## 10. Start-up and reset
 
@@ -502,7 +518,7 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
 1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
-4. `FILE_*` and FTP to the SD card, with the in-use rule (§9).
+4. `FILE_*` and FTP to the SD card, with the in-use rule (§9): done.
 5. Remote update from GitHub releases, only when asked (Ronny, 2026-12-28): one console command checks,
    another installs, and LOKI never contacts GitHub by itself. The ESP downloads the release files
    over Wi-Fi (HTTPS) and writes them to LOKI's SD card with `FILE_*`; LOKI checks them, then updates the

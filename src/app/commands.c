@@ -78,6 +78,7 @@ static uint32_t sram_heap_free(void)
 /* Forward decl: defined after handle_reset, referenced in the ROOT table. */
 static void handle_connect(const char *args);
 static void handle_guard(const char *args);
+static void handle_buspass(const char *args);
 #endif
 
 /* Forward decl: defined near the bottom, referenced in the ROOT table. */
@@ -111,6 +112,7 @@ static const command ROOT_COMMANDS[] = {
 #endif
 #if NDM_ENABLE_BUSSIM
     { "connect","attach console to a terminal line: connect <n>", handle_connect, true },
+    { "buspass", "how long the bus loop's passes were since last asked", handle_buspass, true },
     { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard, true },
 #endif
     { "config", "devices, thumbwheels, memory, images: config help", handle_config },
@@ -416,6 +418,13 @@ static void handle_led(const char *args)
  * (nd_watchpoint.c) we no longer need the guard as a crutch: `guard off` restores
  * fast timing so the race reappears and the watchpoint latches the culprit PC.
  * Bare `guard` shows the current state. */
+static void handle_buspass(const char *args)
+{
+    (void)args;
+    printf("\r\n");
+    nd_busloop_pass_print();
+}
+
 static void handle_guard(const char *args)
 {
     if (args != NULL && strcasecmp(args, "off") == 0)

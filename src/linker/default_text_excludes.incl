@@ -1,0 +1,14 @@
+/* Code that stays OUT of flash. Replaces pico-sdk 2.3.0's file of the same name
+ * (first four patterns: unchanged); the SDK puts whatever is left out here into
+ * .data, so the boot copies it to SRAM.
+ *
+ * Added: everything the bus task on core 1 runs. Flash is read through a 16 KB
+ * cache that both cores share. Work on core 0 (SD card, link, file copying)
+ * pushes the bus code out of it, and fetching it again made single passes of
+ * the bus loop 85..300 us long (measured on the rev1 board, 2026-12-28); the
+ * ND-100 waits 8 us. The constants: default_rodata_excludes.incl, same list. */
+*(EXCLUDE_FILE(*libgcc.a: *libc.a: *lib*_a-mem*.o *libm.a:
+               *libnddevicecore.a:
+               *libndmodule_core.a:nd_*.c.obj
+               *libndmodule_core.a:ndm_media.c.obj
+               *hardware_timer/timer.c.obj) .text*)

@@ -29,7 +29,11 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include <stdio.h>
+
 #include "pico/stdlib.h"          /* tight_loop_contents() */
+#include "hardware/clocks.h"
+#include "hardware/structs/m33.h" /* this core's clock counter */
 
 #include "nd_bus_transport.h"
 #include "nd_bus_virtual.h"
@@ -78,9 +82,9 @@
  * and FreeRTOS overflow-checks it. High priority so it OWNS core 1 (nothing
  * else is pinned there); it never blocks, so it is never descheduled. */
 #define ND_BUSTASK_STACK  4096
-/* Highest priority (== the timer task). Being top-priority AND pinned to core 1
- * means the SMP scheduler runs any other top task (e.g. the timer service) on
- * core 0 instead of preempting the bus loop - so core 1 stays exclusively ours. */
+/* Highest priority, and NO other task may have it: a second task on the same
+ * level gets its turn on core 1 at the next clock tick (time slicing), even one
+ * that could run on core 0. The timer task was such a one until 2026-12-28. */
 #define ND_BUSTASK_PRIO   (configMAX_PRIORITIES - 1)
 
 /* Core-0 service task: drains the bridge (SD I/O + char printf). Stack must
@@ -114,12 +118,15 @@ static volatile uint32_t g_core1_stage = 0;
 #define C1_STAGE(n) (g_core1_stage = (uint32_t)(n))
 
 /* Corruption guard: which loop stage FIRST saw the invariants broken (0 = none).
- * 10=loop start, 25=after inject drain, 35=after nd_devices_tick. A trip at 10
- * means the corruption was already present when the iteration began (written in
- * a prior iteration or by core 0); at 35 means it happened inside the tick. */
+ * 10 = loop start: written during the pass before (a device's tick or, on the
+ * real pins, a bus cycle) or by core 0. 25 = right after an injected cycle: that
+ * cycle did it. There is no check after the tick any more (it was 35): a pass
+ * now does one small piece, so the next loop start comes right behind it and
+ * looks at the same words. */
 static volatile uint32_t g_guard_trip_stage = 0;
 
-/* Runtime toggle (default ON). The per-iteration nd_devices_check_integrity()
+/* Runtime toggle (default ON). The per-iteration integrity check (since
+ * 2026-12-28 the shared parts and the next device; all devices once a round)
  * call below is what historically MASKED the task-#4 race: its slowdown made the
  * corruption not manifest as a hang. With the DWT write-watchpoint now doing
  * the real detection (nd_watchpoint.c), turn this OFF ("guard off") to restore
@@ -136,7 +143,7 @@ static volatile int g_guard_enabled = 1;
 
 #define GUARD_AT(s) do { \
         if (g_guard_enabled && g_guard_trip_stage == 0 && \
-            nd_devices_check_integrity() != 0) \
+            nd_devices_check_integrity_step() != 0) \
             g_guard_trip_stage = (uint32_t)(s); \
     } while (0)
 
@@ -182,6 +189,60 @@ uint32_t nd_busloop_pass_max_us(void)
     return g_pass_max_us;
 }
 
+/* The same in processor clocks, in every build (also without real pins), with
+ * how many passes were too long: shows whether work on core 0 (SD card, link,
+ * file copying) slows the bus loop through the flash cache or the memories they
+ * share. Core 1 writes; core 0 asks for a fresh start with g_pass_restart. */
+#define PASS_HIST 5u
+static volatile uint32_t g_pass_max_clk;
+static volatile uint32_t g_pass_count;
+static volatile uint32_t g_pass_in[PASS_HIST + 1u];  /* up to 1, 2, 4, 8, 16 us, longer */
+static volatile bool     g_pass_restart = true;
+
+/* Core 1, once per pass. DWT->CYCCNT is this core's own clock counter. */
+static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
+{
+    uint32_t now = m33_hw->dwt_cyccnt;
+    uint32_t d   = now - *last;
+    uint32_t i;
+
+    *last = now;
+    if (g_pass_restart)
+    {
+        g_pass_max_clk = 0u;
+        g_pass_count   = 0u;
+        for (i = 0u; i <= PASS_HIST; i++)
+            g_pass_in[i] = 0u;
+        g_pass_restart = false;
+        return;                                     /* this pass is half measured */
+    }
+    g_pass_count++;
+    if (d > g_pass_max_clk)
+        g_pass_max_clk = d;
+    for (i = 0u; i < PASS_HIST && d > (clk_per_us << i); i++)
+        ;
+    g_pass_in[i]++;                                 /* one count: this is on core 1's time */
+}
+
+void nd_busloop_pass_print(void)
+{
+    uint32_t mhz = clock_get_hz(clk_sys) / 1000000u;
+    uint32_t max = g_pass_max_clk;
+    uint32_t over[PASS_HIST], sum = 0u, i;
+
+    for (i = PASS_HIST; i-- > 0u;)
+    {
+        sum += g_pass_in[i + 1u];
+        over[i] = sum;
+    }
+
+    printf("BUS PASS  %lu passes, longest %lu.%02lu us   over 1 us: %lu, 2: %lu, 4: %lu, 8: %lu, 16: %lu\r\n",
+           (unsigned long)g_pass_count, (unsigned long)(max / mhz), (unsigned long)((max % mhz) * 100u / mhz),
+           (unsigned long)over[0], (unsigned long)over[1], (unsigned long)over[2],
+           (unsigned long)over[3], (unsigned long)over[4]);
+    g_pass_restart = true;
+}
+
 /* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
 static void busloop_task(void *pv)
 {
@@ -194,6 +255,7 @@ static void busloop_task(void *pv)
     const nd_bus_transport *t = nd_bus_virtual_get();
 #endif
     uint16_t prev_bits = 0;
+    uint32_t pass_last, clk_per_us = clock_get_hz(clk_sys) / 1000000u;
 #if ND_REAL_PINS
     uint32_t last_poll_us = time_us_32();
 #endif
@@ -207,6 +269,10 @@ static void busloop_task(void *pv)
     nd_wp_arm_write(0u, nd_devices_watch_vt_addr());
     nd_wp_arm_write(1u, nd_devices_watch_dev_addr());
 
+    m33_hw->demcr   |= M33_DEMCR_TRCENA_BITS;
+    m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
+    pass_last = m33_hw->dwt_cyccnt;
+
     for (;;)
     {
 #if !ND_REAL_PINS
@@ -219,6 +285,7 @@ static void busloop_task(void *pv)
          * the iteration, do NOT dispatch or tick - dereferencing the corrupt
          * pointer is exactly what locks core 1 up. Idle here so the board stays
          * alive and `info` can report what/when/which-value was clobbered. */
+        pass_measure(&pass_last, clk_per_us);
         C1_STAGE(10);
         GUARD_AT(10);
         if (g_guard_trip_stage != 0)
@@ -278,17 +345,15 @@ static void busloop_task(void *pv)
             nd_devices_dispatch(&c, &r);
             C1_STAGE(21);
             t->drive(t->ctx, &c, &r);
+            GUARD_AT(25);            /* corruption during inject drain? */
         }
 #endif
         C1_STAGE(25);
-        GUARD_AT(25);                /* corruption during inject drain? */
 
-        /* Advance devices + backends (DMA drained, storage stepped async). */
+        /* One piece of the devices' work, then back to the bus: a whole round
+         * takes longer than the ND-100 waits (nd_devices_tick_step). */
         C1_STAGE(30);
-        nd_devices_tick();
-
-        C1_STAGE(35);
-        GUARD_AT(35);                /* corruption during nd_devices_tick? */
+        (void)nd_devices_tick_step();
 
         C1_STAGE(40);
         bits = nd_devices_int_bits();

@@ -399,7 +399,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    START["core-1 loop iteration"] --> TICK["nd_devices_tick()"]
+    START["core-1 loop iteration<br/>(looks at the bus first)"] --> TICK["nd_devices_tick_step()<br/>one device, or one backend step"]
     TICK --> BITS["bits = nd_devices_int_bits()"]
     BITS --> CH{"bits != prev_bits?"}
     CH -->|"no"| CONT["continue loop"]

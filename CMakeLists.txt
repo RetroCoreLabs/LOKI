@@ -461,6 +461,8 @@ if(NDM_ENABLE_LINK)
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
         src/link/ndm_fw_update.c         # new firmware for the ESP32 (host-tested)
         src/link/ndm_net_ctl.c           # the ESP32's Wi-Fi settings (host-tested)
+        src/link/ndm_file.c              # files on the SD card for the ESP32 (host-tested)
+        src/link/ndm_file_fat.c          # ... its SD card end and task
         src/app/s3update.c               # console `link`, `link update`
         src/app/wifi_cmd.c               # console `wifi`
     )
@@ -569,6 +571,17 @@ if(NDM_RUN_FROM_RAM)
         COMMENT "Checking that the image runs from SRAM (tools/check_ram_image.py)"
         VERBATIM
     )
+else()
+    # The bus task's code and constants in SRAM, the rest in flash: work on
+    # core 0 must not slow the ND-100 bus down through the shared flash cache.
+    pico_add_linker_script_override_path(ndmodule ${CMAKE_CURRENT_LIST_DIR}/src/linker GLOB_FILES)
 endif()
+
+# The bus task's code is optimised in every build, Debug too: a pass of the bus
+# loop has to stay within about 2 us (nd_busloop.c), and -Og alone nearly
+# doubles it. -g stays, so it can still be stepped, only less line by line.
+file(GLOB NDM_BUS_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/bus/nd_*.c)
+set_property(SOURCE ${NDM_BUS_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -O2)
+target_compile_options(nddevicecore PRIVATE -O2)
 
 pico_add_extra_outputs(ndmodule)

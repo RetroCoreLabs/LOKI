@@ -374,7 +374,9 @@ static void fmt_event_log(const ndm_msg *m, char *buf, size_t n)
 
 /* --- producer ---------------------------------------------------------- */
 
-void ndm_dbg_emit(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
+/* In SRAM: core 1 calls it at every interrupt change, and code that has to come
+ * from the flash first takes 18 us there (measured), more than the ND-100 waits. */
+void __not_in_flash_func(ndm_dbg_emit)(uint8_t msg_type, uint8_t dev_type, uint8_t dev_unit,
                   uint8_t flags, uint32_t payload)
 {
     ndm_msg m;

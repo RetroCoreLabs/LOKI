@@ -85,6 +85,15 @@ typedef struct
 static bridge_stor_req g_stor_req_buf[ND_BRIDGE_STOR_DEPTH];
 static nd_spsc         g_stor_req;
 
+bool nd_core1_bridge_storage_waiting(void)
+{
+#if NDM_ENABLE_FAT
+    return nd_spsc_level(&g_stor_req) != 0u;
+#else
+    return false;
+#endif
+}
+
 /* Per-controller state.
  *   pending  core 1 only: id of the op in flight, 0 = idle.
  *   orphan   core 1 only: an op its queue gave up at master clear; the slot
@@ -104,6 +113,7 @@ typedef struct
 
 static bridge_slot g_slot[NDM_CTRL_COUNT];
 static uint32_t    g_next_id = 1;   /* core 1 only */
+static bool        g_orphans = false;   /* core 1 only: some slot may have an orphan */
 
 static bool slot_replied(const bridge_slot *s, uint32_t id)
 {
@@ -182,19 +192,28 @@ void nd_core1_bridge_storage_abandon(void)
     int i;
     for (i = 0; i < (int)NDM_CTRL_COUNT; i++)
         if (g_slot[i].pending != 0u)
+        {
             g_slot[i].orphan = g_slot[i].pending;
+            g_orphans = true;
+        }
 }
 
 bool nd_core1_bridge_storage_settled(void)
 {
     int  i;
     bool settled = true;
+
+    /* Asked at every disc step of the bus loop, and nearly always there was no
+     * master clear: do not walk the slots for that. */
+    if (!g_orphans)
+        return true;
     for (i = 0; i < (int)NDM_CTRL_COUNT; i++)
     {
         stor_reap_orphan(&g_slot[i]);
         if (g_slot[i].orphan != 0u)
             settled = false;
     }
+    g_orphans = !settled;
     return settled;
 }
 

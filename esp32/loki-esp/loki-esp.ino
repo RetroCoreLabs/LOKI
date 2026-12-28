@@ -4,6 +4,7 @@
 ** A raw transport only (docs/COMPANION-LINK.md):                         **
 **   - telnet logins onto LOKI's terminal lines, and onto LOKI's own      **
 **     console for admin users;                                           **
+**   - FTP to the files on LOKI's SD card, for admin users;              **
 **   - each emulated HDLC controller's frames to and from TCP, RFC 1662   **
 **     byte-stuffed, listening or dialling out as set per channel.        **
 ** No XMSG, LAPB or COSMOS here.                                          **
@@ -26,6 +27,7 @@
 #include "wifi_join.h"
 #include "console.h"
 #include "fw_update.h"
+#include "ftp.h"
 #include "ndm_esp_link.h"
 #include "ndm_term_server.h"
 #include "ndm_hdlc_route.h"
@@ -77,6 +79,7 @@ void setup()
     g_spi_ok = link_spi_begin();
     wifi_begin(&g_set, &g_link);
     net_begin(&g_set, &g_ts, g_routes);
+    ftp_begin(&g_link);
     console_begin(&g_set, &g_link, g_spi_ok);
 }
 
@@ -87,6 +90,7 @@ void loop()
         link_spi_poll(&g_link);
     wifi_poll(now);
     net_poll(now);
+    ftp_poll(now);
     fw_poll(&g_link, now);
     console_poll();
     delay(1);           /* let the idle task run; the link is polled 1000 times a second */

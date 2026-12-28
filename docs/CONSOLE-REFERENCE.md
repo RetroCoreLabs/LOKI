@@ -53,6 +53,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `build` | ✓ | build number, modules, compile time |
 | `task` | ✓ | list FreeRTOS tasks (core 0) |
 | `debug` | ✓ | enter bus debug mode (§6.5) |
+| `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. The ND-100 waits 8 µs, and an answer takes two or three passes |
 | `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
 | `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |

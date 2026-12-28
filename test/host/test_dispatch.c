@@ -112,6 +112,30 @@ static void test_interrupt_and_ident(void)
     CHECK_EQ(r.ident_code, 0, "IDENT on an idle level is unanswered");
 }
 
+/* The bus loop does the round in pieces, with a look at the bus between them:
+ * the printer's interrupt comes up inside one round, and the round ends. */
+static void test_round_in_pieces(void)
+{
+    bus_cycle    c;
+    bus_response r;
+    int          n = 1, raised_at = 0;
+
+    c = make_iox(BUS_IOX_WRITE, 0433, (uint16_t)(1u << 0));
+    nd_devices_dispatch(&c, &r);
+    while (!nd_devices_tick_step() && n < 100)
+    {
+        if (raised_at == 0 && (nd_devices_int_bits() & (1u << LP_LEVEL)) != 0)
+            raised_at = n;
+        n++;
+    }
+    CHECK(n > 5 && n < 100, "a round is a limited number of pieces");
+    CHECK(raised_at > 0 && raised_at < n, "the printer interrupts before the round is over");
+    n = 1;
+    while (!nd_devices_tick_step() && n < 100)
+        n++;
+    CHECK(n > 5 && n < 100, "the next round is complete again");
+}
+
 /* The factory configuration puts terminals on thumbwheels 1-4: each answers
  * its own base, on its own line, in configuration order. */
 static void test_factory_terminals(void)
@@ -233,6 +257,7 @@ int main(void)
     test_read_routing();
     test_unclaimed_address();
     test_interrupt_and_ident();
+    test_round_in_pieces();
     test_factory_terminals();
     test_other_configuration();     /* these two rebuild the device set: last */
     test_smd_room();

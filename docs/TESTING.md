@@ -366,8 +366,15 @@ to do nothing, and it was taken out.
 - **`nd_bus_pio_hw.c` is compiled, never executed.** It sets up the real pins and state machines.
   Its pin mappings were written to match `pio_setup()` in the test, by hand; nothing checks that
   they do.
-- **How long a pass of the bus loop takes on the RP2350 is not known.** The test only shows what
-  happens for a given length.
+- The test only shows what happens for a given length of a bus-loop pass.
+  **A pass of the bus loop, measured on the first rev1 board, 2026-12-28** (console `buspass`; build without
+  real bus pins, so the time to read the PIO is not in it): about 1.9 µs on average and 2.8 µs at most, also
+  during SD card and FTP work. **Still too long: a disc command.** The longest pass is then 21 µs
+  with a floppy and 63 µs with an SMD disc, two such passes per command. Timed for the floppy: it is the
+  step in which the storage operation ends, where the controller code turns all bytes of a sector around
+  in one loop. The SMD code has the same loop; its step was not timed by itself. A bus cycle that begins just then can be answered too late (the ND-100 waits
+  8 µs). To be fixed in NDDeviceCore (`pack_bytes_to_words` and its like in the floppy, SMD and
+  Winchester controllers): a few words per pass.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.

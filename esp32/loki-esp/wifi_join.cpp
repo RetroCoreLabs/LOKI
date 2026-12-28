@@ -24,7 +24,8 @@ static loki_settings   *s_set;
 static ndm_net_srv      s_srv;
 static volatile uint8_t s_reason;       /* wifi_err_reason_t of the last disconnect */
 static bool             s_begun;        /* a join has been started                  */
-static uint32_t         s_next_join;
+static ndm_wifi_retry   s_retry;
+static const ndm_esp_link *s_link;
 
 static try_step         s_try;
 static bool             s_try_link;     /* asked for over the link, not here        */
@@ -40,7 +41,11 @@ static uint32_t         s_scan_next;
 static void on_disconnect(arduino_event_id_t event, arduino_event_info_t info)
 {
     (void)event;
-    s_reason = info.wifi_sta_disconnected.reason;
+    uint8_t why = info.wifi_sta_disconnected.reason;
+
+    /* Our own WiFi.disconnect() reports "leaving": not why the join failed. */
+    if (why != WIFI_REASON_ASSOC_LEAVE && why != WIFI_REASON_STA_LEAVING)
+        s_reason = why;
 }
 
 static void join(const char *ssid, const char *pass)
@@ -148,6 +153,7 @@ static void try_poll(uint32_t now)
             WiFi.disconnect(false, false);
         s_begun     = false;
         s_try_until = now + WIFI_TRY_MS;
+        ndm_wr_trying(&s_retry, now);
         s_try       = TRY_LEAVING;
         break;
     case TRY_LEAVING:
@@ -163,7 +169,7 @@ static void try_poll(uint32_t now)
         {
             strcpy(s_set->ssid, s_try_ssid);
             strcpy(s_set->pass, s_try_pass);
-            s_next_join = now + WIFI_RETRY_MS;
+            ndm_wr_tried(&s_retry, now, true, true);
             try_end(settings_save(s_set) ? NDM_NET_OK : NDM_NET_FAILED, 0u);
         }
         else if ((int32_t)(now - s_try_until) >= 0)
@@ -171,8 +177,8 @@ static void try_poll(uint32_t now)
             uint8_t why = s_reason;              /* before leaving sets another */
 
             WiFi.disconnect(false, false);
-            s_begun     = false;                 /* the stored one is joined again */
-            s_next_join = now;
+            s_begun = false;                     /* the stored one is joined again */
+            ndm_wr_tried(&s_retry, now, false, s_set->ssid[0] != '\0');
             try_end(NDM_NET_NOT_JOINED, why);
         }
         break;
@@ -234,11 +240,27 @@ static void scan_poll(uint32_t now)
         scan_end(NDM_NET_FAILED);
 }
 
+/* ---- the light on the board ---------------------------------------------- */
+
+/* Green, not bright. Written only when it changes: the write waits until the
+ * light has it (some tens of microseconds). */
+static void light_poll(uint32_t now)
+{
+    static int8_t shown = -1;
+    int8_t        on    = ndm_wr_light(&s_retry, now, s_link->up) ? 1 : 0;
+
+    if (on == shown)
+        return;
+    shown = on;
+    rgbLedWrite(RGB_BUILTIN, 0, on ? 24 : 0, 0);
+}
+
 /* ---- public -------------------------------------------------------------- */
 
 void wifi_begin(loki_settings *s, ndm_esp_link *l)
 {
-    s_set = s;
+    s_set  = s;
+    s_link = l;
     ndm_net_srv_init(&s_srv, &OPS, NULL);
     ndm_el_set_net(l, &s_srv);
     WiFi.persistent(false);                      /* settings.cpp keeps the network */
@@ -252,6 +274,7 @@ void wifi_begin(loki_settings *s, ndm_esp_link *l)
 void wifi_poll(uint32_t now_ms)
 {
     ping_poll(&s_srv, s_try == TRY_NONE && up());
+    light_poll(now_ms);
     if (s_try != TRY_NONE)
     {
         try_poll(now_ms);
@@ -262,15 +285,17 @@ void wifi_poll(uint32_t now_ms)
         scan_poll(now_ms);
         return;
     }
-    if (s_set->ssid[0] == '\0' || up())
+    switch (ndm_wr_poll(&s_retry, now_ms, s_set->ssid[0] != '\0', up()))
     {
-        s_next_join = now_ms + (up() ? 1000u : 0u);
-        return;
-    }
-    if (!s_begun || (int32_t)(now_ms - s_next_join) >= 0)
-    {
+    case NDM_WR_START:
         join(s_set->ssid, s_set->pass);
-        s_next_join = now_ms + WIFI_RETRY_MS;
+        break;
+    case NDM_WR_GIVE_UP:
+        WiFi.disconnect(false, false);
+        s_begun = false;
+        break;
+    default:
+        break;
     }
 }
 
@@ -289,4 +314,10 @@ void wifi_status(char *buf, unsigned cap)
                  st.ip[0], st.ip[1], st.ip[2], st.ip[3], st.rssi);
     else
         snprintf(buf, cap, "wifi joining \"%s\"  last reason %u\r\n", st.ssid, st.reason);
+    {
+        static const char *const LIGHT[] = { "on when LOKI and the S3 talk", "slow blink", "fast blink", "on" };
+        size_t n = strlen(buf);
+
+        snprintf(buf + n, cap - n, "light: %s\r\n", LIGHT[s_retry.state]);
+    }
 }

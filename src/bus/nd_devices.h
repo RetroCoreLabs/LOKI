@@ -62,7 +62,12 @@ bool nd_devices_claims(uint32_t address);
  *  (nd_bus_slave) - or the gpio backend - onto the device layer. */
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 
-/** Advance every device one tick (and their byte/DMA backends). Non-blocking. */
+/** One piece of a round: one device's tick, or one step of one byte, DMA or
+ *  storage backend. The bus loop calls it once per look at the bus.
+ *  @return true when the round is complete. */
+bool nd_devices_tick_step(void);
+
+/** A whole round: every device one tick (and their byte/DMA backends). Non-blocking. */
 void nd_devices_tick(void);
 
 /** BMCL~ (master clear): drop every queued DMA, storage and character request
@@ -82,6 +87,9 @@ uint32_t nd_devices_tick_stage(void);
 /** Corruption guard: 0 if device/DMA invariants intact, else a latched code
  *  (1000+i dev ptr, 2000+i vt ptr, 3000 dma hal, 4000 sentinel). */
 uint32_t nd_devices_check_integrity(void);
+/** The same for the shared parts and the one device that nd_devices_tick_step()
+ *  calls next: cheap enough for every pass of the bus loop. */
+uint32_t nd_devices_check_integrity_step(void);
 
 /** Details of the first guard trip (code/expected/got/device-index). */
 void nd_devices_guard_detail(uint32_t *code, uint32_t *expect, uint32_t *got, int *idx);

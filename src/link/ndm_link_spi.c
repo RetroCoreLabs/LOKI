@@ -49,6 +49,7 @@
 #include "ndm_link_spi.h"
 #include "ndm_link_char.h"
 #include "ndm_char_ports.h"
+#include "ndm_file_fat.h"
 #if NDM_ENABLE_BUSSIM
 #include "nd_terminal_backend.h"  /* console hook: USB `connect` vs network sessions */
 #endif
@@ -248,6 +249,7 @@ static void refill_and_set_req(void)
                 ndm_char_fill(&s_char, &s_out);
                 ndm_fw_tx_fill(&s_fw, &s_out);
                 ndm_net_cli_fill(&s_net, &s_out);
+                ndm_file_fat_fill(&s_out);  /* last: takes the room that is left */
             }
             if (s_out.len > 0u && ndm_link_arq_queue(&s_arq, s_out.buf, s_out.len))
             {
@@ -362,6 +364,16 @@ static void dispatch(const uint8_t *payload, uint16_t len)
                     xSemaphoreGive(s_lock);
                 }
             }
+            else if ((m.type & 0xF0u) == 0x70u)
+            {
+                /* FILE_*: files on the SD card; the work itself is done by a
+                 * task of the lowest priority (ndm_file_fat.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    ndm_file_fat_handle(&m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
             else if (s_rx_handler != NULL)
             {
                 s_rx_handler(&m);
@@ -428,6 +440,7 @@ static void exchange(void)
             ndm_char_peer_reset(&s_char);   /* its sessions are gone */
             ndm_fw_tx_peer_reset(&s_fw);
             ndm_net_cli_peer_reset(&s_net);
+            ndm_file_fat_peer_reset();
             ndm_link_payload_clear(&s_out);
             xSemaphoreGive(s_lock);
         }
@@ -545,6 +558,8 @@ void ndm_link_start(void)
     xTaskCreateAffinitySet(link_task, "link",
                            LINK_TASK_STACK / sizeof(StackType_t),
                            NULL, LINK_TASK_PRIO, LINK_CORE0_MASK, &s_task);
+
+    ndm_file_fat_start(s_lock, s_task);
 
     gpio_add_raw_irq_handler(NDB_PIN_LINK_RDY, link_rdy_isr);
     gpio_set_irq_enabled(NDB_PIN_LINK_RDY, GPIO_IRQ_EDGE_RISE, true);

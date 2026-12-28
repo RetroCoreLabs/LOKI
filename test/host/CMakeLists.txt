@@ -184,6 +184,7 @@ target_include_directories(host_term_server PRIVATE
 #      and the HDLC routes, RP2350 restart) against a real-frame RP2350 end.
 ndm_host_test(host_esp_link test_esp_link.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
     ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
@@ -200,6 +201,7 @@ target_include_directories(host_esp_link PRIVATE
 ndm_host_test(host_fw_update test_fw_update.c
     ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
@@ -213,6 +215,7 @@ target_include_directories(host_fw_update PRIVATE
 ndm_host_test(host_net_ctl test_net_ctl.c
     ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
@@ -221,6 +224,10 @@ ndm_host_test(host_net_ctl test_net_ctl.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
 target_include_directories(host_net_ctl PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
+# 2c9. When the ESP32 joins the Wi-Fi network, and what its light shows.
+ndm_host_test(host_wifi_retry test_wifi_retry.c ${REPO_ROOT}/src/net/ndm_wifi_retry.c)
+target_include_directories(host_wifi_retry PRIVATE ${REPO_ROOT}/src/net)
 
 # 2d4. Terminal backend: one ring per line, output held (transmitter busy)
 #      while a network session's ring is full without blocking the other
@@ -424,3 +431,33 @@ else()
                         "real PIO bus programs) cannot be built. Install the pico-sdk tools or pass "
                         "-DNDM_PIOASM=<path to pioasm>.")
 endif()
+
+# 2c10. Files on the SD card over the link, and the FTP server on top: an FTP
+#       client's words in, a card in memory at the other end, damaged frames.
+ndm_host_test(host_ftp test_ftp.c
+    ${REPO_ROOT}/src/net/ndm_ftp.c
+    ${REPO_ROOT}/src/link/ndm_file.c
+    ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_fw_update.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c
+    ${LIBXMSG_AUTH}/auth_user.c ${LIBXMSG_AUTH}/auth_hash.c)
+target_include_directories(host_ftp PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
+# 2c11. The SD card end of those file messages, on the real FatFs with a card
+#       in memory: attached images under every name they have.
+ndm_host_test(host_file_fat test_file_fat.c
+    ${REPO_ROOT}/src/link/ndm_file.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/external/FatFs/ff.c
+    ${REPO_ROOT}/external/FatFs/ffunicode.c)
+target_include_directories(host_file_fat PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/shim_rtos ${REPO_ROOT}/src/link ${REPO_ROOT}/src/fs
+    ${REPO_ROOT}/src/dbg ${REPO_ROOT}/src/bus ${REPO_ROOT}/external/FatFs
+    ${REPO_ROOT}/lib/NDDeviceCore/include)
+target_compile_definitions(host_file_fat PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_BUSSIM=1 NDM_ENABLE_DEBUG=1)

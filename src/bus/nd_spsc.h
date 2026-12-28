@@ -71,7 +71,8 @@ static inline void nd_spsc_init(nd_spsc *q, void *storage,
 }
 
 /** PRODUCER side only. Copies one element in. @return false if full (dropped). */
-static inline bool nd_spsc_try_add(nd_spsc *q, const void *elem)
+/* always_inline: a caller in SRAM must not call a copy of it in the flash. */
+__attribute__((always_inline)) static inline bool nd_spsc_try_add(nd_spsc *q, const void *elem)
 {
     uint32_t head = q->head;          /* our own index - no other writer         */
     uint32_t tail = q->tail;          /* the other core's index (single load)     */

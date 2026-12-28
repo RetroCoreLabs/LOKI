@@ -10,7 +10,7 @@
 #define STATE_HDR 7u    /* state, reason, rssi, ip[4]; then the name          */
 #define FOUND_HDR 2u    /* rssi, flags; then the name                         */
 #define FOUND_SECURED 0x01u
-#define PONG_LEN  7u    /* answered, ms high, ms low, ip[4]                   */
+#define PONG_LEN  7u    /* answered, ms (u16), ip[4]                          */
 
 /* A name from a message: not zero-ended there. */
 static void take_ssid(char *to, const uint8_t *from, uint16_t n)
@@ -148,7 +148,7 @@ bool ndm_net_cli_handle(ndm_net_cli *c, const ndm_link_msg *m)
             ndm_net_pong *g = &c->pong[c->n_pong++];
 
             g->ok = m->data[0] != 0u;
-            g->ms = (uint16_t)((m->data[1] << 8) | m->data[2]);
+            g->ms = (uint16_t)(m->data[1] | (m->data[2] << 8));
             memcpy(g->ip, &m->data[3], 4u);
         }
     }
@@ -368,8 +368,8 @@ void ndm_net_srv_fill(ndm_net_srv *s, ndm_link_payload *p)
         const ndm_net_pong *g = &s->pong[s->n_pong_sent];
 
         d[0] = g->ok ? 1u : 0u;
-        d[1] = (uint8_t)(g->ms >> 8);
-        d[2] = (uint8_t)g->ms;
+        d[1] = (uint8_t)g->ms;
+        d[2] = (uint8_t)(g->ms >> 8);
         memcpy(&d[3], g->ip, 4u);
         if (!ndm_link_msg_put(p, NDM_LINK_MSG_NET_PONG, s->tag, d, PONG_LEN))
             return;

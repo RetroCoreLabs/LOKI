@@ -108,9 +108,11 @@ static void show(void)
                n->ip[0], n->ip[1], n->ip[2], n->ip[3], signal_text(n->rssi), n->rssi);
     else if (n->state == NDM_NET_ST_JOINING)
     {
-        printf("WIFI      joining \"%s\"\r\n", n->ssid);
-        if (n->reason != 0u)
-            printf("          last try failed, code %u: %s\r\n", n->reason, reason_text(n->reason));
+        if (n->reason == 0u)
+            printf("WIFI      joining \"%s\"\r\n", n->ssid);
+        else
+            printf("WIFI      not on \"%s\", tried again every minute\r\n"
+                   "          last try failed, code %u: %s\r\n", n->ssid, n->reason, reason_text(n->reason));
     }
     else
         printf("WIFI      no network set. Use: wifi scan, then wifi join <number>\r\n");
