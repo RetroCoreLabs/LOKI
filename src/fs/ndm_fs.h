@@ -38,6 +38,14 @@ void ndm_fs_unmount(void);
 /** True while the volume is mounted (reference count > 0). */
 bool ndm_fs_mounted(void);
 
+/**
+ * ERASE the whole card and make one empty FAT volume on it (exFAT from 32 GB
+ * up, FAT32/FAT16 below: what PCs expect). Refused with FR_LOCKED while anybody
+ * holds the volume mounted. `work` is a scratch buffer (>= 512 bytes; larger is
+ * faster). Leaves the card unmounted.
+ */
+FRESULT ndm_fs_format(void *work, UINT len);
+
 /** The shared FATFS (for the rare caller that inspects fs_type etc.). */
 FATFS *ndm_fs_get(void);
 

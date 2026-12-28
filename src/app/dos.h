@@ -23,6 +23,10 @@ extern "C" {
 /** Root console command: mount the card and enter DOS mode. */
 void handle_dos(const char *args);
 
+/** Root console command: `format` shows what is on the SD card,
+ *  `format ERASE` wipes it and makes an empty volume with the image folders. */
+void handle_format(const char *args);
+
 #ifdef __cplusplus
 }
 #endif

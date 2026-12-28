@@ -82,8 +82,8 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 
     case GET_BLOCK_SIZE:
         /* Erase-block size in sectors. We do not read it out of the CSD, so
-         * report 1 - the honest "unknown". It only affects f_mkfs alignment,
-         * and FF_USE_MKFS is 0: we never format the user's card. */
+         * report 1 - the honest "unknown". It only affects f_mkfs alignment
+         * (the console's `format`, only on the user's explicit order). */
         *(DWORD *)buff = 1;
         return RES_OK;
 

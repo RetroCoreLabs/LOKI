@@ -52,9 +52,25 @@ static uint8_t rpop(void)
 }
 
 /* A command frame just completed: queue the card's response bytes. */
+/* The card's CRC-16, bit by bit: not the table the code under test uses. */
+static bool g_flip_bit;     /* damage one data bit on the way to the host */
+static void rpush_block(const uint8_t *p, int n)
+{
+    uint16_t crc = 0;
+    int i, k;
+    for (i = 0; i < n; i++)
+    {
+        crc ^= (uint16_t)(p[i] << 8);
+        for (k = 0; k < 8; k++)
+            crc = (uint16_t)((crc & 0x8000u) ? ((unsigned)crc << 1) ^ 0x1021u : (unsigned)crc << 1);
+        rpush((uint8_t)(p[i] ^ ((g_flip_bit && i == n / 2) ? 0x08u : 0u)));
+    }
+    rpush((uint8_t)(crc >> 8));
+    rpush((uint8_t)crc);
+}
+
 static void complete_command(uint8_t cmd, uint32_t arg)
 {
-    int i;
     g_last_cmd = cmd;
     g_last_arg = arg;
 
@@ -89,13 +105,11 @@ static void complete_command(uint8_t cmd, uint32_t arg)
     case 16: rpush(0x00); break;                       /* SET_BLOCKLEN ok         */
     case 9:  /* SEND_CSD: R1, token, 16 CSD bytes, 2 CRC */
         rpush(0x00); rpush(0xFE);
-        for (i = 0; i < 16; i++) rpush(FAKE_CSD[i]);
-        rpush(0xFF); rpush(0xFF);
+        rpush_block(FAKE_CSD, 16);
         break;
     case 17: /* READ_SINGLE_BLOCK: R1, token, 512 data, 2 CRC */
         rpush(0x00); rpush(0xFE);
-        for (i = 0; i < 512; i++) rpush(g_block[i]);
-        rpush(0xFF); rpush(0xFF);
+        rpush_block(g_block, 512);
         break;
     case 18: /* READ_MULTIPLE_BLOCK: R1, then stream 2 blocks (this test reads 2),
               * each token + 512 data + 2 CRC. The card streams until CMD12. */
@@ -105,8 +119,7 @@ static void complete_command(uint8_t cmd, uint32_t arg)
             for (b = 0; b < 2; b++)
             {
                 rpush(0xFE);
-                for (i = 0; i < 512; i++) rpush(g_block[i]);
-                rpush(0xFF); rpush(0xFF);
+                rpush_block(g_block, 512);
             }
         }
         break;
@@ -256,6 +269,19 @@ int main(void)
         CHECK_EQ(g_last_cmd, 12u, "multi read: STOP_TRANSMISSION (CMD12) issued");
         CHECK(memcmp(two, g_block, 512) == 0, "multi read: block 0 data correct");
         CHECK(memcmp(two + 512, g_block, 512) == 0, "multi read: block 1 data correct");
+    }
+
+    /* --- a data bit damaged between card and host: the read must fail --- */
+    reset_card(PROF_SDHC);
+    (void)sd_proto_init(&FAKE, &type, &sectors);
+    {
+        uint8_t  two[1024];
+        uint32_t before = sd_proto_crc_errors();
+        g_flip_bit = true;
+        CHECK(!sd_proto_read_blocks(&FAKE, SD_TYPE_SDHC, buf, 5u, 1u), "damaged bit: single read fails");
+        CHECK(!sd_proto_read_blocks(&FAKE, SD_TYPE_SDHC, two, 5u, 2u), "damaged bit: 2-block read fails");
+        g_flip_bit = false;
+        CHECK_EQ(sd_proto_crc_errors() - before, 2u, "damaged bit: both counted");
     }
 
     /* --- multi-block write: ACMD23 pre-erase + CMD25 + STOP token ------ */

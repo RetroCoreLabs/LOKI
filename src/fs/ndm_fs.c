@@ -43,6 +43,17 @@ void ndm_fs_unmount(void)
         f_unmount("");       /* flush FAT + dir + buffers before the card can go */
 }
 
+FRESULT ndm_fs_format(void *work, UINT len)
+{
+    static const MKFS_PARM any = { FM_ANY, 0, 0, 0, 0 };   /* FatFs picks type and cluster size */
+
+    if (g_refcount > 0)
+        return FR_LOCKED;      /* open files would write into the new volume */
+    if (!sd_init())
+        return FR_NOT_READY;
+    return f_mkfs("", &any, work, len);
+}
+
 bool ndm_fs_mounted(void)
 {
     return g_refcount > 0;

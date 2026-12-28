@@ -74,6 +74,9 @@ bool sd_proto_read_blocks(const sd_transport *t, sd_type_t type,
 bool sd_proto_write_blocks(const sd_transport *t, sd_type_t type,
                            const uint8_t *src, uint32_t sector, uint32_t count);
 
+/** Blocks read so far whose CRC did not match (each one failed its read). */
+uint32_t sd_proto_crc_errors(void);
+
 /** Flush: assert CS, wait for non-busy, release. */
 bool sd_proto_sync(const sd_transport *t);
 

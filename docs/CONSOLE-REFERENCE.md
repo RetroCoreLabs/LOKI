@@ -43,6 +43,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `date` / `time` | | show wall clock (or "not set") |
 | `settime YYYY-MM-DD HH:MM:SS` | | set the AON clock |
 | `dos` | | enter the FAT filesystem shell (§6.4) |
+| `format` | | show what is on the SD card; `format ERASE` (capitals) wipes it and makes an empty volume with the image folders |
 | `floppy` | | enter the floppy image-swap sub-shell (§6.6) |
 | `floppy <drive> <index\|file\|->` | | swap a floppy in one line (§6.6) |
 | `config ...` | | devices, thumbwheels, memory card, images; save to flash or SD ([CONFIGURATION.md](CONFIGURATION.md)) |

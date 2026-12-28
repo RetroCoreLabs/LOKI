@@ -250,9 +250,15 @@ int ndm_media_list(ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max)
         return -1;                            /* no such folder */
     }
 
-    while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0] != '\0')
+    for (;;)
     {
         const char *dot;
+
+        /* FatFs does not clear the name at the end of the folder: without this
+         * the last name comes back for ever (see dos_dir() in src/app/dos.c). */
+        fno.fname[0] = '\0';
+        if (f_readdir(&dir, &fno) != FR_OK || fno.fname[0] == '\0')
+            break;
         if (fno.fattrib & AM_DIR)
             continue;
         dot = strrchr(fno.fname, '.');

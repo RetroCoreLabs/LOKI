@@ -361,7 +361,7 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 
 ## 9. FTP to the SD card (a later step)
 
-Kept in the plan for later, not built now: copying disc images over Wi-Fi without opening the case.
+Wanted (Ronny, 2026-12-28), not built yet: copying disc images over Wi-Fi without opening the case.
 One FTP user at a time, port 21, passive data port 2121, the same users as telnet. No SINTRAN files (no COSMOS).
 
 ```
@@ -376,6 +376,15 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
   (`ndm_media_attached()`) cannot be opened for writing, replaced, renamed or deleted (status 5,
   "in use"): eject it first (`MEDIA_EJECT`). Reading an attached image is refused while the unit is
   active and writable (`ndm_media_active()`), because the copy could be torn.
+- **What to reuse** from the HDLCGW repository: `src/XMSGGW/ftp_server.cpp` (plain FTP, passive and
+  active, reading and storing, but its files are on SINTRAN machines and an incoming file is held
+  whole in PSRAM: here the file side must become `FILE_*`, passed on piece by piece, because a disc
+  image does not fit), `src/common/update.cpp` + `update_http.cpp` (release list and download from GitHub over HTTPS) and
+  `src/common/wifi_station.cpp` (join, scan, set-up).
+- **Encrypted transfer** comes after plain FTP works. Neither SFTP nor FTPS exists in HDLCGW. SFTP
+  runs on the SSH server whose size is measured in §11, which also gives an encrypted terminal; to check first: whether
+  LibSSH-ESP32 has the server side of SFTP, and the RAM one session needs. FTPS needs TLS and a
+  certificate of our own, which clients will warn about.
 - Speed: one `FILE_DATA` per frame, several reads outstanding (tags): up to about 1 MB/s at 10 MHz
   before SD and Wi-Fi limits. A floppy image takes seconds, a large SMD image minutes.
 
@@ -468,14 +477,15 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
 1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
-4. Later: `FILE_*` and FTP to the SD card, with the in-use rule.
-5. Remote update from GitHub releases, started from the console: the ESP downloads the release files
+4. `FILE_*` and FTP to the SD card, with the in-use rule (§9).
+5. Remote update from GitHub releases, only when asked (Ronny, 2026-12-28): one console command checks,
+   another installs, and LOKI never contacts GitHub by itself. The ESP downloads the release files
    over Wi-Fi (HTTPS) and writes them to LOKI's SD card with `FILE_*`; LOKI checks them, then updates the
    ESP (§6.7) and itself. Still to build: the release files and their checksum list, the download, and
    LOKI's own update. For that last one the RP2350 boot ROM has two program slots and "try before you
    buy" (go back if the new program does not confirm itself); it needs a partition table on the flash,
    loaded once over USB, that leaves the settings and config sectors at the end of the flash alone.
-6. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
+6. SSH in front of the same console, and SFTP on it (size checked on the S3, §11; run-time RAM still to measure).
 
 ## 13. Open points
 

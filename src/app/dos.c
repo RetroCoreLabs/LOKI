@@ -16,6 +16,7 @@
 
 #include "ff.h"
 #include "sd_spi.h"
+#include "sd_proto.h"     /* sd_proto_crc_errors() */
 #include "ndm_fs.h"       /* shared, ref-counted FAT mount */
 #include "ndm_media.h"    /* bench: read through a mounted image */
 #include "ndm_blockcache.h" /* bench: invalidate / bypass the block cache */
@@ -33,7 +34,7 @@ static BYTE g_buf[512];
  * take its multi-block CMD18/CMD25 fast path - a 512-byte-per-call loop would
  * measure per-call overhead, not the card. Static for the same stack reason. */
 #define SPEED_BUF   8192
-static BYTE g_speedbuf[SPEED_BUF];
+static BYTE g_speedbuf[SPEED_BUF] __attribute__((aligned(4)));
 
 /* Runaway guard for `dir`. A corrupt cluster chain makes FatFs list forever;
  * cap it and say so rather than scroll until reset. No real FAT dir is this big. */
@@ -650,10 +651,10 @@ static void dos_dbg(const char *args)
     static BYTE s1[512], s2[512];
     FATFS *fs = ndm_fs_get();
 
-    printf("\r\nFATFS  type=%d database=%lu dirbase=%lu csize=%u n_fatent=%lu\r\n",
+    printf("\r\nFATFS  type=%d database=%lu dirbase=%lu csize=%u n_fatent=%lu crc errors=%lu\r\n",
            (int)fs->fs_type, (unsigned long)fs->database,
            (unsigned long)fs->dirbase, (unsigned)fs->csize,
-           (unsigned long)fs->n_fatent);
+           (unsigned long)fs->n_fatent, (unsigned long)sd_proto_crc_errors());
 
     if (fs->fs_type == FS_FAT32 || fs->fs_type == FS_EXFAT)
         lba = (uint32_t)fs->database + ((uint32_t)fs->dirbase - 2) * fs->csize;
@@ -1099,6 +1100,205 @@ static const command DOS_COMMANDS[] = {
 
 #define DOS_COUNT (sizeof(DOS_COMMANDS) / sizeof(DOS_COMMANDS[0]))
 
+/* How many entries of the card's root `format` shows before it asks. */
+#define FORMAT_SHOW  12u
+
+/* List what a format would destroy. @return false if the card has no
+ * readable volume (it is still a card, and may hold something else). */
+static bool format_show_content(void)
+{
+    static DIR     dir;        /* static: see dos_dir() */
+    static FILINFO fi;
+    unsigned n = 0u;
+    FRESULT  fr = ndm_fs_mount();
+
+    if (fr != FR_OK)
+    {
+        printf("CONTENT   no FAT volume that can be read (%s)\r\n", fr_str(fr));
+        return false;
+    }
+    report_card();
+    if (f_opendir(&dir, "/") == FR_OK)
+    {
+        /* The limit: a damaged folder can go round in circles for ever. */
+        while (n < DIR_MAX_ENTRIES)
+        {
+            fi.fname[0] = '\0';         /* FatFs does not clear it: see dos_dir() */
+            if (f_readdir(&dir, &fi) != FR_OK || fi.fname[0] == '\0')
+                break;
+            if (n < FORMAT_SHOW)
+                printf("  %s%s\r\n", fi.fname, (fi.fattrib & AM_DIR) ? "/" : "");
+            n++;
+        }
+        f_closedir(&dir);
+        if (n > FORMAT_SHOW)
+            printf("  ... %u more\r\n", n - FORMAT_SHOW);
+        if (n >= DIR_MAX_ENTRIES)
+            printf("the top folder does not end: it is damaged\r\n");
+        else
+            printf("%u files and folders at the top of the card\r\n", n);
+    }
+    ndm_fs_unmount();
+    return true;
+}
+
+/* Write a test file, read it back, compare every byte: a card can accept a
+ * format and still not keep what is written to it. 32 MB: past the first part of
+ * the card, where a used one is worn most. @return true if it does. */
+#define FORMAT_TEST_MB  32u
+
+static bool format_test(void)
+{
+    static FIL f;
+    const char *name = "/LOKITEST.TMP";
+    uint32_t  *w = (uint32_t *)(void *)g_speedbuf;
+    uint32_t   x, i, b, wrong = 0u;
+    unsigned   pass;
+    UINT       n;
+    FRESULT    fr = FR_OK;
+
+    for (pass = 0u; pass < 2u && fr == FR_OK; pass++)       /* 0 = write, 1 = compare */
+    {
+        fr = f_open(&f, name, (pass == 0u) ? (FA_WRITE | FA_CREATE_ALWAYS) : FA_READ);
+        if (fr != FR_OK)
+            break;
+        x = 0x2545F491u;                                    /* xorshift32: every block differs */
+        for (b = 0u; b < FORMAT_TEST_MB * 1024u * 1024u / SPEED_BUF && fr == FR_OK; b++)
+        {
+            if (pass == 1u)
+            {
+                fr = f_read(&f, g_speedbuf, SPEED_BUF, &n);
+                if (fr == FR_OK && n != SPEED_BUF)
+                    fr = FR_DISK_ERR;
+            }
+            for (i = 0u; i < SPEED_BUF / 4u; i++)
+            {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                if (pass == 0u)
+                    w[i] = x;
+                else if (w[i] != x)
+                    wrong++;
+            }
+            if (pass == 0u)
+            {
+                fr = f_write(&f, g_speedbuf, SPEED_BUF, &n);
+                if (fr == FR_OK && n != SPEED_BUF)
+                    fr = FR_DISK_ERR;
+            }
+        }
+        if (fr == FR_OK)
+            fr = f_close(&f);
+        else
+            (void)f_close(&f);
+    }
+    (void)f_unlink(name);
+    if (fr != FR_OK)
+        print_err("format: test file", fr);
+    else if (wrong != 0u)
+        printf("format: %lu of %lu test words came back WRONG\r\n", (unsigned long)wrong,
+               (unsigned long)(FORMAT_TEST_MB * 1024u * 1024u / 4u));
+    else
+        printf("TEST      %u MB written, read back and compared: no errors\r\n", FORMAT_TEST_MB);
+    return fr == FR_OK && wrong == 0u;
+}
+
+/* Images attached to emulated drives keep the card open. `close` ejects them.
+ * @return false if one belongs to a controller that is live on the ND bus. */
+static bool format_images(bool close)
+{
+    unsigned c;
+    uint8_t  u;
+
+    for (c = 0u; c < NDM_CTRL_COUNT; c++)
+    {
+        for (u = 0u; u < ndm_media_ctrl_units((ndm_ctrl)c); u++)
+        {
+            const char *name = ndm_media_attached((ndm_ctrl)c, u);
+
+            if (name == NULL)
+                continue;
+            if (ndm_media_active((ndm_ctrl)c, u))
+            {
+                printf("format: %s unit %u (%s) is in use by the ND; nothing erased\r\n",
+                       ndm_media_ctrl_name((ndm_ctrl)c), u, name);
+                return false;
+            }
+            printf("attached  %s unit %u: %s\r\n",
+                   ndm_media_ctrl_name((ndm_ctrl)c), u, name);
+        }
+    }
+    if (!close)
+        return true;
+    /* A second pass: nothing is closed unless all of them may be. */
+    for (c = 0u; c < NDM_CTRL_COUNT; c++)
+        for (u = 0u; u < ndm_media_ctrl_units((ndm_ctrl)c); u++)
+            (void)ndm_media_eject((ndm_ctrl)c, u);
+    return true;
+}
+
+/* The word must be typed in full and in capitals: there is no way back. */
+void handle_format(const char *args)
+{
+    FRESULT  fr;
+    unsigned c;
+    bool     ok;
+
+    /* Not while mounted: starting the card again would upset open files. */
+    if (!ndm_fs_mounted() && !sd_init())
+    {
+        printf("\r\nNo SD card detected (or it would not initialise).\r\n");
+        return;
+    }
+    if (strcmp(args, "ERASE") != 0)
+    {
+        printf("\r\nCARD      %s   ", sd_type_name());
+        print_size((uint64_t)sd_sector_count() * 512ull);
+        printf("\r\n");
+        (void)format_show_content();
+        (void)format_images(false);
+        printf("\r\nNothing is erased yet. EVERYTHING on this card will be lost when you type:\r\n"
+               "  format ERASE\r\n");
+        return;
+    }
+    if (!format_images(true))
+        return;
+    printf("format: erasing. Leave the card and the power alone...\r\n");
+    fr = ndm_fs_format(g_speedbuf, sizeof(g_speedbuf));
+    if (fr == FR_LOCKED)
+    {
+        printf("format: something still uses the card (the debug log?); nothing erased\r\n");
+        return;
+    }
+    if (fr != FR_OK)
+    {
+        print_err("format", fr);
+        return;
+    }
+    fr = ndm_fs_mount();
+    if (fr != FR_OK)
+    {
+        print_err("format: the new volume cannot be opened", fr);
+        return;
+    }
+    /* The folders the emulated drives look for their images in. */
+    for (c = 0u; c < NDM_CTRL_COUNT; c++)
+    {
+        fr = f_mkdir(ndm_media_ctrl_folder((ndm_ctrl)c));
+        if (fr != FR_OK && fr != FR_EXIST)      /* several controllers share one */
+        {
+            print_err(ndm_media_ctrl_folder((ndm_ctrl)c), fr);
+            ndm_fs_unmount();
+            return;
+        }
+    }
+    report_card();
+    printf("testing the card, about a minute...\r\n");
+    ok = format_test();
+    ndm_fs_unmount();
+    printf(ok ? "format: DONE, the card is empty and ready\r\n"
+              : "format: this card does not keep its data. DO NOT USE IT.\r\n");
+}
+
 void handle_dos(const char *args)
 {
     FRESULT fr;
@@ -1119,7 +1319,7 @@ void handle_dos(const char *args)
     {
         print_err("mount", fr);
         if (fr == FR_NO_FILESYSTEM)
-            printf("The card has no FAT/exFAT filesystem. Format it on a PC.\r\n");
+            printf("The card has no FAT/exFAT filesystem. Leave it as it is, or see: format\r\n");
         return;
     }
 

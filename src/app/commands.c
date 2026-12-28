@@ -103,6 +103,7 @@ static const command ROOT_COMMANDS[] = {
      * tweak" carve-out - selecting a ROW, not selecting a subsystem. The
      * subsystem itself (src/app/dos.c, src/fs/) is chosen by CMake. */
     { "dos",   "enter FAT filesystem mode (SD card)",            handle_dos   },
+    { "format", "erase and format the SD card (asks first)",     handle_format },
 #endif
 #if NDM_ENABLE_FAT
     { "floppy","floppy <drive> <image> swaps; floppy = menu",   handle_floppy },
