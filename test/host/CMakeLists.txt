@@ -184,6 +184,7 @@ target_include_directories(host_term_server PRIVATE
 #      and the HDLC routes, RP2350 restart) against a real-frame RP2350 end.
 ndm_host_test(host_esp_link test_esp_link.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_char.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
@@ -191,6 +192,19 @@ ndm_host_test(host_esp_link test_esp_link.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
 target_include_directories(host_esp_link PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
+# 2c7. New firmware for the ESP32 over the link: both ends over the real frame
+#      layer, lost and damaged frames, refusals, restarts in the middle.
+ndm_host_test(host_fw_update test_fw_update.c
+    ${REPO_ROOT}/src/link/ndm_fw_update.c
+    ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_fw_update PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
 # 2d4. Terminal backend: one ring per line, output held (transmitter busy)

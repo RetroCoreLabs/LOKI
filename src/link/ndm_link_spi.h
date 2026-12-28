@@ -24,6 +24,7 @@
 #include <stdbool.h>
 
 #include "ndm_link_proto.h"
+#include "ndm_fw_update.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +77,14 @@ void ndm_link_esp_reset(void);
 
 /** Snapshot of the counters (for a future `link` console command). */
 void ndm_link_get_status(ndm_link_status *out);
+
+/** New firmware for the ESP (ndm_fw_update.h), from one task (the console):
+ *  begin, then poll with _get(); whenever ndm_fw_tx_needs() says so, _supply()
+ *  the bytes and leave them unchanged until the next request or the end. */
+bool ndm_link_fw_begin(uint32_t size, uint32_t crc);
+bool ndm_link_fw_supply(uint32_t offset, const uint8_t *data, uint32_t len);
+void ndm_link_fw_cancel(void);
+void ndm_link_fw_get(ndm_fw_tx *out);
 
 #ifdef __cplusplus
 }

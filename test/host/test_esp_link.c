@@ -220,5 +220,32 @@ int main(void)
         CHECK(g_el.up, "up again");
     }
 
+    /* Seen on the rev1 board, 2026-12-28: the ESP restarted and happened to draw
+     * the session number it had before. The RP2350 saw no restart, waited for
+     * the next SEQ of the old life, and both ends repeated for ever. */
+    printf("7. a restart with the SAME session number\n");
+    {
+        int hellos = R.hellos;
+        uint8_t sess = g_el.arq.session;
+
+        ndm_cc_init(&g_cc, &g_cb, NULL);
+        ndm_el_init(&g_el, sess, "esp-test 2.0", &g_cc);
+        pump(6);
+        g_rp_hello_due = true;             /* the RP2350 greets every new session */
+        pump(30);
+        CHECK(R.hellos > hellos, "the ESP's HELLO arrived");
+        CHECK(strcmp(R.hello_build, "esp-test 2.0") == 0, "from the new life");
+        CHECK(g_el.up, "ESP restarted: link up again");
+
+        rp_boot(g_rp_arq.session);
+        hellos = R.hellos;
+        pump(6);
+        g_rp_hello_due = true;
+        pump(30);
+        CHECK(R.hellos > hellos, "RP2350 restarted: it got a HELLO");
+        CHECK(g_el.up, "RP2350 restarted: link up again");
+        CHECK(!ndm_link_arq_wants_exchange(&g_rp_arq), "nothing repeated for ever");
+    }
+
     TD_DONE();
 }

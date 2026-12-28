@@ -1,0 +1,10 @@
+/* The ESP32-S3 firmware packed into this program (NDM_ESP_IMAGE), for
+ * `link update`. Read-only data: it stays in flash, no RAM is used. */
+    .section .rodata.s3_image, "a"
+    .balign 4
+    .global s3_image_start
+s3_image_start:
+    .incbin "@NDM_ESP_IMAGE_ABS@"
+    .global s3_image_end
+s3_image_end:
+    .balign 4

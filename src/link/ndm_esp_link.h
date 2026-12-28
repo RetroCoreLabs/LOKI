@@ -8,6 +8,7 @@
 **   - PING answered with PONG (same tag and cookie);                     **
 **   - CHAR_* to the terminal server's client, HDLC_* to the route of its **
 **     channel; anything else counted as unknown;                         **
+**   - FW_* to the firmware receiver, when there is one;                   **
 **   - the next payload filled terminal bytes first, then HDLC pieces     **
 **     (docs/COMPANION-LINK.md section 6);                                 **
 **   - a new RP2350 session ends every terminal session and resets every **
@@ -28,6 +29,7 @@
 #include "ndm_link_proto.h"
 #include "ndm_char_client.h"
 #include "ndm_hdlc_route.h"
+#include "ndm_fw_update.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +43,7 @@ typedef struct
     ndm_char_client  *cc;                     /* may be NULL */
     ndm_hdlc_route   *route[NDM_EL_MAX_ROUTES];
     unsigned          n_routes;
+    ndm_fw_rx        *fw;                     /* firmware updates; may be NULL      */
 
     bool              up;                     /* the RP2350's HELLO has arrived     */
     bool              paired;                 /* an RP2350 session has been seen     */
@@ -59,6 +62,13 @@ typedef struct
 /** @param session  this boot's random session id, 1..255. */
 void ndm_el_init(ndm_esp_link *l, uint8_t session, const char *build, ndm_char_client *cc);
 bool ndm_el_add_route(ndm_esp_link *l, ndm_hdlc_route *r);
+
+/** Accept new firmware from the RP2350 through `fw` (ndm_fw_update.h). */
+void ndm_el_set_fw(ndm_esp_link *l, ndm_fw_rx *fw);
+
+/** New firmware is in place and the RP2350 has acknowledged the result:
+ *  the sketch may restart now. */
+bool ndm_el_fw_restart_ready(const ndm_esp_link *l);
 
 /** Should the ESP raise RDY (it has data or owes an acknowledgement)? */
 bool ndm_el_wants_exchange(ndm_esp_link *l);

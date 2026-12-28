@@ -120,6 +120,10 @@ a window of two keeps the link busy.
 - **New session = the peer (re)booted.** Expect `SEQ` 1 next, drop every queued and unacknowledged
   frame, number our own frames from 1 again, tell the application (it starts again with `HELLO`).
   After both chips boot, the first exchange only swaps sessions; the `HELLO`s go in the second.
+- **The same session number twice.** A chip that restarts can draw the number it had before; the peer
+  would then not see the restart, and both ends would repeat for ever (seen on the rev1 board,
+  2026-12-28). So: if the first valid frame a chip receives after its start already carries its own
+  number in `ACK_SESSION`, it takes the next number.
 
 Host test (`test/host/test_link_proto.c`): clean link, a link with about 1 frame in 7 corrupted in
 each direction, and a reboot in the middle of a stream; every message arrives exactly once, in order.
@@ -288,6 +292,29 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
 - To check before building: the longest time each ND driver lets a transfer take before it
   reports an error, against a round trip over Wi-Fi (NOT MEASURED).
 
+### 6.7 New firmware for the ESP32 - implemented, host-tested, run on the rev1 board
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0x90 | `FW_BEGIN` | RP → ESP | u32 size, u32 CRC-32 of the whole program. `TAG` numbers the update, 1–255 |
+| 0x91 | `FW_READ` | ESP → RP | u32 offset, u32 length (≤ 4096): send me this piece |
+| 0x92 | `FW_DATA` | RP → ESP | u32 offset, bytes; in order, exactly what was asked for |
+| 0x93 | `FW_ABORT` | RP → ESP | – (the ESP keeps its old program) |
+| 0x9F | `FW_RESULT` | ESP → RP | u8: 0 ok, 1 size, 2 flash, 3 CRC, 4 the ESP's own check refused it, 5 out of step |
+
+- The program goes into the app slot that is not running. After `FW_RESULT` 0 has been acknowledged the
+  ESP restarts into it **on trial**: it is kept once the RP2350's `HELLO` has arrived; no link within
+  60 s, or a crash before that, and the old program starts again.
+- The build string in the ESP's `HELLO` ends in the first 8 hex digits of the program's ELF SHA-256, the
+  same bytes that stand at offset 0xB0 of the `.bin`: so LOKI can tell whether the S3 runs what is packed.
+- Console: `link update` (packed in with CMake `NDM_ESP_IMAGE`), `link update sd [file]` (default
+  `/loki-esp.bin`). Only an ESP that already runs a LOKI program can be updated this way.
+- To pack it: run `esp32/loki-esp/build.ps1`, copy `loki-esp.ino.bin` to `build/loki-esp.bin`, configure
+  with `-DNDM_ENABLE_LINK=ON -DNDM_ESP_IMAGE=build/loki-esp.bin`.
+- Run on the first rev1 board, 2026-12-28: 923,664 bytes in 7.5 s and 11.5 s; a program with one
+  changed bit was refused; the RP2350 taken away at 50 % left the old program running; taken away right
+  after the update, the ESP went back to its old program by itself. NOT RUN: `link update sd` with a card.
+
 Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 
 ## 7. Terminal server
@@ -442,7 +469,13 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
 4. Later: `FILE_*` and FTP to the SD card, with the in-use rule.
-5. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
+5. Remote update from GitHub releases, started from the console: the ESP downloads the release files
+   over Wi-Fi (HTTPS) and writes them to LOKI's SD card with `FILE_*`; LOKI checks them, then updates the
+   ESP (§6.7) and itself. Still to build: the release files and their checksum list, the download, and
+   LOKI's own update. For that last one the RP2350 boot ROM has two program slots and "try before you
+   buy" (go back if the new program does not confirm itself); it needs a partition table on the flash,
+   loaded once over USB, that leaves the settings and config sectors at the end of the flash alone.
+6. SSH in front of the same console (size checked on the S3, §11; run-time RAM still to measure).
 
 ## 13. Open points
 
@@ -452,3 +485,5 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
 - Mapping of terminal lines and HDLC channels to the emulated controllers in the device layer.
 - CRC in hardware (RP2350 DMA sniffer, `esp_rom_crc32_le`) once both ends work in software.
 - Whether the RP2350 should reset a silent ESP automatically, and after how long.
+- During `link update` the RP2350 counted 9 handshake timeouts (no frame lost or damaged). Cause not
+  established; the ESP writing its flash at that moment is only a guess.

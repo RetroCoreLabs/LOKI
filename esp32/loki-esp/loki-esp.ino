@@ -24,6 +24,7 @@
 #include "link_spi.h"
 #include "net.h"
 #include "console.h"
+#include "fw_update.h"
 #include "ndm_esp_link.h"
 #include "ndm_term_server.h"
 #include "ndm_hdlc_route.h"
@@ -44,6 +45,7 @@ static ndm_term_server g_ts;
 static ndm_hdlc_route  g_routes[LOKI_HDLC_CHANNELS];
 static ndm_esp_link    g_link;
 static bool            g_spi_ok;
+static char            g_build[40];
 
 void setup()
 {
@@ -58,7 +60,11 @@ void setup()
     do
         session = (uint8_t)(esp_random() & 0xFFu);
     while (session == 0u);
-    ndm_el_init(&g_link, session, LOKI_ESP_BUILD, &g_ts.cc);
+    /* HELLO carries the revision and the build id: LOKI compares the id with
+     * the firmware it has packed (`link update`). */
+    snprintf(g_build, sizeof(g_build), "%s %s", LOKI_ESP_BUILD, fw_build_id());
+    ndm_el_init(&g_link, session, g_build, &g_ts.cc);
+    fw_begin(&g_link);
     for (ch = 0u; ch < LOKI_HDLC_CHANNELS; ch++)
     {
         ndm_hr_init(&g_routes[ch], (uint8_t)ch,
@@ -78,6 +84,7 @@ void loop()
     if (g_spi_ok)
         link_spi_poll(&g_link);
     net_poll(now);
+    fw_poll(&g_link, now);
     console_poll();
     delay(1);           /* let the idle task run; the link is polled 1000 times a second */
 }

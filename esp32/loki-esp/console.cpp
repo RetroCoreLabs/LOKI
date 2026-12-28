@@ -12,6 +12,7 @@
 #include "net.h"
 #include "link_spi.h"
 #include "ndm_hdlc_route.h"
+#include "fw_update.h"
 
 static loki_settings       *s_set;
 static const ndm_esp_link  *s_link;
@@ -59,6 +60,8 @@ static void status(void)
                   s_link->up ? "up" : "down", s_link->peer_build,
                   (unsigned long)link_spi_count(), (unsigned long)s_link->frames_bad,
                   (unsigned long)s_link->peer_resets);
+    fw_status(buf, sizeof(buf));
+    Serial.print(buf);
     Serial.printf("last password check %lu ms\r\n", (unsigned long)users_last_hash_ms());
 }
 

@@ -99,7 +99,13 @@ typedef enum
     NDM_LINK_MSG_FILE_CLOSE       = 0x77,
     NDM_LINK_MSG_FILE_DELETE      = 0x78,
     NDM_LINK_MSG_FILE_RENAME      = 0x79,
-    NDM_LINK_MSG_FILE_RESULT      = 0x7F
+    NDM_LINK_MSG_FILE_RESULT      = 0x7F,
+    /* 0x90-0x9F: new firmware for the ESP32 (ndm_fw_update.h) */
+    NDM_LINK_MSG_FW_BEGIN         = 0x90,
+    NDM_LINK_MSG_FW_READ          = 0x91,
+    NDM_LINK_MSG_FW_DATA          = 0x92,
+    NDM_LINK_MSG_FW_ABORT         = 0x93,
+    NDM_LINK_MSG_FW_RESULT        = 0x9F
 } ndm_link_msg_type;
 
 /* HDLC_FRAME flags (docs/COMPANION-LINK.md sec 8). */
@@ -124,6 +130,9 @@ typedef enum
 
 /* ---- CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320) -------------------- */
 uint32_t ndm_link_crc32(const uint8_t *data, size_t len);
+
+/** The same CRC in pieces: start with crc = 0 and pass each result back in. */
+uint32_t ndm_link_crc32_add(uint32_t crc, const uint8_t *data, size_t len);
 
 /* ---- one frame ----------------------------------------------------------- */
 typedef enum

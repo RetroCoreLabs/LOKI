@@ -211,6 +211,23 @@ if(NDM_ENABLE_LINK AND NOT NDM_HAL STREQUAL "card")
     message(FATAL_ERROR "NDM_ENABLE_LINK=ON needs NDM_HAL=card (the link is wired on the LOKI board)")
 endif()
 
+# The ESP32-S3 firmware to pack into this one, for the console's `link update`:
+# the .bin that esp32/loki-esp/build.ps1 makes. Empty = none packed (the SD card
+# way still works). It adds the file's size to the flash image, no RAM.
+set(NDM_ESP_IMAGE "" CACHE FILEPATH "ESP32-S3 program (.bin) to pack in, needs NDM_ENABLE_LINK")
+if(NDM_ESP_IMAGE)
+    if(NOT NDM_ENABLE_LINK)
+        message(FATAL_ERROR "NDM_ESP_IMAGE needs NDM_ENABLE_LINK=ON")
+    endif()
+    if(NDM_RUN_FROM_RAM)
+        message(FATAL_ERROR "NDM_ESP_IMAGE cannot go with NDM_RUN_FROM_RAM: it would be copied to RAM, which is too small")
+    endif()
+    get_filename_component(NDM_ESP_IMAGE_ABS "${NDM_ESP_IMAGE}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+    if(NOT EXISTS "${NDM_ESP_IMAGE_ABS}")
+        message(FATAL_ERROR "NDM_ESP_IMAGE: ${NDM_ESP_IMAGE_ABS} does not exist; run esp32/loki-esp/build.ps1")
+    endif()
+endif()
+
 # Bench test of a new LOKI board: console `hwtest` (advanced). Drives the
 # latches, BD drivers and control lines only when a test runs, so it may only
 # be built when no real-pins bus back end owns those pins.
@@ -442,7 +459,16 @@ if(NDM_ENABLE_LINK)
         src/link/ndm_link_char.c         # CHAR_* ports: terminals, printer, tape (host-tested)
         src/link/ndm_char_ports.c        # the port table: terminal lines + LOKI console
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
+        src/link/ndm_fw_update.c         # new firmware for the ESP32 (host-tested)
+        src/app/s3update.c               # console `link`, `link update`
     )
+    if(NDM_ESP_IMAGE)
+        configure_file(src/app/s3_image.S.in ${CMAKE_CURRENT_BINARY_DIR}/s3_image.S @ONLY)
+        target_sources(ndmodule_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/s3_image.S)
+        # a new .bin must be packed again without a clean build
+        set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/s3_image.S PROPERTIES
+            OBJECT_DEPENDS "${NDM_ESP_IMAGE_ABS}")
+    endif()
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/link)
     target_link_libraries(ndmodule_core PUBLIC hardware_spi pico_rand)
 endif()
@@ -472,6 +498,7 @@ target_compile_definitions(ndmodule_core PUBLIC
     NDM_BUS_PIO=$<BOOL:${NDM_BUS_PIO}>
     NDM_ENABLE_NDFS=$<BOOL:${NDM_ENABLE_NDFS}>
     NDM_ENABLE_LINK=$<BOOL:${NDM_ENABLE_LINK}>
+    NDM_ESP_IMAGE_PACKED=$<BOOL:${NDM_ESP_IMAGE}>
     NDM_ENABLE_HWTEST=$<BOOL:${NDM_ENABLE_HWTEST}>
     NDM_ENABLE_MEMCARD=$<BOOL:${NDM_ENABLE_MEMCARD}>
     NDM_RUN_FROM_RAM=$<BOOL:${NDM_RUN_FROM_RAM}>

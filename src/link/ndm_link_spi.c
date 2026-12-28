@@ -80,6 +80,7 @@ static SemaphoreHandle_t s_lock;
 static TaskHandle_t      s_task;
 static ndm_link_rx_handler s_rx_handler;
 static ndm_char_link       s_char;     /* character ports; under s_lock */
+static ndm_fw_tx           s_fw;       /* new firmware for the ESP; under s_lock */
 
 static uint8_t s_tx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
 static uint8_t s_rx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
@@ -242,7 +243,10 @@ static void refill_and_set_req(void)
             /* Character traffic first (typing echo must not wait behind a
              * bulk transfer), only once the ESP has said HELLO. */
             if (s_up)
+            {
                 ndm_char_fill(&s_char, &s_out);
+                ndm_fw_tx_fill(&s_fw, &s_out);
+            }
             if (s_out.len > 0u && ndm_link_arq_queue(&s_arq, s_out.buf, s_out.len))
             {
                 ndm_link_payload_clear(&s_out);
@@ -337,6 +341,16 @@ static void dispatch(const uint8_t *payload, uint16_t len)
                     xSemaphoreGive(s_lock);
                 }
             }
+            else if ((m.type & 0xF0u) == 0x90u)
+            {
+                /* FW_*: the ESP asks for a piece of its new firmware, or
+                 * says how it ended (ndm_fw_update.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    (void)ndm_fw_tx_handle(&s_fw, &m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
             else if (s_rx_handler != NULL)
             {
                 s_rx_handler(&m);
@@ -401,6 +415,7 @@ static void exchange(void)
         if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
         {
             ndm_char_peer_reset(&s_char);   /* its sessions are gone */
+            ndm_fw_tx_peer_reset(&s_fw);
             ndm_link_payload_clear(&s_out);
             xSemaphoreGive(s_lock);
         }
@@ -509,6 +524,7 @@ void ndm_link_start(void)
     s_lock = xSemaphoreCreateMutex();
     s_last_tx_tick = 0;
     ndm_char_ports_init(&s_char);
+    ndm_fw_tx_init(&s_fw);
 #if NDM_ENABLE_BUSSIM
     nd_terminal_backend_set_console_hook(link_console_hook);
 #endif
@@ -574,4 +590,55 @@ void ndm_link_get_status(ndm_link_status *out)
     *out = s_status;
     out->proto = s_arq.stats;
     out->up = s_up;
+}
+
+/* ---- new firmware for the ESP: the console task's side of s_fw ------------ */
+
+static void link_wake(void)
+{
+    if (s_task != NULL)
+        xTaskNotifyGive(s_task);
+}
+
+bool ndm_link_fw_begin(uint32_t size, uint32_t crc)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_fw_tx_begin(&s_fw, size, crc);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+bool ndm_link_fw_supply(uint32_t offset, const uint8_t *data, uint32_t len)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    /* An update that ended a moment ago needs nothing any more: no error. */
+    ok = s_fw.state != NDM_FW_TX_RUNNING || ndm_fw_tx_supply(&s_fw, offset, data, len);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+void ndm_link_fw_cancel(void)
+{
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    ndm_fw_tx_cancel(&s_fw);
+    xSemaphoreGive(s_lock);
+    link_wake();
+}
+
+void ndm_link_fw_get(ndm_fw_tx *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    *out = s_fw;
+    xSemaphoreGive(s_lock);
 }

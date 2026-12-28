@@ -54,8 +54,14 @@ static uint8_t seq_next(uint8_t seq)
  * gives 0xCBF43926, test_link_proto.c). */
 uint32_t ndm_link_crc32(const uint8_t *data, size_t len)
 {
-    uint32_t crc = 0xFFFFFFFFu;
+    return ndm_link_crc32_add(0u, data, len);
+}
+
+uint32_t ndm_link_crc32_add(uint32_t crc, const uint8_t *data, size_t len)
+{
     size_t i;
+
+    crc ^= 0xFFFFFFFFu;
 
     for (i = 0u; i < len; i++)
     {
@@ -298,6 +304,17 @@ unsigned ndm_link_arq_receive(ndm_link_arq *a, const uint8_t *in,
             a->stats.rx_bad++;
         }
         return NDM_LINK_RX_BAD;
+    }
+
+    /* The first frame we hear in this life already knows our session number.
+     * It can only know it from our PREVIOUS life: we happened to draw the same
+     * number again, so the peer has not noticed that we restarted, and each end
+     * would wait for ever for a SEQ of the other life. Take another number; the
+     * peer then sees a new session. (If instead it did hear us in this life and
+     * its first answers were lost, this only costs one more start.) */
+    if (a->peer_session == 0u && f.ack_session == a->session)
+    {
+        a->session = seq_next(a->session);
     }
 
     /* A new peer session: the peer has (re)booted. Whatever we had queued was

@@ -52,6 +52,14 @@ Reports: `vector-drafts/review-2026-12-19/` (`LOKI-erc.json`, `LOKI-drc.json`, `
 - The antenna keep-out (x 128.9-139.3, y 117.6-144.8) is therefore under the USB-C end, and the antenna sits over copper near the left edge. The effect on Wi-Fi range is not measured.
 - Rev2: turn the MOD2 outline and the text round (or turn J4/J5), and put the keep-out under the real antenna end. With the pads as they are, the USB-C opens towards J1: check there is room for the plug.
 
+### 4d. Program the S3 from LOKI whatever is on it (decided by Ronny, 2026-12-28)
+- Wanted: the RP2350 loads the ESP32-S3 when it is empty, runs demo code, LOKI code or a broken program. Rev1 can only update an S3 that already runs a LOKI program (`link update`).
+- That needs the S3's ROM loader, so the RP2350 must control EN (there already, ESP_RESET_n) **and GPIO0** (low at reset = loader), and reach U0TXD / U0RXD (IO43 / IO44).
+- **The LOLIN S3 mini does not bring GPIO0 out to its pin rows** (WEMOS pinout picture s3_mini_v1.0.0: only the "0" button has it). Extra wires on LOKI are not enough. Choose one: an ESP32-S3 module soldered on LOKI, or another plug-in S3 board that has GPIO0 on a pin.
+- IO43 / IO44 go to J6 (UART) today through R33 / R34: decide how J6 and the loader share them.
+- LOKI uses all 42 free RP2350 pins. GPIO0 and GPIO1 (REQ / RDY) can also be UART0 TX / RX and the link is idle while loading, so sharing them is worth checking; the S3's ROM prints on U0TXD at start and must not look like RDY. NOT VALIDATED.
+- Firmware: the ROM loader's serial protocol (what esptool speaks) on the RP2350.
+
 ### 5. Title block against outline
 - Title block: "280 x 100 mm", "depth 280 mm".
 - Board outline as drawn: 99.8 x 98.46 mm.

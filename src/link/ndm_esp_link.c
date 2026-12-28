@@ -24,6 +24,17 @@ bool ndm_el_add_route(ndm_esp_link *l, ndm_hdlc_route *r)
     return true;
 }
 
+void ndm_el_set_fw(ndm_esp_link *l, ndm_fw_rx *fw)
+{
+    l->fw = fw;
+}
+
+bool ndm_el_fw_restart_ready(const ndm_esp_link *l)
+{
+    /* tx_count: frames the RP2350 has not acknowledged yet */
+    return l->fw != NULL && ndm_fw_rx_restart_ready(l->fw) && l->arq.tx_count == 0u;
+}
+
 /* Put HELLO / PONG, then (once up) terminal bytes, then HDLC pieces. */
 static void fill(ndm_esp_link *l, ndm_link_payload *p)
 {
@@ -53,6 +64,8 @@ static void fill(ndm_esp_link *l, ndm_link_payload *p)
         ndm_cc_fill(l->cc, p);
     for (i = 0u; i < l->n_routes; i++)
         ndm_hr_fill(l->route[i], p);
+    if (l->fw != NULL)
+        ndm_fw_rx_fill(l->fw, p);
 }
 
 bool ndm_el_wants_exchange(ndm_esp_link *l)
@@ -90,6 +103,8 @@ static void peer_reset(ndm_esp_link *l)
         ndm_cc_peer_reset(l->cc);
     for (i = 0u; i < l->n_routes; i++)
         ndm_hr_peer_reset(l->route[i]);
+    if (l->fw != NULL)
+        ndm_fw_rx_peer_reset(l->fw);
 }
 
 static void dispatch(ndm_esp_link *l, const ndm_link_msg *m)
@@ -134,6 +149,8 @@ static void dispatch(ndm_esp_link *l, const ndm_link_msg *m)
     for (i = 0u; i < l->n_routes; i++)
         if (ndm_hr_handle(l->route[i], m))
             return;
+    if (l->fw != NULL && ndm_fw_rx_handle(l->fw, m))
+        return;
     l->unknown_msgs++;
 }
 
