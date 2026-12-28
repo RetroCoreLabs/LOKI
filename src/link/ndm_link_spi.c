@@ -23,7 +23,6 @@
 **   - media, terminal, HDLC and file messages (handed to the rx handler; **
 **     none is installed yet, so requests get ERROR "unknown type")       **
 **   - hardware CRC (DMA sniffer) - software CRC until both ends work     **
-**   - a `link` console command (ndm_link_get_status() is ready for it)   **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

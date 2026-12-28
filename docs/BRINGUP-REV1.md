@@ -50,12 +50,19 @@ Measured at J1 (DIN 41612, row A/B/C and pin number):
 
 ## 5. Add the S3 mini
 
-- Power off, plug the S3 mini into J4/J5 (USB-C at the marked end). Bench limit 500 mA (Wi-Fi peaks).
+- **The text printed on rev1 for the S3 mini is WRONG by half a turn.** Ignore "USB-C THIS END" and the
+  "ANTENNA" arrow inside the LOLIN S3 MINI frame. Right: **S3 USB-C towards the ND connector (J1),
+  antenna towards the board edge at the Olimex's USB end**, chip side up. Check: the module's EN pin is on
+  J4 pin A1, the corner nearest that board edge. Backwards, D4 puts about 4.5 V on EN (3.6 V at most), the
+  S3's own 5 V reaches RP2350 GPIO2 through R30 (1 k), and neither reset nor link works.
+- Power off (both USB cables out), plug the S3 mini into J4/J5. Bench limit 500 mA (Wi-Fi peaks).
 - Expect ESP_3V3 ≈ 3.3 V at J10 pin 11 or 12 (pins 9/10 are GND).
 - Back-feed: bench supply and Olimex USB off, **only the S3 mini's USB** in: 5V_LOCAL (C1) and
   5V_BUS stay near 0 V (D4, D1).
 - Reset: `hwtest bench` then `hwtest esp` (in a build without the companion link), or with the
   Olimex out, briefly short J2 pin 6 (ESP_RESET_n) to GND — the S3 restarts (R30 1 kΩ makes it safe).
+- With the companion link built in (`NDM_ENABLE_LINK=ON`, the S3 running `esp32/loki-esp`): `link` must
+  show UP with 0 bad frames; `link reset` must raise "S3 sessions seen" by one, and the link comes back.
 
 ## 6. Logic on the bench — `hwtest`
 

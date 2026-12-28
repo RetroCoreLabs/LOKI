@@ -404,6 +404,7 @@ if(NDM_ENABLE_NDFS)
         ${NDFS_DIR}/src/filesystem.c
         ${NDFS_DIR}/src/backend_stdio.c   # empty without NDFS_WITH_STDIO_BACKEND
         ${NDFS_DIR}/src/image_creator.c
+        ${NDFS_DIR}/src/boot_blobs.c      # boot code image_creator.c writes into new images (const, stays in flash)
         ${NDFS_DIR}/src/boot_loader.c
         ${NDFS_DIR}/src/sintran.c
         ${NDFS_DIR}/src/xat.c

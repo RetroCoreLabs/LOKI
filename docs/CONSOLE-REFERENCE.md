@@ -54,6 +54,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `debug` | ✓ | enter bus debug mode (§6.5) |
 | `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
+| `link` / `link reset` | ✓ | link to the ESP32-S3: up or down, frame and error counts; `reset` restarts the S3 (built with `NDM_ENABLE_LINK`) |
 | `hwtest <test>` | ✓ | bench test of a new LOKI board: `pins`, `watch`, `bench`, `loop`, `ctl`, `all`, `bd`, `assert`, `int`, `daisy`, `esp` — bench only, see [BRINGUP-REV1.md](BRINGUP-REV1.md) (not built with a real-pins bus back end) |
 
 ## 6.4 `dos>` — FAT filesystem shell (`src/app/dos.c`)

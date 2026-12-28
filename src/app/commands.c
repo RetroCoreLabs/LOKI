@@ -49,6 +49,10 @@ static uint32_t sram_heap_free(void)
 #include "nd_memcard_psram.h" /* `memcard`: memory card status + self-test */
 #endif
 
+#if NDM_ENABLE_LINK
+#include "ndm_link_spi.h"     /* `link`: companion link to the ESP32-S3 */
+#endif
+
 #if NDM_ENABLE_DEBUG
 #include "ndm_dbg.h"
 #endif
@@ -78,6 +82,9 @@ static void handle_guard(const char *args);
 /* Forward decl: defined near the bottom, referenced in the ROOT table. */
 static void handle_led(const char *args);
 static void handle_config(const char *args);
+#if NDM_ENABLE_LINK
+static void handle_link(const char *args);
+#endif
 
 /* The ROOT table. Adding a command = adding a row; `help` walks this same
  * array, so the help text physically cannot drift from what is implemented. */
@@ -111,6 +118,9 @@ static const command ROOT_COMMANDS[] = {
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
 #if NDM_ENABLE_HWTEST
     { "hwtest", "bench test of a new LOKI board: hwtest help",  handle_hwtest, true },
+#endif
+#if NDM_ENABLE_LINK
+    { "link",  "link to the ESP32-S3: status; link reset = restart the S3", handle_link, true },
 #endif
 #if NDM_ENABLE_MEMCARD
     { "memcard", "memory card status; memcard test = self-test (wipes it)", handle_memcard, true },
@@ -494,3 +504,39 @@ void process_command(char *input)
 
     printf("unknown command '%s' - try 'help'\r\n", name);
 }
+
+#if NDM_ENABLE_LINK
+/* `link`: what the companion link has counted. `link reset` pulses ESP_RESET_n:
+ * a peer reset counted afterwards proves both the reset wire and the SPI wires. */
+static void handle_link(const char *args)
+{
+    ndm_link_status st;
+
+    if (strcasecmp(args, "reset") == 0)
+    {
+        ndm_link_esp_reset();
+        printf("link: ESP_RESET_n pulsed low and released; the S3 mini restarts\r\n");
+        return;
+    }
+    if (args[0] != '\0')
+    {
+        printf("usage: link | link reset\r\n");
+        return;
+    }
+    ndm_link_get_status(&st);
+    printf("\r\nLINK      %s   peer \"%s\"   SPI %lu Hz\r\n",
+           st.up ? "UP" : "down", st.peer_build, (unsigned long)st.spi_hz);
+    printf("FRAMES    exchanges %lu   data in %lu   data out %lu\r\n",
+           (unsigned long)st.proto.exchanges, (unsigned long)st.proto.rx_data,
+           (unsigned long)st.proto.tx_data);
+    printf("ERRORS    bad %lu   not armed %lu   repeats %lu   resent %lu   stale %lu\r\n",
+           (unsigned long)st.proto.rx_bad, (unsigned long)st.proto.rx_not_armed,
+           (unsigned long)st.proto.rx_dup, (unsigned long)st.proto.tx_retx,
+           (unsigned long)st.proto.rx_stale);
+    printf("TIMEOUTS  handshake %lu   dma %lu   dropped %lu\r\n",
+           (unsigned long)st.hs_timeouts, (unsigned long)st.dma_timeouts,
+           (unsigned long)st.tx_dropped);
+    printf("RESETS    S3 sessions seen %lu   asked for here %lu\r\n",
+           (unsigned long)st.proto.peer_resets, (unsigned long)st.esp_resets);
+}
+#endif

@@ -2,7 +2,9 @@
 
 Status 2026-12-16: **draft**. The RP2350 side exists as a stub (`src/link/`, build option
 `NDM_ENABLE_LINK`, default OFF): SPI0 master with DMA, REQ/RDY handshake, and a host-tested
-frame/retransmission core. Nothing has run on hardware and there is no ESP32 firmware yet.
+frame/retransmission core. **First run on a rev1 board 2026-12-28**: link up at 9.375 MHz, 0 bad frames in
+48 exchanges, reset through `ESP_RESET_n` works (console `link`, `link reset`). Wi-Fi, terminal and HDLC
+traffic have not been run on hardware.
 
 ## 1. What the link is for
 

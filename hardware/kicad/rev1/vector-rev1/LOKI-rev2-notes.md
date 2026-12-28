@@ -46,6 +46,12 @@ Reports: `vector-drafts/review-2026-12-19/` (`LOKI-erc.json`, `LOKI-drc.json`, `
 - JLCPCB's footprint check (`jlcpcb_placement_check.py`, TDV2USB repo): with the placement row at Mid X 104.55 the four signal pins land exactly, but the two retention tabs sit 0.4 mm toward the back, inside LOKI's larger Molex tab pads. Workable for rev1, not a match.
 - Rev2: use ODIN's `ODIN:Megastar_ZX-MX1.25-4PWT` footprint (ODIN `hardware/kicad/rev1/footprints/ODIN.pretty`, drawn to the Megastar drawing: four 0.7 x 1.7 mm signal pads at 1.25 mm, two 1.8 x 2.5 mm tabs 2.45 mm outside the end pins and 2.5 mm behind the pin row), then regenerate `positions.csv` and run the check again.
 
+### 4c. S3 mini direction is printed the wrong way round (found on the first board, 2026-12-28)
+- The silkscreen ("USB-C THIS END", "ANTENNA" arrow) and the MOD2 outline put the module's USB-C at the left board edge. The J4/J5 pads need the opposite: EN (A1) is at the module's antenna end, 3V3 (A8) and VBUS (D8) at its USB-C end (WEMOS pinout picture, s3_mini_v1.0.0). The pads are right, the text and outline are wrong.
+- Proved on the board: fitted as printed, no reset and no link; turned half a turn, the link runs and ESP_RESET_n restarts the S3.
+- The antenna keep-out (x 128.9-139.3, y 117.6-144.8) is therefore under the USB-C end, and the antenna sits over copper near the left edge. The effect on Wi-Fi range is not measured.
+- Rev2: turn the MOD2 outline and the text round (or turn J4/J5), and put the keep-out under the real antenna end. With the pads as they are, the USB-C opens towards J1: check there is room for the plug.
+
 ### 5. Title block against outline
 - Title block: "280 x 100 mm", "depth 280 mm".
 - Board outline as drawn: 99.8 x 98.46 mm.
@@ -61,7 +67,7 @@ Reports: `vector-drafts/review-2026-12-19/` (`LOKI-erc.json`, `LOKI-drc.json`, `
 
 ## Not checked in this review
 
-- The custom footprints against their drawings: Olimex BB48R sockets (J2, J3), LOLIN S3 mini sockets (J4, J5), DIN41612 (J1).
+- The custom footprints against their drawings: Olimex BB48R sockets (J2, J3), LOLIN S3 mini sockets (J4, J5; checked 2026-12-28, see 4c), DIN41612 (J1).
 - J1 pin assignment against the backplane.
 - Bus timing.
 - Part stock.
