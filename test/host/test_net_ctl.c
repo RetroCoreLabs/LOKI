@@ -14,7 +14,8 @@
 /* ---- the sketch's part: a radio that does what the test says ---- */
 static struct
 {
-    int  scans, joins, forgets;
+    int  scans, joins, forgets, pings;
+    char host[NDM_NET_HOST_MAX + 1u];
     bool refuse;
     char ssid[NDM_NET_SSID_MAX + 1u], pass[NDM_NET_PASS_MAX + 1u];
     ndm_net_state st;
@@ -27,7 +28,8 @@ static bool r_join(void *c, const char *s, const char *p)
     (void)c; R.joins++; strcpy(R.ssid, s); strcpy(R.pass, p); return !R.refuse;
 }
 static bool r_forget(void *c) { (void)c; R.forgets++; return !R.refuse; }
-static const ndm_net_ops OPS = { r_state, r_scan, r_join, r_forget };
+static bool r_ping(void *c, const char *h) { (void)c; R.pings++; strcpy(R.host, h); return !R.refuse; }
+static const ndm_net_ops OPS = { r_state, r_scan, r_join, r_ping, r_forget };
 
 static ndm_link_arq     g_arq;
 static ndm_net_cli      g_cli;
@@ -280,6 +282,82 @@ int main(void)
     pump(10);
     CHECK_EQ(R.scans, 2, "and the next request works");
     CHECK_EQ(g_el.unknown_msgs, 0u, "no unknown message");
+
+    printf("7. ping\n");
+    {
+        static const uint8_t ip[4] = { 10u, 0u, 200u, 7u };
+        char     h64[65];
+        unsigned i;
+
+        memset(h64, 'h', 64u); h64[64] = '\0';
+        fresh();
+        CHECK(!ndm_net_cli_ping(&g_cli, "") && !ndm_net_cli_ping(&g_cli, h64), "impossible ones refused here");
+        h64[63] = '\0';
+        CHECK(ndm_net_cli_ping(&g_cli, h64), "the longest name");
+        pump(10);
+        CHECK(strcmp(R.host, h64) == 0, "arrives whole");
+        ndm_net_srv_pong(&g_srv, ip, true, 300u);
+        pump(6);
+        CHECK(g_cli.state == NDM_NET_CLI_RUNNING && g_cli.n_pong == 1u, "the first answer is there before the end");
+        CHECK(g_cli.pong[0].ok && g_cli.pong[0].ms == 300u && memcmp(g_cli.pong[0].ip, ip, 4u) == 0, "all of it");
+        ndm_net_srv_pong(&g_srv, ip, false, 0u);
+        ndm_net_srv_pong(&g_srv, ip, true, 70000u);
+        ndm_net_srv_pong(&g_srv, ip, true, 0u);
+        ndm_net_srv_pong(&g_srv, ip, true, 1u);         /* one too many */
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        pump(10);
+        ended(NDM_NET_OK, "done");
+        CHECK_EQ(g_cli.n_pong, NDM_NET_PINGS, "as many as were sent");
+        CHECK(!g_cli.pong[1].ok, "no answer");
+        CHECK_EQ(g_cli.pong[2].ms, 0xFFFF, "a time too long to tell is the longest");
+        CHECK(g_cli.pong[3].ok && g_cli.pong[3].ms == 0u, "under a millisecond");
+
+        CHECK(ndm_net_cli_ping(&g_cli, "nobody"), "asked");
+        CHECK_EQ(g_cli.n_pong, 0u, "the old answers are gone");
+        pump(10);
+        ndm_net_srv_end(&g_srv, NDM_NET_NO_HOST, 0u);
+        pump(10);
+        ended(NDM_NET_NO_HOST, "unknown name");
+
+        CHECK(ndm_net_cli_ping(&g_cli, "a"), "asked");
+        pump(10);
+        ndm_net_cli_cancel(&g_cli);
+        CHECK(ndm_net_cli_ping(&g_cli, "b"), "again at once");
+        pump(10);
+        ended(NDM_NET_BUSY, "the first still runs");
+        ndm_net_srv_pong(&g_srv, ip, true, 1u);
+        pump(10);
+        CHECK_EQ(g_cli.n_pong, 0u, "and its answers are not the second's");
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        pump(10);
+
+        CHECK(ndm_net_cli_ping(&g_cli, "c"), "asked");
+        pump(10);
+        g_damage = 3u;
+        for (i = 0u; i < NDM_NET_PINGS; i++)
+        {
+            ndm_net_srv_pong(&g_srv, ip, true, i + 1u);
+            pump(3);
+        }
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        pump(200);
+        g_damage = 0u;
+        ended(NDM_NET_OK, "over damaged frames");
+        CHECK_EQ(g_cli.n_pong, NDM_NET_PINGS, "all answers, each once");
+        for (i = 0u; i < g_cli.n_pong; i++)
+            CHECK_EQ(g_cli.pong[i].ms, i + 1u, "in order");
+
+        CHECK(ndm_net_cli_ping(&g_cli, "d"), "asked");
+        pump(10);
+        rp_boot(203u);
+        pump(20);
+        ndm_net_srv_pong(&g_srv, ip, true, 1u);
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        CHECK(!g_srv.result_due && g_srv.n_pong_sent == g_srv.n_pong, "nobody waits after a restart");
+        R.refuse = true;
+        CHECK(ndm_net_cli_ping(&g_cli, "e"), "asked"); pump(10); ended(NDM_NET_FAILED, "did not start");
+        CHECK_EQ(g_el.unknown_msgs, 0u, "no unknown message");
+    }
 
     TD_DONE();
 }

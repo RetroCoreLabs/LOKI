@@ -325,15 +325,20 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
 | 0xA3 | `NET_FOUND` | ESP → RP | i8 signal dBm, u8 flags (bit 0 asks for a password), name; strongest first, at most 24, each name once |
 | 0xA4 | `NET_JOIN` | RP → ESP | u8 length of the name, name, password → `NET_RESULT` |
 | 0xA5 | `NET_FORGET` | RP → ESP | – → `NET_RESULT` |
-| 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined; u8 reason (ESP-IDF code) |
+| 0xA6 | `NET_PING` | RP → ESP | name or IPv4 address, 1–63 characters → 4 × `NET_PONG`, then `NET_RESULT` |
+| 0xA7 | `NET_PONG` | ESP → RP | u8 answered (1) or not (0), u16 milliseconds (high byte first), 4 bytes address pinged; sent as each ping ends |
+| 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined, 7 no address for that name; u8 reason (ESP-IDF code) |
 
 - A new network is **tried first (15 s) and stored only once it has joined**; otherwise the stored one is
   kept and joined again. While the network is away the ESP tries again every 20 s.
 - The password goes one way. No message returns it, and LOKI's console neither shows nor keeps it. The
   ESP keeps it in its NVS, not encrypted.
-- Console: `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget`.
+- Console: `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget`;
+  `ping <address or name>` (4 pings, one a second, each waits 1 s for its answer).
 - Run on the first rev1 board, 2026-12-28: scan, a refused join (code 15, nothing stored), a join, and after
   a restart of the ESP the network was up again by itself in 3.6 s; telnet answered on port 23 both times.
+  `ping`: an address, a name, an unknown name, an address nobody has, ESC, ten in a row, and with the
+  network still down after a restart: each gave the right answer.
 
 Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 

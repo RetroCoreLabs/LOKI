@@ -113,6 +113,8 @@ typedef enum
     NDM_LINK_MSG_NET_FOUND        = 0xA3,
     NDM_LINK_MSG_NET_JOIN         = 0xA4,
     NDM_LINK_MSG_NET_FORGET       = 0xA5,
+    NDM_LINK_MSG_NET_PING         = 0xA6,
+    NDM_LINK_MSG_NET_PONG         = 0xA7,
     NDM_LINK_MSG_NET_RESULT       = 0xAF
 } ndm_link_msg_type;
 

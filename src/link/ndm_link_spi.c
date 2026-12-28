@@ -706,6 +706,18 @@ bool ndm_link_net_forget(void)
     return ok;
 }
 
+bool ndm_link_net_ping(const char *host)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_net_cli_ping(&s_net, host);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
 void ndm_link_net_cancel(void)
 {
     if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)

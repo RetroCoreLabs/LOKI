@@ -10,6 +10,7 @@
 #define STATE_HDR 7u    /* state, reason, rssi, ip[4]; then the name          */
 #define FOUND_HDR 2u    /* rssi, flags; then the name                         */
 #define FOUND_SECURED 0x01u
+#define PONG_LEN  7u    /* answered, ms high, ms low, ip[4]                   */
 
 /* A name from a message: not zero-ended there. */
 static void take_ssid(char *to, const uint8_t *from, uint16_t n)
@@ -85,6 +86,18 @@ bool ndm_net_cli_join(ndm_net_cli *c, const char *ssid, const char *pass)
     return true;
 }
 
+bool ndm_net_cli_ping(ndm_net_cli *c, const char *host)
+{
+    size_t n = strlen(host);
+
+    if (n == 0u || n > NDM_NET_HOST_MAX || !cli_begin(c, NDM_LINK_MSG_NET_PING))
+        return false;
+    memcpy(c->req, host, n);
+    c->req_len = (uint8_t)n;
+    c->n_pong  = 0u;
+    return true;
+}
+
 void ndm_net_cli_cancel(ndm_net_cli *c)
 {
     if (c->state == NDM_NET_CLI_RUNNING)
@@ -103,7 +116,7 @@ void ndm_net_cli_fill(ndm_net_cli *c, ndm_link_payload *p)
 bool ndm_net_cli_handle(ndm_net_cli *c, const ndm_link_msg *m)
 {
     if (m->type != NDM_LINK_MSG_NET_STATE && m->type != NDM_LINK_MSG_NET_FOUND &&
-        m->type != NDM_LINK_MSG_NET_RESULT)
+        m->type != NDM_LINK_MSG_NET_PONG && m->type != NDM_LINK_MSG_NET_RESULT)
         return false;
     if (c->state != NDM_NET_CLI_RUNNING || m->tag != c->tag)
         return true;                            /* an older request: ignore */
@@ -126,6 +139,17 @@ bool ndm_net_cli_handle(ndm_net_cli *c, const ndm_link_msg *m)
             f->rssi    = (int8_t)m->data[0];
             f->secured = (m->data[1] & FOUND_SECURED) != 0u;
             take_ssid(f->ssid, &m->data[FOUND_HDR], (uint16_t)(m->len - FOUND_HDR));
+        }
+    }
+    else if (m->type == NDM_LINK_MSG_NET_PONG && m->len >= PONG_LEN)
+    {
+        if (c->n_pong < NDM_NET_PINGS)
+        {
+            ndm_net_pong *g = &c->pong[c->n_pong++];
+
+            g->ok = m->data[0] != 0u;
+            g->ms = (uint16_t)((m->data[1] << 8) | m->data[2]);
+            memcpy(g->ip, &m->data[3], 4u);
         }
     }
     else if (m->type == NDM_LINK_MSG_NET_RESULT && m->len >= 2u)
@@ -190,6 +214,18 @@ void ndm_net_srv_found(ndm_net_srv *s, const char *ssid, int rssi, bool secured)
     s->found[i] = f;
 }
 
+void ndm_net_srv_pong(ndm_net_srv *s, const uint8_t ip[4], bool ok, uint32_t ms)
+{
+    ndm_net_pong *g;
+
+    if (!s->wanted || s->n_pong >= NDM_NET_PINGS)
+        return;
+    g     = &s->pong[s->n_pong++];
+    g->ok = ok;
+    g->ms = (uint16_t)((ms > 0xFFFFu) ? 0xFFFFu : ms);
+    memcpy(g->ip, ip, 4u);
+}
+
 void ndm_net_srv_end(ndm_net_srv *s, uint8_t status, uint8_t reason)
 {
     s->working = false;
@@ -216,6 +252,8 @@ static void srv_start(ndm_net_srv *s, uint8_t tag)
     s->result_due = false;
     s->n_found    = 0u;
     s->n_sent     = 0u;
+    s->n_pong      = 0u;
+    s->n_pong_sent = 0u;
 }
 
 static void srv_join(ndm_net_srv *s, const ndm_link_msg *m)
@@ -240,6 +278,22 @@ static void srv_join(ndm_net_srv *s, const ndm_link_msg *m)
     memset(pass, 0, sizeof(pass));
 }
 
+static void srv_ping(ndm_net_srv *s, const ndm_link_msg *m)
+{
+    char host[NDM_NET_HOST_MAX + 1u];
+
+    if (m->len == 0u || m->len > NDM_NET_HOST_MAX)
+    {
+        srv_refuse(s, m->tag, NDM_NET_BAD_DATA);
+        return;
+    }
+    memcpy(host, m->data, m->len);
+    host[m->len] = '\0';
+    srv_start(s, m->tag);
+    if (!s->ops->ping(s->ctx, host))
+        ndm_net_srv_end(s, NDM_NET_FAILED, 0u);
+}
+
 bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
 {
     switch (m->type)
@@ -251,6 +305,7 @@ bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
     case NDM_LINK_MSG_NET_SCAN:
     case NDM_LINK_MSG_NET_JOIN:
     case NDM_LINK_MSG_NET_FORGET:
+    case NDM_LINK_MSG_NET_PING:
         break;
     default:
         return false;
@@ -262,6 +317,10 @@ bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
     else if (m->type == NDM_LINK_MSG_NET_JOIN)
     {
         srv_join(s, m);
+    }
+    else if (m->type == NDM_LINK_MSG_NET_PING)
+    {
+        srv_ping(s, m);
     }
     else if (m->type == NDM_LINK_MSG_NET_SCAN)
     {
@@ -304,6 +363,18 @@ void ndm_net_srv_fill(ndm_net_srv *s, ndm_link_payload *p)
         if (ndm_link_msg_put(p, NDM_LINK_MSG_NET_RESULT, s->refuse_tag, d, 2u))
             s->refuse_due = false;
     }
+    while (s->n_pong_sent < s->n_pong)          /* each as soon as it is known */
+    {
+        const ndm_net_pong *g = &s->pong[s->n_pong_sent];
+
+        d[0] = g->ok ? 1u : 0u;
+        d[1] = (uint8_t)(g->ms >> 8);
+        d[2] = (uint8_t)g->ms;
+        memcpy(&d[3], g->ip, 4u);
+        if (!ndm_link_msg_put(p, NDM_LINK_MSG_NET_PONG, s->tag, d, PONG_LEN))
+            return;
+        s->n_pong_sent++;
+    }
     if (!s->result_due)
         return;
     while (s->n_sent < s->n_found)              /* the list before its result */
@@ -328,4 +399,5 @@ void ndm_net_srv_peer_reset(ndm_net_srv *s)
     s->state_due  = false;
     s->refuse_due = false;
     s->result_due = false;
+    s->n_pong_sent = s->n_pong;                 /* what is not sent yet: drop */
 }

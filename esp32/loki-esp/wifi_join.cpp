@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "wifi_join.h"
+#include "ping.h"
 
 typedef enum
 {
@@ -114,7 +115,13 @@ static bool op_forget(void *ctx)
     return settings_save(s_set);
 }
 
-static const ndm_net_ops OPS = { op_state, op_scan, op_join, op_forget };
+static bool op_ping(void *ctx, const char *host)
+{
+    (void)ctx;
+    return ping_start(host);
+}
+
+static const ndm_net_ops OPS = { op_state, op_scan, op_join, op_ping, op_forget };
 
 /* ---- a new network ------------------------------------------------------- */
 
@@ -244,6 +251,7 @@ void wifi_begin(loki_settings *s, ndm_esp_link *l)
 
 void wifi_poll(uint32_t now_ms)
 {
+    ping_poll(&s_srv, s_try == TRY_NONE && up());
     if (s_try != TRY_NONE)
     {
         try_poll(now_ms);

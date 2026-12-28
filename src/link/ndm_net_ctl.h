@@ -13,6 +13,9 @@
 **                               <-     NET_RESULT                        **
 **   NET_FORGET                  ->     drops the stored network          **
 **                               <-     NET_RESULT                        **
+**   NET_PING name or address    ->     looks it up, pings it             **
+**                               <-     NET_PONG, one per ping, at once   **
+**                               <-     NET_RESULT                        **
 **                                                                        **
 ** One request at a time; the TAG ties the answers to it. The password    **
 ** goes one way only: no message carries it back, and neither end keeps   **
@@ -38,6 +41,8 @@ extern "C" {
 #define NDM_NET_SSID_MAX   32u    /* IEEE 802.11                              */
 #define NDM_NET_PASS_MAX   64u    /* 8..63 characters, or 64 hex digits       */
 #define NDM_NET_FOUND_MAX  24u    /* the strongest ones are kept              */
+#define NDM_NET_HOST_MAX   63u    /* name or address to ping                  */
+#define NDM_NET_PINGS       4u    /* echo requests per NET_PING               */
 
 /* NET_RESULT status, and the reason a request ended. */
 typedef enum
@@ -48,7 +53,8 @@ typedef enum
     NDM_NET_FAILED,         /* radio or settings store did not do it          */
     NDM_NET_NOT_JOINED,     /* the network did not let us in; see `reason`     */
     NDM_NET_LINK_LOST,      /* the ESP restarted                              */
-    NDM_NET_CANCELLED       /* ended here                                     */
+    NDM_NET_CANCELLED,      /* ended here                                     */
+    NDM_NET_NO_HOST         /* ping: no address known for that name           */
 } ndm_net_status;
 
 typedef enum { NDM_NET_ST_OFF = 0, NDM_NET_ST_JOINING, NDM_NET_ST_UP } ndm_net_link_state;
@@ -71,6 +77,14 @@ typedef struct
     char    ssid[NDM_NET_SSID_MAX + 1u];
 } ndm_net_found;
 
+/* NET_PONG: how one ping went. */
+typedef struct
+{
+    bool     ok;            /* answered in time                               */
+    uint16_t ms;            /* ... after so long; 0 = under 1 ms              */
+    uint8_t  ip[4];         /* the address pinged                             */
+} ndm_net_pong;
+
 /* ---- RP2350 end ----------------------------------------------------------- */
 typedef enum { NDM_NET_CLI_IDLE = 0, NDM_NET_CLI_RUNNING, NDM_NET_CLI_ENDED } ndm_net_cli_state;
 
@@ -87,6 +101,8 @@ typedef struct
     ndm_net_state     net;      /* from the last NET_STATE                    */
     ndm_net_found     found[NDM_NET_FOUND_MAX];
     unsigned          n_found;
+    ndm_net_pong      pong[NDM_NET_PINGS];
+    unsigned          n_pong;   /* grows while the ping runs                  */
 } ndm_net_cli;
 
 void ndm_net_cli_init(ndm_net_cli *c);
@@ -97,6 +113,7 @@ bool ndm_net_cli_scan(ndm_net_cli *c);
 bool ndm_net_cli_forget(ndm_net_cli *c);
 /** @return false also when the name is empty or either text is too long. */
 bool ndm_net_cli_join(ndm_net_cli *c, const char *ssid, const char *pass);
+bool ndm_net_cli_ping(ndm_net_cli *c, const char *host);
 
 /** Stop waiting; a late answer is ignored. */
 void ndm_net_cli_cancel(ndm_net_cli *c);
@@ -113,6 +130,7 @@ typedef struct
      * ndm_net_srv_end() when it is over. false = could not start. */
     bool (*scan)(void *ctx);
     bool (*join)(void *ctx, const char *ssid, const char *pass);
+    bool (*ping)(void *ctx, const char *host);
     /* Done when it returns. */
     bool (*forget)(void *ctx);
 } ndm_net_ops;
@@ -121,7 +139,7 @@ typedef struct
 {
     const ndm_net_ops *ops;
     void              *ctx;
-    bool               working;     /* scan or join running in the sketch     */
+    bool               working;     /* scan, join or ping running in the sketch */
     bool               wanted;      /* ... and the RP2350 waits for it        */
     uint8_t            tag;
     bool               state_due;
@@ -133,6 +151,8 @@ typedef struct
     uint8_t            result[2];   /* status, reason                         */
     ndm_net_found      found[NDM_NET_FOUND_MAX];
     unsigned           n_found, n_sent;
+    ndm_net_pong       pong[NDM_NET_PINGS];
+    unsigned           n_pong, n_pong_sent;
 } ndm_net_srv;
 
 void ndm_net_srv_init(ndm_net_srv *s, const ndm_net_ops *ops, void *ctx);
@@ -141,7 +161,10 @@ void ndm_net_srv_init(ndm_net_srv *s, const ndm_net_ops *ops, void *ctx);
  *  listed once with its strongest signal; the list is kept strongest first. */
 void ndm_net_srv_found(ndm_net_srv *s, const char *ssid, int rssi, bool secured);
 
-/** The scan or the join is over. */
+/** One ping of the running NET_PING is over; goes out at once. */
+void ndm_net_srv_pong(ndm_net_srv *s, const uint8_t ip[4], bool ok, uint32_t ms);
+
+/** The scan, the join or the ping is over. */
 void ndm_net_srv_end(ndm_net_srv *s, uint8_t status, uint8_t reason);
 
 void ndm_net_srv_fill(ndm_net_srv *s, ndm_link_payload *p);

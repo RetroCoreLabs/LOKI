@@ -17,4 +17,7 @@
 
 void handle_wifi(const char *args);
 
+/** `ping <address or name>`: the S3 pings it over the Wi-Fi. */
+void handle_ping(const char *args);
+
 #endif /* WIFI_CMD_H */

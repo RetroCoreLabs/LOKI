@@ -121,6 +121,7 @@ static const command ROOT_COMMANDS[] = {
 #if NDM_ENABLE_LINK
     { "link",  "ESP32-S3: status; link reset; link update [sd <file>]", s3_link_command, true },
     { "wifi",  "network: wifi scan | wifi join <number> | wifi forget", handle_wifi },
+    { "ping",  "ping <address or name>, over the Wi-Fi",        handle_ping },
 #endif
 #if NDM_ENABLE_MEMCARD
     { "memcard", "memory card status; memcard test = self-test (wipes it)", handle_memcard, true },

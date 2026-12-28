@@ -19,6 +19,7 @@
 #define WAIT_SHORT_MS  2000u
 #define WAIT_SCAN_MS  25000u     /* the S3 gives up after 20 s                  */
 #define WAIT_JOIN_MS  35000u     /* leaving 15 s + joining 15 s at the most     */
+#define WAIT_PING_MS  40000u     /* a slow name server, then the pings          */
 #define KEY_WAIT_MS  120000u     /* nobody types the password: give up          */
 
 /* The answer, and the last scan's list for `wifi join <n>`. Static: too
@@ -81,9 +82,10 @@ static const char *status_text(uint8_t s)
     switch (s)
     {
     case NDM_NET_BAD_DATA:  return "the S3 did not accept the name or password";
-    case NDM_NET_BUSY:      return "the S3 is busy with another scan or join; try again soon";
+    case NDM_NET_BUSY:      return "the S3 is still busy with a scan, a join or a ping; try again soon";
     case NDM_NET_FAILED:    return "the S3's radio or its settings store failed";
     case NDM_NET_LINK_LOST: return "the S3 restarted meanwhile";
+    case NDM_NET_NO_HOST:   return "no address found for that name";
     default:                return "stopped";
     }
 }
@@ -260,4 +262,64 @@ void handle_wifi(const char *args)
     }
     else
         printf("usage: wifi | wifi scan | wifi join <number or name> | wifi forget\r\n");
+}
+
+/* Prints each answer as it comes, so it waits here and not in wait_answer(). */
+void handle_ping(const char *args)
+{
+    TickType_t t0 = xTaskGetTickCount();
+    unsigned   shown = 0u, answered = 0u;
+
+    if (args[0] == '\0' || strlen(args) > NDM_NET_HOST_MAX || strchr(args, ' ') != NULL)
+    {
+        printf("usage: ping <address or name>\r\n");
+        return;
+    }
+    if (!ndm_link_up())
+    {
+        printf("ping: no link to the S3 (see: advanced on, link)\r\n");
+        return;
+    }
+    if (!ndm_link_net_ping(args))
+    {
+        printf("ping: a wifi command is still running\r\n");
+        return;
+    }
+    printf("ping: %s (ESC stops)\r\n", args);
+    for (;;)
+    {
+        int c = getchar_timeout_us(0);
+
+        if (c == 0x03 || c == 0x1B)              /* Ctrl-C, ESC */
+            ndm_link_net_cancel();
+        ndm_link_net_get(&s_ans);
+        for (; shown < s_ans.n_pong; shown++)
+        {
+            const ndm_net_pong *g = &s_ans.pong[shown];
+
+            printf("  %u  %u.%u.%u.%u  ", shown + 1u, g->ip[0], g->ip[1], g->ip[2], g->ip[3]);
+            if (!g->ok)
+                printf("no answer\r\n");
+            else if (g->ms == 0u)
+                printf("under 1 ms\r\n");
+            else
+                printf("%u ms\r\n", g->ms);
+            answered += g->ok ? 1u : 0u;
+        }
+        if (s_ans.state == NDM_NET_CLI_ENDED)
+            break;
+        if (xTaskGetTickCount() - t0 > pdMS_TO_TICKS(WAIT_PING_MS))
+        {
+            ndm_link_net_cancel();
+            printf("ping: the S3 did not answer. If its program is older than this one: link update\r\n");
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (s_ans.status == NDM_NET_OK)
+        printf("ping: %u of %u answered\r\n", answered, shown);
+    else if (s_ans.status == NDM_NET_NOT_JOINED)
+        printf("ping: the S3 is not on a network (see: wifi)\r\n");
+    else
+        printf("ping: %s\r\n", status_text(s_ans.status));
 }
