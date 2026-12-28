@@ -50,6 +50,7 @@ static uint32_t sram_heap_free(void)
 #endif
 
 #if NDM_ENABLE_LINK
+#include "wifi_cmd.h"         /* `wifi`: the ESP32-S3's network */
 #include "s3update.h"         /* `link`: the ESP32-S3, its state and its firmware */
 #endif
 
@@ -119,6 +120,7 @@ static const command ROOT_COMMANDS[] = {
 #endif
 #if NDM_ENABLE_LINK
     { "link",  "ESP32-S3: status; link reset; link update [sd <file>]", s3_link_command, true },
+    { "wifi",  "network: wifi scan | wifi join <number> | wifi forget", handle_wifi },
 #endif
 #if NDM_ENABLE_MEMCARD
     { "memcard", "memory card status; memcard test = self-test (wipes it)", handle_memcard, true },

@@ -25,6 +25,7 @@
 
 #include "ndm_link_proto.h"
 #include "ndm_fw_update.h"
+#include "ndm_net_ctl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,15 @@ bool ndm_link_fw_begin(uint32_t size, uint32_t crc);
 bool ndm_link_fw_supply(uint32_t offset, const uint8_t *data, uint32_t len);
 void ndm_link_fw_cancel(void);
 void ndm_link_fw_get(ndm_fw_tx *out);
+
+/** The ESP's Wi-Fi (ndm_net_ctl.h), from one task (the console): start one
+ *  request, then poll with _get() until it has ENDED, or _cancel() it. */
+bool ndm_link_net_state(void);
+bool ndm_link_net_scan(void);
+bool ndm_link_net_join(const char *ssid, const char *pass);
+bool ndm_link_net_forget(void);
+void ndm_link_net_cancel(void);
+void ndm_link_net_get(ndm_net_cli *out);
 
 #ifdef __cplusplus
 }

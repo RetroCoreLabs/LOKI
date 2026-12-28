@@ -81,6 +81,7 @@ static TaskHandle_t      s_task;
 static ndm_link_rx_handler s_rx_handler;
 static ndm_char_link       s_char;     /* character ports; under s_lock */
 static ndm_fw_tx           s_fw;       /* new firmware for the ESP; under s_lock */
+static ndm_net_cli         s_net;      /* the ESP's Wi-Fi settings; under s_lock */
 
 static uint8_t s_tx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
 static uint8_t s_rx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
@@ -246,6 +247,7 @@ static void refill_and_set_req(void)
             {
                 ndm_char_fill(&s_char, &s_out);
                 ndm_fw_tx_fill(&s_fw, &s_out);
+                ndm_net_cli_fill(&s_net, &s_out);
             }
             if (s_out.len > 0u && ndm_link_arq_queue(&s_arq, s_out.buf, s_out.len))
             {
@@ -351,6 +353,15 @@ static void dispatch(const uint8_t *payload, uint16_t len)
                     xSemaphoreGive(s_lock);
                 }
             }
+            else if ((m.type & 0xF0u) == 0xA0u)
+            {
+                /* NET_*: the ESP's Wi-Fi state and answers (ndm_net_ctl.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    (void)ndm_net_cli_handle(&s_net, &m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
             else if (s_rx_handler != NULL)
             {
                 s_rx_handler(&m);
@@ -416,6 +427,7 @@ static void exchange(void)
         {
             ndm_char_peer_reset(&s_char);   /* its sessions are gone */
             ndm_fw_tx_peer_reset(&s_fw);
+            ndm_net_cli_peer_reset(&s_net);
             ndm_link_payload_clear(&s_out);
             xSemaphoreGive(s_lock);
         }
@@ -525,6 +537,7 @@ void ndm_link_start(void)
     s_last_tx_tick = 0;
     ndm_char_ports_init(&s_char);
     ndm_fw_tx_init(&s_fw);
+    ndm_net_cli_init(&s_net);
 #if NDM_ENABLE_BUSSIM
     nd_terminal_backend_set_console_hook(link_console_hook);
 #endif
@@ -640,5 +653,72 @@ void ndm_link_fw_get(ndm_fw_tx *out)
     if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
         return;
     *out = s_fw;
+    xSemaphoreGive(s_lock);
+}
+
+/* ---- the ESP's Wi-Fi: the console task's side of s_net -------------------- */
+
+bool ndm_link_net_state(void)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_net_cli_get(&s_net);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+bool ndm_link_net_scan(void)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_net_cli_scan(&s_net);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+bool ndm_link_net_join(const char *ssid, const char *pass)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_net_cli_join(&s_net, ssid, pass);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+bool ndm_link_net_forget(void)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_net_cli_forget(&s_net);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+void ndm_link_net_cancel(void)
+{
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    ndm_net_cli_cancel(&s_net);
+    xSemaphoreGive(s_lock);
+}
+
+void ndm_link_net_get(ndm_net_cli *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    *out = s_net;
     xSemaphoreGive(s_lock);
 }

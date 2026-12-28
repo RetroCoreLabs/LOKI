@@ -23,6 +23,7 @@
 #include "users.h"
 #include "link_spi.h"
 #include "net.h"
+#include "wifi_join.h"
 #include "console.h"
 #include "fw_update.h"
 #include "ndm_esp_link.h"
@@ -74,6 +75,7 @@ void setup()
     }
 
     g_spi_ok = link_spi_begin();
+    wifi_begin(&g_set, &g_link);
     net_begin(&g_set, &g_ts, g_routes);
     console_begin(&g_set, &g_link, g_spi_ok);
 }
@@ -83,6 +85,7 @@ void loop()
     uint32_t now = millis();
     if (g_spi_ok)
         link_spi_poll(&g_link);
+    wifi_poll(now);
     net_poll(now);
     fw_poll(&g_link, now);
     console_poll();

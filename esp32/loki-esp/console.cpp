@@ -10,6 +10,7 @@
 #include "console.h"
 #include "users.h"
 #include "net.h"
+#include "wifi_join.h"
 #include "link_spi.h"
 #include "ndm_hdlc_route.h"
 #include "fw_update.h"
@@ -34,13 +35,29 @@ void console_begin(loki_settings *s, const ndm_esp_link *link, bool spi_ok)
     prompt();
 }
 
-/* Split a line into at most 6 words, in place. */
+/* Split a line into at most 6 words, in place. A word in double quotes may
+ * hold spaces ("my network"). */
 static int words(char *l, char **w)
 {
     int n = 0;
-    char *save = NULL;
-    for (char *t = strtok_r(l, " ", &save); t != NULL && n < 6; t = strtok_r(NULL, " ", &save))
-        w[n++] = t;
+    while (n < 6)
+    {
+        char end = ' ';
+        while (*l == ' ')
+            l++;
+        if (*l == '\0')
+            break;
+        if (*l == '"')
+        {
+            end = '"';
+            l++;
+        }
+        w[n++] = l;
+        while (*l != '\0' && *l != end)
+            l++;
+        if (*l != '\0')
+            *l++ = '\0';
+    }
     return n;
 }
 
@@ -128,9 +145,9 @@ static void run(char *l)
         status();
     else if (is(w[0], "WIFI") && n >= 2)
     {
-        strncpy(s_set->ssid, w[1], sizeof(s_set->ssid) - 1u);
-        strncpy(s_set->pass, (n >= 3) ? w[2] : "", sizeof(s_set->pass) - 1u);
-        stored();
+        Serial.println(wifi_try(w[1], (n >= 3) ? w[2] : "")
+                           ? "trying it; stored once it has joined"
+                           : "busy, or the name or password is too long");
     }
     else if (is(w[0], "HOSTNAME") && n >= 2)
     {
@@ -155,7 +172,7 @@ static void run(char *l)
         ESP.restart();
     }
     else
-        Serial.println("STATUS | WIFI <ssid> <password> | HOSTNAME <name> | HDLC ... | USERS | USER ... | RESTART");
+        Serial.println("STATUS | WIFI <ssid> <password> (\"...\" around spaces) | HOSTNAME <name> | HDLC ... | USERS | USER ... | RESTART");
 }
 
 void console_poll(void)

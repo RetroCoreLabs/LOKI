@@ -9,6 +9,7 @@
 **   - CHAR_* to the terminal server's client, HDLC_* to the route of its **
 **     channel; anything else counted as unknown;                         **
 **   - FW_* to the firmware receiver, when there is one;                   **
+**   - NET_* to the Wi-Fi settings, when there are any;                    **
 **   - the next payload filled terminal bytes first, then HDLC pieces     **
 **     (docs/COMPANION-LINK.md section 6);                                 **
 **   - a new RP2350 session ends every terminal session and resets every **
@@ -30,6 +31,7 @@
 #include "ndm_char_client.h"
 #include "ndm_hdlc_route.h"
 #include "ndm_fw_update.h"
+#include "ndm_net_ctl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +46,7 @@ typedef struct
     ndm_hdlc_route   *route[NDM_EL_MAX_ROUTES];
     unsigned          n_routes;
     ndm_fw_rx        *fw;                     /* firmware updates; may be NULL      */
+    ndm_net_srv      *net;                    /* Wi-Fi settings; may be NULL        */
 
     bool              up;                     /* the RP2350's HELLO has arrived     */
     bool              paired;                 /* an RP2350 session has been seen     */
@@ -65,6 +68,9 @@ bool ndm_el_add_route(ndm_esp_link *l, ndm_hdlc_route *r);
 
 /** Accept new firmware from the RP2350 through `fw` (ndm_fw_update.h). */
 void ndm_el_set_fw(ndm_esp_link *l, ndm_fw_rx *fw);
+
+/** Let the RP2350 set the Wi-Fi through `net` (ndm_net_ctl.h). */
+void ndm_el_set_net(ndm_esp_link *l, ndm_net_srv *net);
 
 /** New firmware is in place and the RP2350 has acknowledged the result:
  *  the sketch may restart now. */

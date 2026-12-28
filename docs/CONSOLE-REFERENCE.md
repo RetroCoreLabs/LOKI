@@ -56,6 +56,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
 | `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |
+| `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget` | | the ESP32-S3's network: state, list of networks, join one (asks for the password without showing it; stored only once joined), forget it (built with `NDM_ENABLE_LINK`) |
 | `hwtest <test>` | ✓ | bench test of a new LOKI board: `pins`, `watch`, `bench`, `loop`, `ctl`, `all`, `bd`, `assert`, `int`, `daisy`, `esp` — bench only, see [BRINGUP-REV1.md](BRINGUP-REV1.md) (not built with a real-pins bus back end) |
 
 ## 6.4 `dos>` — FAT filesystem shell (`src/app/dos.c`)

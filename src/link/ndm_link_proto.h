@@ -105,7 +105,15 @@ typedef enum
     NDM_LINK_MSG_FW_READ          = 0x91,
     NDM_LINK_MSG_FW_DATA          = 0x92,
     NDM_LINK_MSG_FW_ABORT         = 0x93,
-    NDM_LINK_MSG_FW_RESULT        = 0x9F
+    NDM_LINK_MSG_FW_RESULT        = 0x9F,
+    /* 0xA0-0xAF: the ESP32's Wi-Fi, set from LOKI's console (ndm_net_ctl.h) */
+    NDM_LINK_MSG_NET_GET          = 0xA0,
+    NDM_LINK_MSG_NET_STATE        = 0xA1,
+    NDM_LINK_MSG_NET_SCAN         = 0xA2,
+    NDM_LINK_MSG_NET_FOUND        = 0xA3,
+    NDM_LINK_MSG_NET_JOIN         = 0xA4,
+    NDM_LINK_MSG_NET_FORGET       = 0xA5,
+    NDM_LINK_MSG_NET_RESULT       = 0xAF
 } ndm_link_msg_type;
 
 /* HDLC_FRAME flags (docs/COMPANION-LINK.md sec 8). */

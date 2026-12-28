@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "net.h"
+#include "wifi_join.h"
 #include "libhdlc/byte_frame.h"
 
 /* A socket with what it read and what it still has to write. */
@@ -39,10 +40,7 @@ void net_begin(const loki_settings *s, ndm_term_server *ts, ndm_hdlc_route *rout
     s_set = s;
     s_ts = ts;
     s_routes = routes;
-    WiFi.mode(WIFI_STA);
-    WiFi.setHostname(s->hostname);
-    if (s->ssid[0] != '\0')
-        WiFi.begin(s->ssid, s->pass);           /* reconnects by itself */
+    /* the radio and the network: wifi_join.cpp, started before this */
     s_telnet.begin();
     s_telnet.setNoDelay(true);
     for (ch = 0u; ch < LOKI_HDLC_CHANNELS; ch++)
@@ -196,9 +194,9 @@ void net_status(char *buf, unsigned cap)
     for (i = 0u; i < NDM_TS_SESSIONS; i++)
         if (s_tused[i])
             sessions++;
-    n = (unsigned)snprintf(buf, cap, "wifi %s  ip %s  telnet sessions %u\r\n",
-                           (WiFi.status() == WL_CONNECTED) ? "up" : "down",
-                           WiFi.localIP().toString().c_str(), sessions);
+    wifi_status(buf, cap);
+    n = (unsigned)strlen(buf);
+    n += (unsigned)snprintf(buf + n, cap - n, "telnet sessions %u\r\n", sessions);
     for (i = 0u; i < LOKI_HDLC_CHANNELS && n < cap; i++)
     {
         const ndm_hr_stats *st = &s_routes[i].stats;

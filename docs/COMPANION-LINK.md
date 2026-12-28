@@ -315,6 +315,26 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
   changed bit was refused; the RP2350 taken away at 50 % left the old program running; taken away right
   after the update, the ESP went back to its old program by itself. NOT RUN: `link update sd` with a card.
 
+### 6.8 The ESP32's Wi-Fi, set from LOKI's console - implemented, host-tested, run on the rev1 board
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0xA0 | `NET_GET` | RP → ESP | – → `NET_STATE` |
+| 0xA1 | `NET_STATE` | ESP → RP | u8 state (0 no network stored, 1 joining, 2 up), u8 reason of the last failed join (ESP-IDF code, 0 none), i8 signal dBm, 4 bytes IPv4 address, network name |
+| 0xA2 | `NET_SCAN` | RP → ESP | – → `NET_FOUND` per network, then `NET_RESULT` |
+| 0xA3 | `NET_FOUND` | ESP → RP | i8 signal dBm, u8 flags (bit 0 asks for a password), name; strongest first, at most 24, each name once |
+| 0xA4 | `NET_JOIN` | RP → ESP | u8 length of the name, name, password → `NET_RESULT` |
+| 0xA5 | `NET_FORGET` | RP → ESP | – → `NET_RESULT` |
+| 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined; u8 reason (ESP-IDF code) |
+
+- A new network is **tried first (15 s) and stored only once it has joined**; otherwise the stored one is
+  kept and joined again. While the network is away the ESP tries again every 20 s.
+- The password goes one way. No message returns it, and LOKI's console neither shows nor keeps it. The
+  ESP keeps it in its NVS, not encrypted.
+- Console: `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget`.
+- Run on the first rev1 board, 2026-12-28: scan, a refused join (code 15, nothing stored), a join, and after
+  a restart of the ESP the network was up again by itself in 3.6 s; telnet answered on port 23 both times.
+
 Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 
 ## 7. Terminal server
@@ -424,7 +444,7 @@ One FTP user at a time, port 21, passive data port 2121, the same users as telne
     a time) or a dial-out (300 ms connect timeout, retried every 10 s).
   - `users.cpp`: users in NVS, admin/admin on a new board (must be changed at first login),
     PBKDF2 2000 rounds through mbedTLS, as XMSGGW.
-  - `console.cpp`: USB serial setup: `STATUS`, `WIFI`, `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
+  - `console.cpp`: USB serial setup: `STATUS`, `WIFI` (names with spaces in double quotes), `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
     | DIAL <host> <port> | ESCAPE ALL|NONE`, `USERS`, `USER ADD|DEL|PASSWORD`, `RESTART`.
   - Size of the first build: program 918 343 bytes (46 % of the app slot), static RAM
     157 748 bytes (48 %). The four HDLC routes take 74 272 bytes of that whether a channel is on or

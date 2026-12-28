@@ -3,7 +3,8 @@
 **                                                                        **
 ** One NVS namespace, "loki". Wi-Fi network, host name, and one route per **
 ** HDLC channel (off, listen on a port, or dial a host and port). Route   **
-** and Wi-Fi changes take effect at the next restart. Users: users.h.     **
+** changes take effect at the next restart; a Wi-Fi network is stored by  **
+** wifi_join.cpp once it has joined. Users: users.h.                      **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

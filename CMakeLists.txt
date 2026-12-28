@@ -460,7 +460,9 @@ if(NDM_ENABLE_LINK)
         src/link/ndm_char_ports.c        # the port table: terminal lines + LOKI console
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
         src/link/ndm_fw_update.c         # new firmware for the ESP32 (host-tested)
+        src/link/ndm_net_ctl.c           # the ESP32's Wi-Fi settings (host-tested)
         src/app/s3update.c               # console `link`, `link update`
+        src/app/wifi_cmd.c               # console `wifi`
     )
     if(NDM_ESP_IMAGE)
         configure_file(src/app/s3_image.S.in ${CMAKE_CURRENT_BINARY_DIR}/s3_image.S @ONLY)
