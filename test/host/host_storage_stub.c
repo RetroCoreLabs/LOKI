@@ -160,10 +160,16 @@ bool nd_core1_bridge_storage_settled(void)
     return settled;
 }
 
+/* Called when a controller asks about a unit: a test makes the command that
+ * asks take time with it. */
+void (*host_storage_info_hook)(uint8_t ctrl) = NULL;
+
 static bool hs_info(void *ctx, uint8_t unit, uint64_t *sz, bool *ro, bool *att)
 {
     host_store *s = (host_store *)ctx;
     const bool here = unit_attached(s, unit);
+    if (host_storage_info_hook != NULL)
+        host_storage_info_hook(s->ctrl);
     if (sz)  *sz  = here ? HOST_IMAGE_BYTES : 0u;
     if (ro)  *ro  = false;
     if (att) *att = here;

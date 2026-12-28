@@ -216,8 +216,13 @@ so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase
 
 ## 4. Scenario: IOX write (CPU writes one of our device registers)
 
-Address LSB=1 → write. The write data is on BD at BIOXE; we hand it to the device and assert
-BDRY (accepted) immediately — no BINACK is involved (that is the read/ident path). Source:
+Address LSB=1 → write. The write data is on BD at BIOXE; the device layer **takes the word** and
+we assert BDRY (accepted) immediately — no BINACK is involved (that is the read/ident path).
+**The device gets the word after the answer**, in the same pass of the bus loop
+(`nd_devices.c`: `write_take`, `write_finish`; changed 2026-12-28). The ND-100 waits 8 µs, and
+starting an SMD command is about 5 µs of work. **Nothing overtakes the waiting word**: a read, an
+IDENT, the interrupt state and the next write carry it out first, so a program that starts a
+command and then reads the status sees the command started. A master clear drops it. Source:
 `nd_bus_slave.c` `bapr_fall` (:55, phase=WRITE), `bioxe_fall` WRITE branch (:118-122),
 `bioxe_rise` (:150).
 
@@ -226,6 +231,7 @@ sequenceDiagram
     participant CPU as ND-100 CPU/bus
     participant FE as Latch front-end
     participant SL as nd_bus_slave
+    participant REG as nd_devices
     participant DEV as device core
 
     CPU->>FE: drive ~addr on BD (LSB=1), assert BAPR
@@ -234,8 +240,9 @@ sequenceDiagram
     CPU->>FE: drive ~data on BD, assert BIOXE
     FE->>SL: bioxe_n falls, bd_out_n = ~data
     Note over SL: bioxe_fall + WRITE + claimed:<br/>data = ~bd & 0xFFFF<br/>dev->write(address, data)<br/>bdry_n = false (accepted)
-    SL->>DEV: write(address, data)
+    SL->>REG: write(address, data): the word waits here
     SL->>CPU: assert BDRY (accepted)
+    REG->>DEV: write(address, data), next piece of the same pass<br/>(or before a read, IDENT or the next write)
     CPU->>SL: release BIOXE (bioxe_n rises)
     Note over SL: bioxe_rise: release BDRY/BDAP/BINPUT,<br/>bd_in_n = 0xFFFFFF, phase = IDLE
 ```
@@ -246,7 +253,7 @@ flowchart TD
     APR -->|"yes"| CAP["bus_address = ~bd_out_n<br/>bit0==1 -> phase = WRITE<br/>bus_claimed = claims(...)"]
     APR -->|"no"| IOXE
     CAP --> IOXE{"bioxe_fall?"}
-    IOXE -->|"yes, WRITE & claimed"| WR["data = ~bd_out_n & 0xFFFF<br/>dev->write(addr, data)<br/>bdry_n = false (accepted)"]
+    IOXE -->|"yes, WRITE & claimed"| WR["data = ~bd_out_n & 0xFFFF<br/>dev->write(addr, data): word taken<br/>bdry_n = false (accepted)<br/>the device gets it after the answer"]
     IOXE -->|"no / not claimed"| RISE
     WR --> RISE{"bioxe_rise?"}
     RISE -->|"yes"| REL["release BDRY/BDAP/BINPUT<br/>phase = IDLE"]

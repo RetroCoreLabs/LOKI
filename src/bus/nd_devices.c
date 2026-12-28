@@ -103,7 +103,8 @@ static int       g_dev_count = 0;
  * Read via nd_devices_tick_stage() when the heartbeat freezes. Encoded:
  *   1000+i = ticking device i's vtable       1100 = paper char queue tick
  *   1200   = terminal char queue tick        1300 = DMA drain loop
- *   1400   = storage queue tick              1999 = tick returning */
+ *   1400   = storage queue tick              1500 = a taken bus write
+ *   1999   = tick returning */
 static volatile uint32_t g_dev_stage = 0;
 #define DEV_STAGE(n) (g_dev_stage = (uint32_t)(n))
 
@@ -649,6 +650,46 @@ void *nd_devices_watch_vt_addr(void)  { return (void *)&g_devs[0].dev->vt; }
 void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
 #endif
 
+/* A WRITE IS TAKEN FIRST AND CARRIED OUT AFTER (Ronny, 2026-12-28). The ND-100
+ * waits at most 8 us for the answer to a bus cycle. For a write the answer only
+ * says that the word is taken, and what it starts may take long: about 5 us for
+ * the write that starts an SMD command. So the bus side leaves the word here and
+ * answers; the next nd_devices_tick_step() - the same pass of the bus loop -
+ * hands it to the device.
+ *
+ * NOTHING MAY OVERTAKE IT: a read, an IDENT, the interrupt state and the next
+ * write carry out the waiting write before anything else. A program that starts
+ * a command and then reads the status must see the command started. One place is
+ * enough for that reason: the word never waits longer than to the next cycle.
+ *
+ * Core 1 only, like everything here that a bus cycle reaches. */
+static struct
+{
+    nd_device *dev;                 /* NULL = nothing waits */
+    uint32_t   address;
+    uint16_t   data;
+} g_write;
+
+/* Carry out the waiting write. @return true if there was one. */
+static bool write_finish(void)
+{
+    nd_device *d = g_write.dev;
+
+    if (d == NULL)
+        return false;
+    g_write.dev = NULL;
+    d->vt->write(d, g_write.address, g_write.data);
+    return true;
+}
+
+static void write_take(nd_device *d, uint32_t address, uint16_t data)
+{
+    (void)write_finish();           /* in the order they came */
+    g_write.address = address;
+    g_write.data    = data;
+    g_write.dev     = d;
+}
+
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
 {
     int i;
@@ -656,6 +697,7 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
     memset(r, 0, sizeof *r);
     if (c == NULL)
         return;
+    (void)write_finish();
 
     for (i = 0; i < g_dev_count; i++)
     {
@@ -677,7 +719,7 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
         case BUS_IOX_WRITE:
             if (nd_device_claims(d, c->address))
             {
-                d->vt->write(d, c->address, c->wdata);
+                write_take(d, c->address, c->wdata);
                 r->dev_type = g_devs[i].dev_type;
                 r->dev_unit = g_devs[i].unit;
                 return;
@@ -732,6 +774,7 @@ static uint16_t nds_read(void *ctx, uint32_t address)
 {
     int i;
     (void)ctx;
+    (void)write_finish();
     for (i = 0; i < g_dev_count; i++)
         if (nd_device_claims(g_devs[i].dev, address))
             return g_devs[i].dev->vt->read(g_devs[i].dev, address);
@@ -745,7 +788,7 @@ static void nds_write(void *ctx, uint32_t address, uint16_t data)
     for (i = 0; i < g_dev_count; i++)
         if (nd_device_claims(g_devs[i].dev, address))
         {
-            g_devs[i].dev->vt->write(g_devs[i].dev, address, data);
+            write_take(g_devs[i].dev, address, data);
             return;
         }
 }
@@ -754,6 +797,7 @@ static uint16_t nds_ident(void *ctx, uint16_t level)
 {
     int i;
     (void)ctx;
+    (void)write_finish();
     for (i = 0; i < g_dev_count; i++)   /* first (nearest) answerer wins */
     {
         uint16_t code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
@@ -822,6 +866,11 @@ static void dma_step(void)
 bool nd_devices_tick_step(void)
 {
     int i;
+
+    /* A write the bus side has taken: that is the piece of this pass. */
+    DEV_STAGE(1500);
+    if (write_finish())
+        return false;
 
 #if NDM_ENABLE_FAT
     /* Every pass, not once a round: a word a round would be slow. */
@@ -904,6 +953,8 @@ void nd_devices_master_clear(void)
 {
     int i;
 
+    g_write.dev = NULL;             /* the device it was for is cleared below */
+
 #if NDM_ENABLE_FAT
     nd_mcl_abort_dma(&g_dma_engine);
     for (i = 0; i < g_floppy_n; i++)
@@ -929,6 +980,8 @@ uint16_t nd_devices_int_bits(void)
 {
     uint16_t bits = 0;
     int i;
+
+    (void)write_finish();           /* it may raise or drop an interrupt */
     for (i = 0; i < g_dev_count; i++)
         bits |= g_devs[i].dev->interrupt_bits;
     return bits;

@@ -40,11 +40,13 @@
 
 #include "nd_devices.h"
 #include "nd_master_clear.h"
+#include "ndm_media.h"
 #include "fixture_floppy_head.h"
 
 /* host_storage_stub.c */
 void host_storage_set_latency(int polls);
 bool host_storage_busy(void);
+extern void (*host_storage_info_hook)(uint8_t ctrl);
 
 /* ---- the firmware's bus-loop pass ------------------------------------- */
 static void firmware_pass(void)
@@ -511,6 +513,68 @@ static void test_devices_master_clear(void)
     expect_clean("master clear");
 }
 
+/* ---- 6. a write that takes the controller long -------------------------- *
+ * The register write that starts an SMD command is about 5 us of work on the
+ * RP2350 (measured 2026-12-28; a pass is about 2 us). The ND-100 waits 8 us
+ * for the answer to a write, and it may read the status right after: that
+ * read has to be answered in time too, and must see the write done. */
+#define SLOW_GO_CYCLES 750u                    /* 5 us at 150 MHz */
+#define REAL_PASS      300u                    /* 2 us            */
+
+static bool g_slow_armed;
+static int  g_slow_count;
+
+static void slow_go(uint8_t ctrl)
+{
+    if (ctrl != (uint8_t)NDM_CTRL_SMD || !g_slow_armed)
+        return;
+    g_slow_armed = false;                      /* once a command */
+    g_slow_count++;
+    slow_work(SLOW_GO_CYCLES);
+}
+
+static void test_slow_write(void)
+{
+    char msg[160];
+    unsigned phase, late_writes = 0u, late_reads = 0u, stale = 0u;
+    ps_t worst_wr = 0, worst_rd = 0;
+
+    printf("test_slow_write\n");
+    machine_reset();
+    g_poll_period = REAL_PASS;
+    host_storage_info_hook = slow_go;
+    for (phase = 0u; phase < REAL_PASS; phase += 7u)
+    {
+        uint16_t st = 0u;
+
+        CHECK(iox_write(01545u, 0020u), "device clear answered");
+        run_cycles(4u * REAL_PASS + phase);    /* the write falls anywhere in a pass */
+        g_slow_armed = true;
+        /* GO on unit 0: nothing mounted, so it ends at once, with bit 7 */
+        if (!iox_write(01545u, 0004u))
+            late_writes++;
+        KEEP_MAX(worst_wr, W.cpu_t_bdry - W.cpu_t_start);
+        if (!iox_read(01544u, &st))
+            late_reads++;
+        else if ((st & 0200u) == 0u)
+            stale++;
+        KEEP_MAX(worst_rd, W.cpu_t_bdry - W.cpu_t_start);
+        run_cycles(6u * REAL_PASS);
+    }
+    host_storage_info_hook = NULL;
+    snprintf(msg, sizeof msg, "slow write: answered inside 8 us every time (%u late, worst %.2f us)",
+             late_writes, (double)worst_wr / 1e6);
+    CHECK(late_writes == 0u, msg);
+    printf("  write %.2f us\n", (double)worst_wr / 1e6);
+    snprintf(msg, sizeof msg, "the read right after it: inside 8 us every time (%u late, worst %.2f us)",
+             late_reads, (double)worst_rd / 1e6);
+    CHECK(late_reads == 0u, msg);
+    printf("  read after it %.2f us\n", (double)worst_rd / 1e6);
+    CHECK(stale == 0u, "the read after a write sees the write done");
+    CHECK(g_slow_count > 0, "the slow write was really slow");
+    expect_clean("slow write");
+}
+
 int main(void)
 {
     g_hal = nd_bus_pio_dma_hal();
@@ -521,6 +585,7 @@ int main(void)
     test_interrupt_ident();
     test_floppy_1560();
     test_devices_master_clear();
+    test_slow_write();
 
     TD_DONE();
 }

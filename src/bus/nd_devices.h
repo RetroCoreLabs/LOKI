@@ -62,7 +62,8 @@ bool nd_devices_claims(uint32_t address);
  *  (nd_bus_slave) - or the gpio backend - onto the device layer. */
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 
-/** One piece of a round: one device's tick, or one step of one byte, DMA or
+/** One piece of a round: a bus write that was taken and answered but not yet
+ *  carried out, else one device's tick, or one step of one byte, DMA or
  *  storage backend. The bus loop calls it once per look at the bus.
  *  @return true when the round is complete. */
 bool nd_devices_tick_step(void);

@@ -1585,7 +1585,7 @@ static void poll_driver(void)
 /* One cycle of the system clock. */
 static void tick(void)
 {
-    const ps_t edge = g_t0 + (ps_t)S.cycle * T_CLK;
+    ps_t edge = g_t0 + (ps_t)S.cycle * T_CLK;
     uint64_t pads = 0u;
     uint32_t dbus;
     unsigned i;
@@ -1594,7 +1594,12 @@ static void tick(void)
     run_events_until(edge);
 
     if (g_polling && (S.cycle % g_poll_period) == g_poll_phase % g_poll_period)
+    {
         poll_driver();
+        /* A pass may take time (slow_work): the clock has then gone on. */
+        edge = g_t0 + (ps_t)S.cycle * T_CLK;
+        run_events_until(edge);
+    }
 
     /* what the pads show at this clock edge */
     for (k = 0; k < 3; k++)
@@ -1640,6 +1645,17 @@ static void run_cycles(unsigned n)
 {
     while (n-- > 0u)
         tick();
+}
+
+/* Work inside a pass that takes `n` clock cycles: the bus and the PIO go on,
+ * core 1 does not look at them until it is done. */
+static inline void slow_work(unsigned n)
+{
+    const bool was = g_polling;
+
+    g_polling = false;
+    run_cycles(n);
+    g_polling = was;
 }
 
 /* A fresh board, bus, PIO and driver. `phase` moves the system clock against

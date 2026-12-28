@@ -333,10 +333,11 @@ uncommitted work in it); not run on hardware.
    above). Without them it is 1.9 µs on average and 2.8 µs at most, but longer in the pass that
    starts a disc command (`docs/TESTING.md`, search "A pass of the bus loop"). First thing to
    read on the board: `buspass`, `nd_busloop_pass_max_us()`.
-   **To be fixed before a real machine: a write is answered only after the device code has run**
-   (`SL_IOX_DATA` in `nd_bus_pio.c`: `nd_bus_slave_step()`, then `run_script()`). For the write that
-   starts an SMD command that is about 5 µs on top of the three passes, which together is more than
-   the 8 µs the ND-100 waits. Calculated from the measured parts, not seen on a bus.
+   A write is answered before the device code runs (`nd_devices.c`, `write_take`), because
+   starting an SMD command is about 5 µs of work. Simulated with that and a pass of 2 µs
+   (`test_pio_devices.c`, `test_slow_write`): the write is answered after at most 6.2 µs, a status
+   read right after it after at most 3.3 µs. With the device code before the answer every such
+   write came too late.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot

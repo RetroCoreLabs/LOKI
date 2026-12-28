@@ -63,7 +63,10 @@ typedef struct nd_bus_slave_dev
     /** IOX read of a claimed register (called at BINACK for a read cycle). */
     uint16_t (*read)(void *ctx, uint32_t address);
 
-    /** IOX write to a claimed register (called at BIOXE for a write cycle). */
+    /** IOX write to a claimed register (called at BIOXE for a write cycle).
+     *  The ND-100 gets its answer after this returns, and waits 8 us in all: take
+     *  the word here and do long work later (nd_devices.c, write_take). A later
+     *  read, IDENT or int_bits must see the write done. */
     void (*write)(void *ctx, uint32_t address, uint16_t data);
 
     /** IDENT on a binary level (10..13). @return ident code, or 0 = nobody.
