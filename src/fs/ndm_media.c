@@ -414,6 +414,20 @@ bool ndm_media_readonly(ndm_ctrl ctrl, uint8_t unit)
     return (m != NULL && m->open && m->ro);
 }
 
+void ndm_media_info(ndm_ctrl ctrl, uint8_t unit,
+                    uint32_t *size, bool *readonly, bool *present)
+{
+    const media_unit *m  = unit_at(ctrl, unit);
+    const bool        in = (m != NULL && m->open);
+
+    if (size != NULL)
+        *size = in ? m->size : 0u;
+    if (readonly != NULL)
+        *readonly = in && m->ro;
+    if (present != NULL)
+        *present = in;
+}
+
 /* --- live / write lock -------------------------------------------------- */
 
 void ndm_media_set_active(ndm_ctrl ctrl, uint8_t unit, bool active)

@@ -56,6 +56,13 @@ void ndm_media_unlock(void) { g_lock_depth--; }
 uint32_t ndm_media_size(ndm_ctrl c, uint8_t u)     { (void)c; (void)u; return 1u << 20; }
 bool     ndm_media_readonly(ndm_ctrl c, uint8_t u) { (void)c; (void)u; return false; }
 bool     ndm_media_present(ndm_ctrl c, uint8_t u)  { (void)c; (void)u; return true; }
+void     ndm_media_info(ndm_ctrl c, uint8_t u, uint32_t *size, bool *ro, bool *present)
+{
+    (void)c; (void)u;
+    if (size)    *size    = 1u << 20;
+    if (ro)      *ro      = false;
+    if (present) *present = true;
+}
 
 /* ---- helpers ---------------------------------------------------------------- */
 

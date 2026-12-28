@@ -361,11 +361,12 @@ uncommitted work in it); not run on hardware.
    passes; none prints the driver's counters yet, and the first step needs one.
 2. **The time an interrupt takes on the board is not measured**: from BIOXE~ falling to the end of the
    C step. It must stay under 2.3 µs; the simulation assumes 0.5 µs.
-   **The longest piece of device work is close to the limit.** Starting an SMD command is about 5 µs,
-   7 µs for the first command after the disc image was changed to one of another size
-   (`docs/TESTING.md`, search "A pass of the bus loop"). A status read that comes just then waits for
-   it: at most 6.5 µs with 5 µs of work, simulated, and over 8 µs with 7. To be fixed in the SMD code
-   of NDDeviceCore, by starting a command in smaller pieces.
+   The longest piece of device work comes on top for a read or an IDENT. Measured on the first rev1
+   board, 2026-12-29 (console `buspass`, line LONGEST WORK): at most 3.7 µs in ordinary use, 4.8 µs for
+   a seek that is the first command after another disc image was attached. A read or write of a disc is
+   started in steps for this reason (NDDeviceCore, `nd_smd.c`); seeks are not, because ND's test
+   program looks at the drive's status straight after them. Simulated with 5 µs of work: a status read
+   is answered after at most 6.5 µs.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot

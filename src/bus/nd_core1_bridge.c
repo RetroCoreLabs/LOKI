@@ -224,9 +224,11 @@ static bool stor_info(void *ctx, uint8_t unit,
                       uint64_t *out_size, bool *out_ro, bool *out_attached)
 {
     ndm_ctrl ctrl = (ndm_ctrl)(uintptr_t)ctx;
-    if (out_size)     *out_size     = (uint64_t)ndm_media_size(ctrl, unit);
-    if (out_ro)       *out_ro       = ndm_media_readonly(ctrl, unit);
-    if (out_attached) *out_attached = ndm_media_present(ctrl, unit);
+    uint32_t size;
+
+    ndm_media_info(ctrl, unit, &size, out_ro, out_attached);
+    if (out_size)
+        *out_size = size;
     return true;
 }
 

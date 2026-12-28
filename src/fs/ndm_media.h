@@ -116,6 +116,11 @@ bool     ndm_media_write(ndm_ctrl ctrl, uint8_t unit, uint32_t pos,
                          const uint8_t *buf, uint32_t len);
 uint32_t ndm_media_size (ndm_ctrl ctrl, uint8_t unit);   /* 0 if empty       */
 bool     ndm_media_present (ndm_ctrl ctrl, uint8_t unit);
+/** The three above in one lookup. The disc controllers ask it for every command
+ *  and every status read, inside the answer to the ND-100, where three calls
+ *  took 1 us. Any pointer may be NULL. */
+void     ndm_media_info(ndm_ctrl ctrl, uint8_t unit,
+                        uint32_t *size, bool *readonly, bool *present);
 bool     ndm_media_readonly(ndm_ctrl ctrl, uint8_t unit);
 
 /** Wire the PSRAM write-through block cache to this media layer. Call once at

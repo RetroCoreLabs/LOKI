@@ -105,7 +105,7 @@ static int       g_dev_count = 0;
  *   1000+i = ticking device i's vtable       1100 = paper char queue tick
  *   1200   = terminal char queue tick        1300 = DMA drain loop
  *   1400   = storage queue tick              1500 = a taken bus write
- *   1999   = tick returning */
+ *   1999   = tick returning              ND_DEV_STAGE_WRITE + register = that write */
 static volatile uint32_t g_dev_stage = 0;
 #define DEV_STAGE(n) (g_dev_stage = (uint32_t)(n))
 
@@ -653,7 +653,7 @@ void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
 
 /* A WRITE IS TAKEN FIRST AND CARRIED OUT AFTER (Ronny, 2026-12-28). The ND-100
  * waits at most 8 us for the answer to a bus cycle. For a write the answer only
- * says that the word is taken, and what it starts may take long: about 5 us for
+ * says that the word is taken, and what it starts may take long: up to 5 us for
  * the write that starts an SMD command. So the bus side leaves the word here and
  * answers; a later nd_devices_tick_step() - the same pass of the bus loop -
  * hands it to the device.
@@ -698,6 +698,7 @@ static bool write_finish(void)
     data    = g_writes.w[n].data;
     __dmb();
     g_writes.out = out + 1u;        /* the place is free before the long work */
+    DEV_STAGE(ND_DEV_STAGE_WRITE + address);
     d->vt->write(d, address, data);
     return true;
 }
@@ -881,16 +882,18 @@ enum
 };
 
 #if NDM_ENABLE_FAT
-static void dma_step(void)
+/* @return true if a request finished: its device's completion code has run (a
+ * floppy decodes its whole command there), and that is enough for one piece. */
+static bool dma_step(void)
 {
     if (nd_dma_engine_idle(&g_dma_engine))
-        return;
+        return false;
     /* After a master clear core 0 may still be working on an abandoned
      * storage op, in or out of a device's block buffer. No DMA word moves
      * until it has let go: a new command's DMA would fill that same buffer
      * (nd_devices_master_clear). Usually one SD access, a few ms. */
     if (!nd_core1_bridge_storage_settled())
-        return;
+        return false;
     DEV_STAGE(1300);
     /* ONE step per pass of the bus loop. On the real pins a DMA word is a bus
      * cycle, and its result only comes in with the backend's poll - once per
@@ -899,7 +902,7 @@ static void dma_step(void)
      * With the memory in SRAM (nd_ndmem) a word is done at once, but a loop over
      * a whole sector still kept the bus waiting: 311 us for 256 words, measured
      * on the rev1 board 2026-12-28. The ND-100 waits 8. */
-    nd_dma_engine_tick(&g_dma_engine);
+    return nd_dma_engine_tick(&g_dma_engine);
 }
 #endif
 
@@ -918,7 +921,8 @@ bool nd_devices_tick_step(void)
 
 #if NDM_ENABLE_FAT
     /* Every pass, not once a round: a word a round would be slow. */
-    dma_step();
+    if (dma_step())
+        return false;
 #endif
     if (g_step < g_dev_count)
     {

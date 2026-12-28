@@ -379,9 +379,10 @@ to do nothing, and it was taken out.
   10.3 µs for an SMD write, one such pass per command: the one in which the command is started. Of
   that, about 2.3 µs is the log of the simulated bus, which the real bus does not have. The end of a
   disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
-  the bytes around one word at a time, as the words pass. The register write
-  that starts an SMD command takes about 5 µs in the controller code (7 µs when the image size is a
-  new one); the ND-100 has its answer before that, but a read just after it waits (`docs/PIO-BUS-ENGINE.md`, open point 2). The Winchester code has the same
+  the bytes around one word at a time, as the words pass. The longest single
+  piece of device work, which a status read can have to wait for (`docs/PIO-BUS-ENGINE.md`, open point 2),
+  has its own line in `buspass` since 2026-12-29: 3.2 µs with a floppy, 2.4 µs for SMD reads and writes,
+  3.7 µs for a seek, 4.8 µs for the first seek after another image was attached. The Winchester code has the same
   changes but is not measured: tested on the PC only.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.

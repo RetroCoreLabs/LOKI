@@ -517,7 +517,7 @@ static void test_devices_master_clear(void)
 }
 
 /* ---- 6. a write that takes the controller long -------------------------- *
- * The register write that starts an SMD command is about 5 us of work on the
+ * The register write that starts an SMD command is up to 5 us of work on the
  * RP2350 (measured 2026-12-28; a pass is about 2 us). The ND-100 waits 8 us
  * for the answer to a write, and it may read the status right after: that
  * read has to be answered in time too, and must see the write done. */

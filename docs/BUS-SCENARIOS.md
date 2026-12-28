@@ -236,7 +236,7 @@ Address LSB=1 → write. The write data is on BD at BIOXE; the device layer **ta
 we assert BDRY (accepted) immediately — no BINACK is involved (that is the read/ident path).
 **The device gets the word after the answer**, when the bus task comes to it
 (`nd_devices.c`: `write_take`, `write_finish`; up to eight words can wait; changed 2026-12-28). The ND-100 waits 8 µs, and
-starting an SMD command is about 5 µs of work. **Nothing overtakes the waiting word**: a read, an
+carrying out a write can be close to 5 µs of work (a seek after a new disc image). **Nothing overtakes the waiting word**: a read, an
 IDENT, the interrupt state and the next write carry it out first, so a program that starts a
 command and then reads the status sees the command started. A master clear drops it. Source:
 `nd_bus_slave.c` `bapr_fall` (:55, phase=WRITE), `bioxe_fall` WRITE branch (:118-122),

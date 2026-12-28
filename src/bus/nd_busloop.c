@@ -205,6 +205,12 @@ static volatile uint32_t g_pass_count;
 static volatile uint32_t g_pass_in[PASS_HIST + 1u];  /* up to 1, 2, 4, 8, 16 us, longer */
 static volatile bool     g_pass_restart = true;
 
+/* The longest single piece of device work, and where it was (the stage numbers
+ * of nd_devices.c). With real pins this is what a read or an IDENT can have to
+ * wait for (nd_bus_pio_work_begin), so it comes out of the ND-100's 8 us. */
+static volatile uint32_t g_work_max_clk;
+static volatile uint32_t g_work_max_stage;
+
 /* Core 1, once per pass. DWT->CYCCNT is this core's own clock counter. */
 static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
 {
@@ -216,6 +222,7 @@ static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
     if (g_pass_restart)
     {
         g_pass_max_clk = 0u;
+        g_work_max_clk = 0u;
         g_pass_count   = 0u;
         for (i = 0u; i <= PASS_HIST; i++)
             g_pass_in[i] = 0u;
@@ -230,8 +237,25 @@ static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
     g_pass_in[i]++;                                 /* one count: this is on core 1's time */
 }
 
+/* Core 1: one piece of device work, timed. */
+static inline void work_step(void)
+{
+    const uint32_t t0 = m33_hw->dwt_cyccnt;
+    uint32_t d;
+
+    (void)nd_devices_tick_step();
+    d = m33_hw->dwt_cyccnt - t0;
+    if (d > g_work_max_clk)
+    {
+        g_work_max_clk   = d;
+        g_work_max_stage = nd_devices_tick_stage();
+    }
+}
+
 void nd_busloop_pass_print(void)
 {
+    uint32_t work  = g_work_max_clk;
+    uint32_t stage = g_work_max_stage;
     uint32_t mhz = clock_get_hz(clk_sys) / 1000000u;
     uint32_t max = g_pass_max_clk;
     uint32_t over[PASS_HIST], sum = 0u, i;
@@ -246,6 +270,12 @@ void nd_busloop_pass_print(void)
            (unsigned long)g_pass_count, (unsigned long)(max / mhz), (unsigned long)((max % mhz) * 100u / mhz),
            (unsigned long)over[0], (unsigned long)over[1], (unsigned long)over[2],
            (unsigned long)over[3], (unsigned long)over[4]);
+    printf("LONGEST WORK  %lu.%02lu us  ", (unsigned long)(work / mhz),
+           (unsigned long)((work % mhz) * 100u / mhz));
+    if (stage >= ND_DEV_STAGE_WRITE)
+        printf("write to register %06lo\r\n", (unsigned long)(stage - ND_DEV_STAGE_WRITE));
+    else
+        printf("stage %lu\r\n", (unsigned long)stage);
     g_pass_restart = true;
 }
 
@@ -376,7 +406,7 @@ static void busloop_task(void *pv)
         /* One piece of the devices' work, then back to the bus: a whole round
          * takes longer than the ND-100 waits (nd_devices_tick_step). */
         C1_STAGE(30);
-        (void)nd_devices_tick_step();
+        work_step();
 
         C1_STAGE(40);
         bits = nd_devices_int_bits();

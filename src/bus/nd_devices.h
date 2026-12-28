@@ -85,6 +85,10 @@ uint16_t nd_devices_int_bits(void);
 /** Sub-stage code of nd_devices_tick() (hang locator). See nd_devices.c. */
 uint32_t nd_devices_tick_stage(void);
 
+/** From here on a stage is a bus write being carried out: this plus the IOX
+ *  address of the register (at most 24 bits, so it cannot run over). */
+#define ND_DEV_STAGE_WRITE 0x10000000u
+
 /** Corruption guard: 0 if device/DMA invariants intact, else a latched code
  *  (1000+i dev ptr, 2000+i vt ptr, 3000 dma hal, 4000 sentinel). */
 uint32_t nd_devices_check_integrity(void);
