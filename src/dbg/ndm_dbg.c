@@ -193,7 +193,7 @@ static dbg_filter_cfg g_filter = { false, -1, -1, -1 };
 
 /* Device-class → short name. Keep in lockstep with ndm_dev_class (ndm_dbg.h). */
 static const char *DEV_NAMES[NDM_DEV_COUNT] = {
-    "BUS", "FLPY", "SMD", "SCSI", "TERM", "LP", "TAPE", "HDLC", "ETH", "RTC"
+    "BUS", "FLPY", "SMD", "SCSI", "TERM", "LP", "TAPE", "HDLC", "ETH", "RTC", "WD"
 };
 
 /* Per-device SGR colour (used for both stream lines and dashboard rows).
@@ -211,7 +211,8 @@ static char g_dev_color[NDM_DEV_COUNT][12] = {
     "\x1b[34m",  /* TAPE blue    */
     "\x1b[95m",  /* HDLC br-mag  */
     "\x1b[92m",  /* ETH  br-grn  */
-    "\x1b[90m"   /* RTC  grey    */
+    "\x1b[90m",  /* RTC  grey    */
+    "\x1b[96m"   /* WD   br-cyan */
 };
 
 /* Message-type → short name, indexed by ndm_msg_type (1-based; 0 unused). */

@@ -195,7 +195,7 @@ cores (through the block cache and bridge of chapter 3).
 │ floppy     │ 0-3   │ /floppy/FLOPPY0.IMG … 3       │ YES (main) │ live     │
 │ smd        │ 0-3   │ /smd/SMD0.IMG … 3             │ rarely     │ live     │
 │ scsi       │ 0-6   │ /scsi/SCSI0.IMG … 6           │ tapes: YES │ live     │
-│ wd (winch) │ 0-1   │ /wd/wd0.img … 1               │ rarely     │ later    │
+│ wd (winch) │ 0-1   │ /wd/wd0.img … 1               │ rarely     │ live     │
 └────────────┴───────┴──────────────────────────────┴────────────┴──────────┘
 ```
 - One media SLOT per controller instance (kind + thumbwheel), so two floppy
@@ -212,8 +212,29 @@ cores (through the block cache and bridge of chapter 3).
   `<PREFIX><unit><ext>`. Case split: floppy/smd/scsi use `FLOPPY0.IMG` (upper,
   `.IMG`); wd uses `wd0.img` (lower, `.img`). FAT is case-insensitive (FatFs LFN) so
   this is cosmetic, but the DEFAULTS follow those names.
-- Each controller is a static descriptor (folder, prefix, ext, unit count) — adding
-  wd later is one table row.
+- Each controller is a static descriptor (folder, prefix, ext, unit count).
+
+**Winchester.** The 3041 controller with two drives. It is not in the factory configuration:
+
+```
+config device add winchester 0
+config image winchester 0 0 /wd/wd0.img
+config save
+```
+
+The size of the image decides what drive it is, by SINTRAN's own list of layouts:
+
+| Image size (bytes) | Drive | Heads | Sectors | Cylinders |
+|---|---|---|---|---|
+| 14155776 | DISC-14MB | 3 | 12 | 384 |
+| 22302720 | DISC-21MB | 3 | 12 | 605 |
+| 22947840 | DISC-23MB | 3 | 9 | 830 |
+| 28256256 | DISC-28MB | 3 | 9 | 1022 |
+| 45895680 | DISC-45MB (Micropolis 1304) | 6 | 9 | 830 |
+| 75350016 | DISC-74MB (Micropolis 1325) | 8 | 9 | 1022 (the drive has 1024) |
+
+An image may be up to 2% shorter than its layout; one in between gets the largest layout that fits, one smaller than all
+of them the last.
 
 **SCSI: discs and tapes.** A unit is a SCSI ID, 0 to 6. The name of the image decides what drive the ID gets when LOKI
 starts: a name ending in `.tap` gives a tape drive (Tandberg TDC 3600), any other name a disc, no image no drive. There
@@ -366,7 +387,7 @@ media view). The RP2350 does not restart, so the link stays up. Source of the ev
 
 ### 4.8 Open decisions (from the original design)
 
-1. Winchester unit count (`wd0..wd3` = 4?) — confirm.
+1. Winchester unit count: two drives, the controller has one select bit (`wd0`, `wd1`).
 2. Read-only policy: honour a FAT read-only attribute, or a per-unit `attach -ro`
    flag? (Today: FAT open falls back to read-only if `FA_WRITE` fails.)
 3. Byte-position addressing (chosen, matches the RetroCore C# oracle

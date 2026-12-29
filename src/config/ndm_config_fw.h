@@ -49,6 +49,12 @@ const ndm_config *ndm_config_running(void);
 /** `config ...` console command. */
 void ndm_config_command(const char *args);
 
+/** `config help [word]`: how to do something with it (ndm_config_help.c). */
+void ndm_config_help(const char *word);
+
+/** Name of help page `i`, NULL after the last. */
+const char *ndm_config_help_page(unsigned i);
+
 #ifdef __cplusplus
 }
 #endif

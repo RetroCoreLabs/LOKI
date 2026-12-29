@@ -116,7 +116,7 @@ static const command ROOT_COMMANDS[] = {
     { "buspass", "how long the bus loop's passes were since last asked", handle_buspass, true },
     { "guard",  "task#4: corruption guard on|off (off = let watchpoint catch)", handle_guard, true },
 #endif
-    { "config", "devices, thumbwheels, memory, images: config help", handle_config },
+    { "config", "devices, memory, disc images: start with config help", handle_config },
     { "led",   "on-board LED: led auto|keepalive|io|on|off",     handle_led   },
 #if NDM_ENABLE_HWTEST
     { "hwtest", "bench test of a new LOKI board: hwtest help",  handle_hwtest, true },

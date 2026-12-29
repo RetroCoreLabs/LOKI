@@ -32,6 +32,7 @@
 static ndm_config g_running;
 static ndm_config g_saved;
 static bool       g_unsaved;           /* SAVED differs from the flash copy */
+static bool       g_in_command;        /* `config image` is at it: it tells about "unsaved" itself */
 
 /* One buffer for the text form: flash record (header + text) and SD file. */
 static uint8_t g_rec[NDM_CFG_REC_HDR + NDM_CFG_TEXT_MAX];
@@ -210,7 +211,8 @@ static void on_media_change(ndm_ctrl ctrl, uint8_t unit, const char *name)
         }
 #endif
         g_unsaved = true;
-        warn_unsaved();
+        if (!g_in_command)
+            warn_unsaved();
     }
 }
 #endif
@@ -350,30 +352,28 @@ static void note_build(const ndm_config *c)
 #endif
 }
 
-static void usage(void)
+/* A command that was not understood: the form it should have, and where to read on. */
+static void usage(const char *form, const char *word)
 {
-    say("config                          show the saved configuration\r\n"
-        "config running                  show what this boot runs with\r\n"
-        "config device add <kind> <tw>   kinds: terminal lineprinter tape floppy smd winchester scsi hdlc\r\n"
-        "config device remove <kind> <tw>\r\n");
-    say("config memory <start> <size>    words, octal (0-prefixed), 16K-word steps\r\n"
-        "config memory off\r\n"
-        "config image <kind> <tw> <unit> <file>   '-' clears; opened at once if running\r\n");
-    say("config save                     store in flash (LOKI stops answering the ND\r\n"
-        "                                meanwhile: refused if the ND-100 is using LOKI's\r\n"
-        "                                memory; 'config save force' saves anyway)\r\n"
-        "config sd-save                  write %s to the SD card\r\n"
-        "config sd-load                  read %s (then 'config save' to keep it)\r\n",
-        NDM_CONFIG_SD_PATH, NDM_CONFIG_SD_PATH);
-    say("config defaults                 the factory device set, no images\r\n"
-        "config restart                  restart LOKI (uses the saved configuration)\r\n");
+    say("  the form is: config %s\r\n  config help %s explains it\r\n", form, word);
+}
+
+/* The kinds, for somebody who typed another word. */
+static void no_such_kind(const char *word)
+{
+    unsigned k;
+
+    say("  '%s' is not a kind of device. The kinds are:", word);
+    for (k = 1u; k < NDM_KIND_COUNT; k++)
+        say(" %s", ndm_kind_name((ndm_kind)k));
+    say("\r\n  config help devices shows their addresses\r\n");
 }
 
 static void changed(const char *err)
 {
     if (err != NULL)
     {
-        say("  refused: %s\r\n", err);
+        say("  refused: %s\r\n  config help trouble explains what to do\r\n", err);
         return;
     }
     g_unsaved = true;
@@ -405,13 +405,30 @@ void ndm_config_command(const char *args)
         show(&g_running);
         return;
     }
-    if (strcasecmp(tok[0], "device") == 0 && n == 4)
+    if (strcasecmp(tok[0], "help") == 0 || strcmp(tok[0], "?") == 0)
+    {
+        ndm_config_help(n > 1 ? tok[1] : NULL);
+        return;
+    }
+    if (strcasecmp(tok[0], "device") == 0 &&
+        (n != 4 || (strcasecmp(tok[1], "add") != 0 && strcasecmp(tok[1], "remove") != 0)))
+    {
+        usage("device add <kind> <thumbwheel>   or: device remove <kind> <thumbwheel>", "devices");
+        return;
+    }
+    if (strcasecmp(tok[0], "device") == 0)
     {
         ndm_kind k = kind_arg(tok[2]);
         uint32_t tw;
-        if (k == NDM_KIND_NONE || !num_arg(tok[3], &tw) || tw > 255u)
+        if (k == NDM_KIND_NONE)
         {
-            say("  bad kind or thumbwheel\r\n");
+            no_such_kind(tok[2]);
+            return;
+        }
+        if (!num_arg(tok[3], &tw) || tw < ndm_kind_min_tw(k) || tw > ndm_kind_max_tw(k))
+        {
+            say("  %s: the thumbwheel is a number from %u to %u\r\n", ndm_kind_name(k),
+                (unsigned)ndm_kind_min_tw(k), (unsigned)ndm_kind_max_tw(k));
             return;
         }
         if (strcasecmp(tok[1], "add") == 0)
@@ -421,13 +438,9 @@ void ndm_config_command(const char *args)
                 note_build(&g_saved);
             changed(why);
         }
-        else if (strcasecmp(tok[1], "remove") == 0)
-        {
-            changed(ndm_config_remove_device(&g_saved, k, (uint8_t)tw) ? NULL : "no such device");
-        }
         else
         {
-            usage();
+            changed(ndm_config_remove_device(&g_saved, k, (uint8_t)tw) ? NULL : "no such device");
         }
         return;
     }
@@ -444,20 +457,37 @@ void ndm_config_command(const char *args)
             changed(why);
         }
         else
-            usage();
+            usage("memory <start> <size>   or: memory off", "memory");
         return;
     }
-    if (strcasecmp(tok[0], "image") == 0 && n == 5)
+    if (strcasecmp(tok[0], "image") == 0 && n != 5)
+    {
+        usage("image <kind> <controller> <drive> <file>   for example: image scsi 0 4 X.TAP", "discs");
+        return;
+    }
+    if (strcasecmp(tok[0], "image") == 0)
     {
         ndm_kind k = kind_arg(tok[1]);
         uint32_t tw, unit;
         const char *path = (strcmp(tok[4], "-") == 0) ? "" : tok[4];
         const char *why;
 
-        if (k == NDM_KIND_NONE || !num_arg(tok[2], &tw) || !num_arg(tok[3], &unit) ||
-            tw > 255u || unit > 255u)
+        if (k == NDM_KIND_NONE)
         {
-            say("  bad kind, thumbwheel or unit\r\n");
+            no_such_kind(tok[1]);
+            return;
+        }
+        if (ndm_kind_units(k) == 0u)
+        {
+            changed("this device has no disc units");
+            return;
+        }
+        if (!num_arg(tok[2], &tw) || !num_arg(tok[3], &unit) || tw > ndm_kind_max_tw(k) ||
+            unit >= ndm_kind_units(k))
+        {
+            say("  %s: the first number is the controller, %u to %u; the second the %s, 0 to %u\r\n", ndm_kind_name(k),
+                (unsigned)ndm_kind_min_tw(k), (unsigned)ndm_kind_max_tw(k),
+                (k == NDM_KIND_SCSI) ? "SCSI ID" : "drive", (unsigned)ndm_kind_units(k) - 1u);
             return;
         }
         why = ndm_config_set_image(&g_saved, k, (uint8_t)tw, (uint8_t)unit, path);
@@ -476,13 +506,21 @@ void ndm_config_command(const char *args)
                     running = true;
             if (running && slot >= 0)
             {
-                bool ok = (path[0] == '\0') ? ndm_media_eject((ndm_ctrl)slot, (uint8_t)unit)
-                                            : ndm_media_attach((ndm_ctrl)slot, (uint8_t)unit, path);
+                bool ok;
+
+                g_in_command = true;
+                ok = (path[0] == '\0') ? ndm_media_eject((ndm_ctrl)slot, (uint8_t)unit)
+                                       : ndm_media_attach((ndm_ctrl)slot, (uint8_t)unit, path);
+                g_in_command = false;
                 if (!ok && path[0] != '\0')
-                    say("  cannot open %s (kept in the configuration)\r\n", path);
+                    say("  cannot open %s: is it on the SD card? The name is kept in the\r\n"
+                        "  configuration. config help trouble explains\r\n", path);
             }
         }
 #endif
+        /* In words, so that the two numbers cannot be mixed up unseen. */
+        say("  %s controller %u, %s %u: %s\r\n", ndm_kind_name(k), (unsigned)tw,
+            (k == NDM_KIND_SCSI) ? "SCSI ID" : "drive", (unsigned)unit, (path[0] != '\0') ? path : "empty");
         changed(NULL);
         return;
     }
@@ -492,7 +530,7 @@ void ndm_config_command(const char *args)
 
         if (n > 1 && !force)
         {
-            usage();
+            usage("save   or: save force", "save");
             return;
         }
         if (!force && PORT->ram_in_use())
@@ -546,5 +584,6 @@ void ndm_config_command(const char *args)
         PORT->restart();
         return;   /* only reached in the host test: the board does not come back */
     }
-    usage();
+    say("  config does not know '%s'\r\n\r\n", tok[0]);
+    ndm_config_help(NULL);
 }

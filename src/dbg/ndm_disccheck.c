@@ -2,8 +2,8 @@
 ** DISC CHECK - a whole disc read or written through a controller         **
 **                                                                        **
 ** Does what an ND-100 driver does, over the virtual bus: loads the       **
-** registers of the floppy, SMD or SCSI controller, gives the GO, reads   **
-** the status register until it has finished, and looks at the             **
+** registers of the floppy, SMD, Winchester or SCSI controller, gives the  **
+** GO, reads the status register until it has finished, and looks at the   **
 ** status. The data goes through the controller, its DMA and ND memory.   **
 ** The CRC-32 it prints is the usual one (zip, Python zlib.crc32), over   **
 ** the bytes as they stand in the image file, so it can be compared with  **
@@ -30,6 +30,7 @@
 
 #define FLP_BASE    001560u   /* floppy, thumbwheel 0 */
 #define SMD_BASE    001540u   /* SMD, thumbwheel 0    */
+#define WD_BASE     000500u   /* Winchester, thumbwheel 0 */
 #define SCSI_BASE   0144300u  /* SCSI, thumbwheel 0   */
 #define CB_ADDR     000100u   /* the floppy's command block in ND memory */
 #define DATA_ADDR   002000u   /* the data */
@@ -152,6 +153,46 @@ static bool smd_command(uint32_t unit, bool write, uint32_t cyl, uint32_t head, 
     t0 = time_us_32();
     reg_write(SMD_BASE + 5u, (write ? 0x0804u : 0x0004u) | select);
     return wait_end(SMD_BASE + 4u, t0, st);
+}
+
+/* The Winchester: one command with the arm where it is, `ma` in two writes, the
+ * count in one. */
+static bool wd_command(uint32_t unit, uint32_t control, uint32_t block, uint32_t words, run_stats *st)
+{
+    const uint32_t select = unit << 9;
+    uint32_t       t0;
+
+    reg_write(WD_BASE + 5u, select);
+    (void)reg_read(WD_BASE + 4u);           /* the next address write is the high one */
+    reg_write(WD_BASE + 1u, 0);
+    reg_write(WD_BASE + 1u, DATA_ADDR);
+    reg_write(WD_BASE + 3u, block);
+    reg_write(WD_BASE + 7u, words);
+    t0 = time_us_32();
+    reg_write(WD_BASE + 5u, control | select | 4u);
+    return wait_end(WD_BASE + 4u, t0, st);
+}
+
+/* A transfer. The card seeks by itself never: M4 steps the arm so many cylinders
+ * in or out, M7 takes it home. */
+static bool wd_transfer(uint32_t unit, bool write, uint32_t cyl, uint32_t head, uint32_t sector,
+                        uint32_t words, uint32_t *arm, run_stats *st)
+{
+    if (*arm == 0xFFFFFFFFu)
+    {
+        if (!wd_command(unit, 7u << 11, 0u, 0u, st))
+            return false;
+        *arm = 0u;
+    }
+    if (cyl != *arm)
+    {
+        const bool out = cyl > *arm;
+
+        if (!wd_command(unit, (4u << 11) | (out ? 0x4000u : 0u), 0u, out ? cyl - *arm : *arm - cyl, st))
+            return false;
+        *arm = cyl;
+    }
+    return wd_command(unit, ((write ? 1u : 0u) << 11) | (head << 5), (cyl << 5) | sector, words, st);
 }
 
 /* What a SCSI command needs besides registers: ND memory, and patience. */
@@ -280,18 +321,24 @@ static void check(const char *args)
     unsigned          unit = 0, first = 0, sectors = 0, seed = 1, heads = 5, spt = 18;
     const int         n = sscanf(args, "%7s %u %7s %u %u %u %u %u", dev, &unit, way, &first,
                                  &sectors, &seed, &heads, &spt);
+    const bool        wd    = strcmp(dev, "wd") == 0;
     const bool        smd   = strcmp(dev, "smd") == 0;
     const bool        tape  = strcmp(dev, "tape") == 0;
     const bool        scsi  = tape || strcmp(dev, "scsi") == 0;
     const bool        write = strcmp(way, "write") == 0;
     run_stats         st;
+    uint32_t          arm = 0xFFFFFFFFu;
     uint32_t          crc = 0, words = 512, format = 0, done = 0, t0, ms;
     bool              good = true, stopped = false;
 
-    if (n < 5 || (!smd && !scsi && strcmp(dev, "floppy") != 0) || (!write && strcmp(way, "read") != 0) ||
-        unit > (scsi ? 6u : 3u) || heads == 0u || spt == 0u || sectors == 0u)
+    if (wd && n < 7)
+        heads = 8u;                         /* the 74 MB drive */
+    if (wd && n < 8)
+        spt = 9u;
+    if (n < 5 || (!smd && !wd && !scsi && strcmp(dev, "floppy") != 0) || (!write && strcmp(way, "read") != 0) ||
+        unit > (scsi ? 6u : wd ? 1u : 3u) || heads == 0u || spt == 0u || sectors == 0u)
     {
-        printf("disccheck floppy|smd|scsi|tape <unit> read|write <first sector> <sectors> [seed] [heads]"
+        printf("disccheck floppy|smd|wd|scsi|tape <unit> read|write <first sector> <sectors> [seed] [heads]"
                " [sectors per track] | stop\r\n");
         return;
     }
@@ -310,7 +357,7 @@ static void check(const char *args)
             good  = good && tape_seek(unit, first, &st);
         }
     }
-    else if (!smd)
+    else if (!smd && !wd)
     {
         /* Ask the diskette for its format, as SINTRAN does. */
         good   = floppy_command((uint16_t)(0x22u | (unit << 6)), 0, 0, &st);
@@ -327,6 +374,8 @@ static void check(const char *args)
 
         if (now > sectors - done)
             now = sectors - done;
+        if (wd && now > heads * spt - at % (heads * spt))
+            now = heads * spt - at % (heads * spt);     /* the arm stands still in a transfer */
         for (i = 0; i < now * words; i++)
             nd_ndmem_write(DATA_ADDR + i, write ? pattern(seed, at * words + i) : 0xDEADu);
 
@@ -334,6 +383,9 @@ static void check(const char *args)
             good = tape_blocks(unit, write, now, &st);
         else if (scsi)
             good = scsi_blocks(unit, write, at, now, &st);
+        else if (wd)
+            good = wd_transfer(unit, write, at / (heads * spt), (at / spt) % heads, at % spt,
+                               now * words, &arm, &st);
         else if (smd)
             good = smd_command(unit, write, at / (heads * spt), (at / spt) % heads, at % spt,
                                now * words, &st);
@@ -381,8 +433,8 @@ static void check(const char *args)
     else if (!good)
         printf("  at sector %u   status %06o%s   status word 1 %06o\r\n", (unsigned)(first + done),
                st.status, st.timeout ? "   never finished" : "",
-               smd ? 0u : nd_ndmem_read(CB_ADDR + 6u));
-    if (!smd && !scsi)
+               (smd || wd) ? 0u : nd_ndmem_read(CB_ADDR + 6u));
+    if (!smd && !wd && !scsi)
         printf("  format %lo (octal)\r\n", (unsigned long)format);
     printf("  %lu commands, longest %lu.%lu ms, %lu status reads, %lu ms, %lu KB/s\r\n",
            (unsigned long)st.commands, (unsigned long)(st.longest_us / 1000u),
@@ -402,7 +454,7 @@ static void check_task(void *pv)
     vTaskDelete(NULL);
 }
 
-/* `disccheck floppy|smd|scsi|tape <unit> read|write <first> <sectors> [seed] [heads] [sectors per track]`
+/* `disccheck floppy|smd|wd|scsi|tape <unit> read|write <first> <sectors> [seed] [heads] [sectors per track]`
  * `disccheck stop`
  * A tape's sectors are its blocks, filemarks counted; it is written from its
  * start or from the end of what is on it.

@@ -21,9 +21,12 @@
 **  8. A floppy swap from the media layer goes into SAVED and RUNNING.   **
 **  9. sd-save / sd-load, with and without a card or the file.           **
 ** 10. restart: the board restart is called; unsaved changes noted.      **
-** 11. Bad arguments, the help text, and "\r\n" line ends in `config`.   **
+** 11. Bad arguments, and "\r\n" line ends in `config`.                  **
+** 12. The help: every page is there and fits a terminal, and every       **
+**     command in it, and in docs/CONFIGURATION.md, does what it says.    **
 ***************************************************************************/
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "td_test.h"
@@ -410,6 +413,7 @@ static void test_image_command(void)
     g_attaches = 0;
     out_clear();
     ndm_config_command("image floppy 0 3 NEW.IMG");
+    CHECK(said("floppy controller 0, drive 3: NEW.IMG"), "7: says in words where it went");
     CHECK(said("  ok"), "7: accepted");
     CHECK(strcmp(g_unit[NDM_CTRL_FLOPPY][3], "NEW.IMG") == 0, "7: opened at once");
     CHECK(!said("take effect"), "7: images need no restart");
@@ -422,7 +426,7 @@ static void test_image_command(void)
 
     out_clear();
     ndm_config_command("image smd 0 2 missing.img");
-    CHECK(said("cannot open missing.img (kept in the configuration)"), "7: open failure reported");
+    CHECK(said("cannot open missing") && said("The name is kept"), "7: open failure reported");
     CHECK(saved_has("image smd 0 2 missing.img"), "7: kept in SAVED");
 
     out_clear();
@@ -511,19 +515,31 @@ static void test_arguments(void)
     boot();
     out_clear();
     ndm_config_command("device add printer 0");
-    CHECK(said("bad kind or thumbwheel"), "11: unknown kind");
+    CHECK(said("'printer' is not a kind") && said("lineprinter"), "11: unknown kind: the kinds are named");
     out_clear();
     ndm_config_command("device add terminal 0x5");
-    CHECK(said("bad kind or thumbwheel"), "11: hex refused");
+    CHECK(said("number from 0 to 51"), "11: hex refused");
     out_clear();
     ndm_config_command("device add lineprinter 7");
-    CHECK(said("refused:"), "11: thumbwheel out of range refused by the checks");
+    CHECK(said("number from 0 to 1"), "11: thumbwheel out of range: the range is told");
+    out_clear();
+    ndm_config_command("device add terminal 1");
+    CHECK(said("refused:") && said("config help trouble"), "11: a taken address, and where to read on");
+    out_clear();
+    ndm_config_command("device add");
+    CHECK(said("the form is: config device add <kind>"), "11: too few words");
+    out_clear();
+    ndm_config_command("image smd 0 9 X.IMG");
+    CHECK(said("the second the drive, 0 to 3"), "11: no such drive");
+    out_clear();
+    ndm_config_command("image terminal 1 0 X.IMG");
+    CHECK(said("no disc units"), "11: a terminal takes no image");
     out_clear();
     ndm_config_command("memory 0400000 0200000");
     CHECK(said("  ok") || said("refused:"), "11: octal memory arguments parsed");
     out_clear();
     ndm_config_command("whatever");
-    CHECK(said("config sd-load") && said("config restart"), "11: help text, all of it");
+    CHECK(said("does not know 'whatever'") && said("config help <word>"), "11: an unknown word gets the first help page");
 
     out_clear();
     ndm_config_command("");
@@ -532,6 +548,129 @@ static void test_arguments(void)
             break;
     CHECK(i == g_out_len, "11: every line ends in \\r\\n");
     CHECK(said("device terminal 1   # IOX 0300\r\n"), "11: shows the devices with their IOX base");
+}
+
+/* Type the commands of a page: the lines that start with `before` and have no
+ * <...> in them, up to " #". Images that are not there would not be refused, only
+ * noted, so that counts as wrong too. @return how many were typed. */
+static unsigned type_commands(const char *page, const char *text, const char *before)
+{
+    const size_t skip  = strlen(before);
+    unsigned     typed = 0u;
+
+    while (text != NULL && *text != '\0')
+    {
+        const char *end = strchr(text, '\n'), *next = (end != NULL) ? end + 1 : NULL;
+        size_t      n   = (end != NULL) ? (size_t)(end - text) : strlen(text);
+        char        cmd[100];
+
+        if (n > skip && n < sizeof cmd && strncmp(text, before, skip) == 0)
+        {
+            char *p;
+
+            memcpy(cmd, text + skip, n - skip);
+            cmd[n - skip] = '\0';
+            if ((p = strstr(cmd, " #")) != NULL)
+                *p = '\0';
+            for (p = cmd + strlen(cmd); p > cmd && (p[-1] == ' ' || p[-1] == '\r'); p--)
+                p[-1] = '\0';
+            if (strchr(cmd, '<') == NULL)
+            {
+                out_clear();
+                ndm_config_command(cmd);
+                typed++;
+                if (said("refused") || said("the form is") || said("does not know") || said("not a kind") ||
+                    said("number from") || said("the first number is") || said("cannot open") ||
+                    said("FAILED") || said("not found") || said("no SD card"))
+                    printf("  %s: config %s\n%s", page, cmd, g_out);
+                CHECK(!said("refused") && !said("the form is") && !said("does not know") &&
+                      !said("not a kind") && !said("number from") && !said("the first number is") &&
+                      !said("cannot open") && !said("FAILED") && !said("not found") && !said("no SD card"),
+                      "12: a command from the help works");
+            }
+        }
+        text = next;
+    }
+    return typed;
+}
+
+static void test_help(void)
+{
+    static char page[16384], doc[65536];
+    const char *name;
+    unsigned    i, typed = 0u;
+    FILE       *f;
+
+    ndm_config_command("help");
+    for (i = 0u; (name = ndm_config_help_page(i)) != NULL; i++)
+    {
+        char   cmd[40];
+        size_t c, col = 0u, lines = 0u, widest = 0u;
+
+        out_clear();
+        ndm_config_command("help");
+        CHECK(said(name), "12: the first page names every page");
+        board_reset();
+        g_card = true;
+        boot();
+        ndm_config_command("defaults");
+        out_clear();
+        snprintf(cmd, sizeof cmd, "help %s", name);
+        ndm_config_command(cmd);
+        CHECK(g_out_len > 300u && !said("No help"), "12: the page is there");
+        strcpy(page, g_out);
+        for (c = 0u; page[c] != '\0'; c++)
+        {
+            CHECK(page[c] != '\n' || (c > 0u && page[c - 1u] == '\r'), "12: line ends");
+            if (page[c] == '\n')
+            {
+                col = 0u;
+                lines++;
+            }
+            else if (page[c] != '\r' && ++col > widest)
+                widest = col;
+        }
+        if (widest > 79u || lines > 48u)
+            printf("  %s: %u columns, %u lines\n", name, (unsigned)widest, (unsigned)lines);
+        CHECK(widest <= 79u && lines <= 48u, "12: fits a terminal");
+        typed += type_commands(name, page, "    config ");
+    }
+    CHECK(i >= 10u && typed >= 50u, "12: ten pages, commands in them");
+    out_clear();
+    ndm_config_command("help wd");
+    CHECK(said("WINCHESTER"), "12: another word for it");
+    out_clear();
+    ndm_config_command("help nonsense");
+    CHECK(said("No help on that word") && said("config help <word>"), "12: a word without help");
+
+    /* The document: each "### " job starts from the factory setting. */
+    f = fopen(CONFIG_DOC, "rb");
+    CHECK(f != NULL, "12: docs/CONFIGURATION.md");
+    if (f != NULL)
+    {
+        char *job, *end;
+
+        doc[fread(doc, 1u, sizeof doc - 1u, f)] = '\0';
+        fclose(f);
+        typed = 0u;
+        if ((end = strstr(doc, "\n## Devices and addresses")) != NULL)
+            *end = '\0';
+        for (job = strstr(doc, "\n### "); job != NULL; job = end)
+        {
+            end = strstr(job + 1, "\n### ");
+            if (end != NULL)
+                *end = '\0';
+            board_reset();
+            g_card = true;
+            boot();
+            ndm_config_command("sd-save");
+            ndm_config_command("defaults");
+            typed += type_commands("CONFIGURATION.md", job + 1, "config ");
+            if (end != NULL)
+                *end = '\n';
+        }
+        CHECK(typed >= 30u, "12: the document's commands");
+    }
 }
 
 int main(void)
@@ -548,5 +687,6 @@ int main(void)
     test_card_commands();
     test_restart();
     test_arguments();
+    test_help();
     TD_DONE();
 }

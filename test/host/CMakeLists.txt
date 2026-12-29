@@ -260,9 +260,11 @@ target_include_directories(host_config PRIVATE ${REPO_ROOT}/src/config)
 #      flash read-back), with SD card support on, against a fake flash sector,
 #      SD card, media layer and console defined in the test itself.
 ndm_host_test(host_config_cmd test_config_cmd.c
-    ${REPO_ROOT}/src/config/ndm_config_cmd.c ${REPO_ROOT}/src/config/ndm_config.c)
+    ${REPO_ROOT}/src/config/ndm_config_cmd.c ${REPO_ROOT}/src/config/ndm_config_help.c
+    ${REPO_ROOT}/src/config/ndm_config.c)
 target_include_directories(host_config_cmd PRIVATE ${REPO_ROOT}/src/config ${REPO_ROOT}/src/fs)
-target_compile_definitions(host_config_cmd PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_BUSSIM=0)
+target_compile_definitions(host_config_cmd PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_BUSSIM=0
+    CONFIG_DOC="${REPO_ROOT}/docs/CONFIGURATION.md")
 
 # 2d6. The core-1 <-> core-0 storage bridge: one request slot and reply
 #      mailbox per disc controller (a busy one never holds up another),

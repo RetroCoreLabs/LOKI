@@ -245,9 +245,67 @@ static void test_smd_room(void)
     CHECK(!block_answers(01740), "the third is left out");
 }
 
+/* The Winchester: room for one, and a block through it with the seek before. */
+extern bool host_storage_all_units;
+
+static uint16_t wd_io(bool write, uint32_t reg, uint16_t v)
+{
+    bus_cycle    c = make_iox(write ? BUS_IOX_WRITE : BUS_IOX_READ, 0500u + reg, v);
+    bus_response r;
+
+    nd_devices_dispatch(&c, &r);
+    return r.rdata;
+}
+
+static uint16_t wd_go(uint16_t control, uint16_t block, uint16_t count)
+{
+    unsigned n;
+
+    (void)wd_io(false, 4u, 0u);
+    (void)wd_io(true, 1u, 0u);
+    (void)wd_io(true, 1u, 02000u);
+    (void)wd_io(true, 3u, block);
+    (void)wd_io(true, 7u, count);
+    (void)wd_io(true, 5u, control);
+    CHECK((wd_io(false, 4u, 0u) & 0014u) == 0004u, "winchester: active right after the GO");
+    CHECK(nd_devices_work_left(), "winchester: the disc side has work");
+    for (n = 0u; n < 1000000u && (wd_io(false, 4u, 0u) & 0004u) != 0u; n++)
+        nd_devices_tick();
+    return wd_io(false, 4u, 0u);
+}
+
+static void test_winchester(void)
+{
+    ndm_config  cfg;
+    const char *why;
+
+    printf("winchester (SD card build)\n");
+    ndm_config_defaults(&cfg);
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_WINCHESTER, 0u) == NULL, "added");
+    CHECK(nd_devices_can_build(&cfg) == NULL, "it fits beside the SMD");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_WINCHESTER, 1u) == NULL, "a second");
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "winchester") != NULL, "is reported");
+    host_config_set(&cfg);
+    host_storage_all_units = true;
+    nd_devices_init();
+    CHECK(block_answers(0500) && !block_answers(0510), "the first is built, the second left out");
+
+    CHECK_EQ(wd_io(false, 4u, 0u), 070000u, "winchester: on cylinder 0");
+    CHECK_EQ(wd_go(0060004u, 0u, 3u), 0060010u, "M4: three cylinders out, off cylinder 0");
+    CHECK_EQ(wd_go(0000004u, 0u, 512u), 0060430u, "M0 on cylinder 0: address mismatch");
+    CHECK_EQ(wd_go(0034004u, 0u, 0u), 0070010u, "M7: home");
+    nd_ndmem_write(02000u, 0u);
+    CHECK_EQ(wd_go(0000005u, 0u, 1024u), 0070011u, "M0: read two sectors");
+    CHECK(nd_ndmem_read(02000u) == (uint16_t)((FLOPPY_IMG_HEAD[0] << 8) | FLOPPY_IMG_HEAD[1]) &&
+          nd_ndmem_read(03777u) == (uint16_t)((FLOPPY_IMG_HEAD[2046] << 8) | FLOPPY_IMG_HEAD[2047]),
+          "the disc's words");
+    CHECK((nd_devices_int_bits() & (1u << 11)) != 0u, "interrupt on level 11");
+    host_storage_all_units = false;
+}
+
 /* The SCSI controller behind the registry: drives where the configuration names
  * an image, and a whole command through them. */
-extern bool host_storage_all_units;
 
 static uint16_t scsi_rd(uint32_t a)
 {
@@ -376,6 +434,9 @@ int main(void)
     test_factory_terminals();
     test_other_configuration();     /* these two rebuild the device set: last */
     test_smd_room();
+#if NDM_ENABLE_FAT
+    test_winchester();
+#endif
 #if NDM_ENABLE_FAT
     test_scsi();
 #endif

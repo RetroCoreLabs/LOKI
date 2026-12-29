@@ -40,6 +40,7 @@
 #include "nd_storage.h"
 #include "nd_floppy_dma.h"
 #include "nd_smd.h"
+#include "nd_winchester.h"
 #include "nd_scsi.h"
 #include "nd_scsi_disc.h"
 #include "nd_scsi_tape.h"
@@ -82,6 +83,7 @@
 #define SCSI_DEVCLASS    NDM_DEV_SCSI
 #define TERM_DEVCLASS    NDM_DEV_TERMINAL
 #define HDLC_DEVCLASS    NDM_DEV_HDLC
+#define WD_DEVCLASS      NDM_DEV_WINCHESTER
 #else
 #define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
 #define FLOPPY_DEVCLASS  1u
@@ -89,6 +91,7 @@
 #define SCSI_DEVCLASS    3u
 #define TERM_DEVCLASS    4u
 #define HDLC_DEVCLASS    7u
+#define WD_DEVCLASS      10u
 #define MEMCARD_DEVCLASS 0u
 #endif
 
@@ -101,6 +104,7 @@
  * one is told so at boot (nd_devices_can_build) and that one is left out. */
 #define NDM_FLOPPY_MAX 2
 #define NDM_SMD_MAX    1
+#define NDM_WD_MAX     1         /* with its 2 drives; 8.6 KB, like an SMD */
 #define NDM_HDLC_MAX   2         /* a machine has 0 to 2 (Ronny); NDM_HDLC_CHANNELS */
 
 #define NDM_SCSI_MAX   1
@@ -108,9 +112,9 @@
 #define NDM_SCSI_TAPES 1
 
 /* Terminals + line printer + floppy controllers + SMD controllers + HDLC
- * controllers + SCSI controllers + memory card. */
+ * controllers + SCSI controllers + winchester controllers + memory card. */
 #define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + NDM_HDLC_MAX + \
-                        NDM_SCSI_MAX + 1)
+                        NDM_SCSI_MAX + NDM_WD_MAX + 1)
 
 /* One registered device + how to tag its events. */
 typedef struct
@@ -307,6 +311,9 @@ static int              g_floppy_n;
 static nd_storage_queue g_smd_q[NDM_SMD_MAX];
 static nd_smd           g_smd[NDM_SMD_MAX];
 static int              g_smd_n;
+static nd_storage_queue g_wd_q[NDM_WD_MAX];
+static nd_winchester    g_wd[NDM_WD_MAX];
+static int              g_wd_n;
 
 /* SCSI: one controller with its drives. A SCSI ID has a drive when the
  * configuration names an image for it; the image may be taken out and put back
@@ -584,7 +591,7 @@ static void add_dev(nd_device *dev, uint8_t type, uint8_t unit)
 const char *nd_devices_can_build(const ndm_config *c)
 {
     static char msg[160];
-    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u, hdlcs = 0u, scsis = 0u;
+    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u, hdlcs = 0u, scsis = 0u, wds = 0u;
 
     msg[0] = '\0';
     for (i = 0u; i < c->dev_count; i++)
@@ -600,9 +607,7 @@ const char *nd_devices_can_build(const ndm_config *c)
         case NDM_KIND_TAPE400:
             snprintf(msg, sizeof(msg), "no tape reader in this firmware (left out)");
             break;
-        case NDM_KIND_WINCHESTER:
-            snprintf(msg, sizeof(msg), "no winchester controller in this firmware (left out)");
-            break;
+        case NDM_KIND_WINCHESTER:  wds++;      break;
         default:
             break;
         }
@@ -614,9 +619,10 @@ const char *nd_devices_can_build(const ndm_config *c)
         snprintf(msg, sizeof(msg), "one line printer only (the second is left out)");
 #if NDM_ENABLE_FAT
     if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX || hdlcs > NDM_HDLC_MAX ||
-        scsis > NDM_SCSI_MAX)
-        snprintf(msg, sizeof(msg), "room for %u floppy, %u SMD, %u SCSI and %u HDLC controllers "
-                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_SCSI_MAX, NDM_HDLC_MAX);
+        scsis > NDM_SCSI_MAX || wds > NDM_WD_MAX)
+        snprintf(msg, sizeof(msg), "room for %u floppy, %u SMD, %u winchester, %u SCSI and %u HDLC "
+                 "controllers (the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_WD_MAX,
+                 NDM_SCSI_MAX, NDM_HDLC_MAX);
     if (scsis > 0u)
     {
         unsigned drives = 0u, tapes = 0u;
@@ -639,7 +645,7 @@ const char *nd_devices_can_build(const ndm_config *c)
 #else
     if (hdlcs > 0u)
         snprintf(msg, sizeof(msg), "no HDLC controllers in this firmware (no SD card support)");
-    if (floppies + smds + scsis > 0u)
+    if (floppies + smds + scsis + wds > 0u)
         snprintf(msg, sizeof(msg), "no disc controllers in this firmware (no SD card support)");
 #endif
 #if NDM_ENABLE_MEMCARD
@@ -651,6 +657,19 @@ const char *nd_devices_can_build(const ndm_config *c)
         snprintf(msg, sizeof(msg), "no memory card in this firmware (build with NDM_ENABLE_MEMCARD)");
 #endif
     return (msg[0] != '\0') ? msg : NULL;
+}
+
+const char *nd_devices_room(void)
+{
+    static char text[120];
+
+#if NDM_ENABLE_FAT
+    snprintf(text, sizeof text, "%u terminals, 1 line printer, %u floppy, %u SMD, %u winchester, %u SCSI, %u HDLC",
+             (unsigned)NDM_TERM_LINES, NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_WD_MAX, NDM_SCSI_MAX, NDM_HDLC_MAX);
+#else
+    snprintf(text, sizeof text, "%u terminals, 1 line printer", (unsigned)NDM_TERM_LINES);
+#endif
+    return text;
 }
 
 void nd_devices_init(void)
@@ -668,6 +687,7 @@ void nd_devices_init(void)
 #if NDM_ENABLE_FAT
     g_floppy_n = 0;
     g_smd_n    = 0;
+    g_wd_n     = 0;
     g_scsi_n   = 0;
     g_scsi_disc_n = 0;
     g_scsi_tape_n = 0;
@@ -783,6 +803,20 @@ void nd_devices_init(void)
             break;
         }
 
+        case NDM_KIND_WINCHESTER:
+        {
+            const int slot = ndm_media_slot("wd", tw);
+            if (g_wd_n >= NDM_WD_MAX || slot < 0)
+                break;
+            nd_storage_queue_init(&g_wd_q[g_wd_n], nd_core1_bridge_storage_dev((uint8_t)slot));
+            if (nd_winchester_init(&g_wd[g_wd_n], tw, &g_hal, NULL, &g_dma_engine, &g_wd_q[g_wd_n]))
+            {
+                add_dev(nd_winchester_device(&g_wd[g_wd_n]), WD_DEVCLASS, tw);
+                g_wd_n++;
+            }
+            break;
+        }
+
         case NDM_KIND_SCSI:
         {
             const int slot = ndm_media_slot("scsi", tw);
@@ -843,8 +877,8 @@ void nd_devices_init(void)
 #endif
 
         default:
-            /* tape reader, winchester: no core wired in this firmware;
-             * nd_devices_can_build() reports them. */
+            /* tape reader: no core wired in this firmware;
+             * nd_devices_can_build() reports it. */
             break;
         }
     }
@@ -957,6 +991,8 @@ static bool dev_has_work(int i)
         return nd_floppy_dma_has_work((const nd_floppy_dma *)d);
     case SMD_DEVCLASS:
         return nd_smd_has_work((const nd_smd *)d);
+    case WD_DEVCLASS:
+        return nd_winchester_has_work((const nd_winchester *)d);
     case SCSI_DEVCLASS:
         return nd_scsi_has_work((const nd_scsi *)d);
     case HDLC_DEVCLASS:
@@ -1233,7 +1269,8 @@ enum
     STEP_FLOPPY = STEP_TERM + NDM_TERM_LINES,
                                                 /* one controller's storage     */
     STEP_SMD = STEP_FLOPPY + NDM_FLOPPY_MAX,
-    STEP_SCSI = STEP_SMD + NDM_SMD_MAX,
+    STEP_WD = STEP_SMD + NDM_SMD_MAX,
+    STEP_SCSI = STEP_WD + NDM_WD_MAX,
     STEP_HDLC = STEP_SCSI + NDM_SCSI_MAX,       /* one channel's frames, carrier */
     STEP_COUNT = STEP_HDLC + NDM_HDLC_MAX
 };
@@ -1307,6 +1344,8 @@ bool nd_devices_tick_step(void)
             nd_storage_queue_tick(&g_floppy_q[i]);
         for (i = 0; i < g_smd_n; i++)
             nd_storage_queue_tick(&g_smd_q[i]);
+        for (i = 0; i < g_wd_n; i++)
+            nd_storage_queue_tick(&g_wd_q[i]);
         for (i = 0; i < g_scsi_n; i++)
             nd_storage_queue_tick(&g_scsi_q[i]);
         return false;
@@ -1364,10 +1403,15 @@ bool nd_devices_tick_step(void)
             if (i - STEP_FLOPPY < g_floppy_n)
                 nd_storage_queue_tick(&g_floppy_q[i - STEP_FLOPPY]);
         }
-        else if (i < STEP_SCSI)
+        else if (i < STEP_WD)
         {
             if (i - STEP_SMD < g_smd_n)
                 nd_storage_queue_tick(&g_smd_q[i - STEP_SMD]);
+        }
+        else if (i < STEP_SCSI)
+        {
+            if (i - STEP_WD < g_wd_n)
+                nd_storage_queue_tick(&g_wd_q[i - STEP_WD]);
         }
         else if (i - STEP_SCSI < g_scsi_n)
             nd_storage_queue_tick(&g_scsi_q[i - STEP_SCSI]);

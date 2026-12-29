@@ -34,6 +34,9 @@ void nd_devices_init(void);
 struct ndm_config;
 const char *nd_devices_can_build(const struct ndm_config *c);
 
+/** How many of each kind there is room for, as one line of text (`config help`). */
+const char *nd_devices_room(void);
+
 /** Thumbwheel of terminal line `line` (lines are given out in configuration
  *  order), or -1 when the line is not in use. */
 int nd_devices_term_tw(uint8_t line);

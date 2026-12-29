@@ -46,7 +46,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `format` | | show what is on the SD card; `format ERASE` (capitals) wipes it and makes an empty volume with the image folders |
 | `floppy` | | enter the floppy image-swap sub-shell (§6.6) |
 | `floppy <drive> <index\|file\|->` | | swap a floppy in one line (§6.6) |
-| `config ...` | | devices, thumbwheels, memory card, images; save to flash or SD ([CONFIGURATION.md](CONFIGURATION.md)) |
+| `config ...` | | which devices LOKI is, memory card, images in the drives; `config help` and `config help <word>` give the commands for each job (all of it: [CONFIGURATION.md](CONFIGURATION.md)) |
 | `led auto\|keepalive\|io\|on\|off` | | on-board LED mode (chapter 5) |
 | `reset` | | reboot into BOOTSEL (USB mass storage) |
 | `chip` | ✓ | RP2350 stepping, E9 status, clocks, SDK, build |
@@ -108,7 +108,7 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 | `ident <10-13>` | inject an IDENT |
 | `mem dump <waddr> [n] \| mem write …` | virtual ND memory |
 | `floppytest [words]` | program a real floppy DMA READ end-to-end |
-| `disccheck floppy\|smd\|scsi\|tape <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
+| `disccheck floppy\|smd\|wd\|scsi\|tape <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
 | `smdtest [words] [cyl] [head] [sector]` | real SMD DMA READ |
 | `smdwrite [words] [cyl] [head] [sector]` | real SMD DMA WRITE (0x5xxx pattern) |
 | `stress [iters]` | hammer the floppy DMA path (GAP-B regression hunt) |
@@ -117,7 +117,7 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 
 `disccheck` reads sectors 0 to N of an image: the CRC is the one Python's `zlib.crc32` gives for those bytes of
 the file on a PC (all numbers decimal; a 1.2 MB diskette has 1232 sectors, a 75 MB SMD pack 74070 of its layout,
-5 heads and 18 sectors). A write puts a test pattern on the image: **what was there is gone**. Read the same
+5 heads and 18 sectors; for `wd`, the Winchester at thumbwheel 0, 8 heads and 9 sectors unless given). A write puts a test pattern on the image: **what was there is gone**. Read the same
 sectors after it: the CRC must be the same.
 For `scsi` and `tape` the unit is the SCSI ID, on the controller with thumbwheel 0. A SCSI disc's sectors are 1024 bytes.
 A tape's are its blocks of 512 bytes, with the filemarks counted; a tape can be written from block 0 or from the end of

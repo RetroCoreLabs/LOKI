@@ -386,8 +386,8 @@ to do nothing, and it was taken out.
   disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
   the bytes around one word at a time, as the words pass. The longest single
   piece of disc work has its own line in `buspass` since 2026-12-29: at most 4.8 µs with a floppy and 3.5 µs
-  with the SMD. The bus does not wait for it. The Winchester code has the same
-  changes but is not measured: tested on the PC only.
+  with the SMD. The bus does not wait for it. The Winchester, measured
+  the same day over the simulated bus: no register access longer than 4.2 µs while it read and wrote.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.

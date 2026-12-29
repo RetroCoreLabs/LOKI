@@ -445,6 +445,8 @@ size_t ndm_config_write(const ndm_config *c, char *buf, size_t size)
         return 0u;
     buf[0] = '\0';
     emit(&o, "# LOKI configuration\n");
+    if (c->dev_count > 0u)
+        emit(&o, "# device: kind, its number (thumbwheel)\n");
     for (i = 0u; i < c->dev_count; i++)
     {
         uint16_t iox = ndm_kind_iox((ndm_kind)c->dev[i].kind, c->dev[i].tw);
@@ -459,6 +461,8 @@ size_t ndm_config_write(const ndm_config *c, char *buf, size_t size)
         emit(&o, "memory 0%lo 0%lo\n", (unsigned long)c->mem_start, (unsigned long)c->mem_size);
     else
         emit(&o, "memory off\n");
+    if (c->img_count > 0u)
+        emit(&o, "# image: kind, number of the controller, drive on it (scsi: the ID), file\n");
     for (i = 0u; i < c->img_count; i++)
         emit(&o, "image %s %u %u %s\n", ndm_kind_name((ndm_kind)c->img[i].kind),
              (unsigned)c->img[i].tw, (unsigned)c->img[i].unit, c->img[i].path);

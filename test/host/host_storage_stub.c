@@ -62,9 +62,10 @@ static bool       g_floppy_loaded = false;
 static nd_storage_dev g_sdev[NDM_CTRL_COUNT];
 
 /* A test with every disc controller at work: unit 0 of the second floppy and of
- * the SMD and SCSI controllers are there too, with the same first bytes on them. */
+ * the SMD, Winchester and SCSI controllers are there too, with the same first bytes on them. */
 bool host_storage_all_units = false;
 #define HOST_SMD_BYTES 37877760u        /* 5 heads, 18 sectors, 411 cylinders */
+#define HOST_WD_BYTES  14155776u        /* 3 heads, 12 sectors, 384 cylinders */
 
 /* And a tape at SCSI ID 4: blank, with room before the drive warns of the end. */
 #define HOST_TAPE_UNIT  4u
@@ -85,6 +86,7 @@ static bool unit_attached(const host_store *s, uint8_t unit)
     return s->ctrl == (uint8_t)NDM_CTRL_FLOPPY ||
            (host_storage_all_units && (s->ctrl == (uint8_t)NDM_CTRL_FLOPPY_TW1 ||
                                        s->ctrl == (uint8_t)NDM_CTRL_SMD ||
+                                       s->ctrl == (uint8_t)NDM_CTRL_WD ||
                                        s->ctrl == (uint8_t)NDM_CTRL_SCSI));
 }
 
@@ -201,6 +203,7 @@ static bool hs_info(void *ctx, uint8_t unit, uint64_t *sz, bool *ro, bool *att)
     if (host_storage_info_hook != NULL)
         host_storage_info_hook(s->ctrl);
     if (sz)  *sz  = !here ? 0u : (s->ctrl == (uint8_t)NDM_CTRL_SMD) ? HOST_SMD_BYTES :
+                       (s->ctrl == (uint8_t)NDM_CTRL_WD) ? HOST_WD_BYTES :
                        is_tape(s, unit) ? HOST_TAPE_BYTES : HOST_IMAGE_BYTES;
     if (ro)  *ro  = false;
     if (att) *att = here;
@@ -230,7 +233,7 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
 
 /* nd_devices_init() asks the media layer which slot serves a controller.
  * The real table is in ndm_media.c (FatFs, not linked here); this answers the
- * same for floppy and SMD at every thumbwheel that table has, so a test can
+ * same for every disc kind at every thumbwheel that table has, so a test can
  * tell "no slot" apart from "no room in the firmware". */
 int ndm_media_slot(const char *kind, uint8_t tw)
 {
@@ -239,6 +242,8 @@ int ndm_media_slot(const char *kind, uint8_t tw)
     if (strcmp(kind, "smd") == 0)
         return (tw == 0u) ? (int)NDM_CTRL_SMD
              : (tw <= 3u) ? (int)NDM_CTRL_SMD_TW1 + (int)tw - 1 : -1;
+    if (strcmp(kind, "wd") == 0)
+        return (tw == 0u) ? (int)NDM_CTRL_WD : (tw == 1u) ? (int)NDM_CTRL_WD_TW1 : -1;
     if (strcmp(kind, "scsi") == 0)
         return (tw == 0u) ? (int)NDM_CTRL_SCSI
              : (tw <= 3u) ? (int)NDM_CTRL_SCSI_TW1 + (int)tw - 1 : -1;

@@ -63,6 +63,7 @@ typedef enum
     NDM_DEV_HDLC,
     NDM_DEV_ETHERNET,
     NDM_DEV_RTC,
+    NDM_DEV_WINCHESTER,
     NDM_DEV_COUNT
 } ndm_dev_class;
 
