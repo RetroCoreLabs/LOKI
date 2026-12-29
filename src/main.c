@@ -86,6 +86,7 @@ void ndm_live_fault_scratch(uint32_t out[4])
 #include "ndm_dbg.h"
 #endif
 #if NDM_ENABLE_FAT
+#include "ndm_fs.h"
 #include "ndm_media.h"
 #endif
 #if NDM_ENABLE_BUSSIM
@@ -130,6 +131,7 @@ int main(void)
     initialize_console_task();
 
 #if NDM_ENABLE_FAT
+    ndm_fs_init();
     ndm_media_init();
 #endif
     /* Configuration: devices, thumbwheels, memory card, images. From flash;

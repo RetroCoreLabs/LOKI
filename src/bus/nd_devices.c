@@ -285,6 +285,7 @@ uint16_t nd_devices_term_iox(uint8_t line)
 static nd_dma_engine    g_dma_engine;
 static nd_storage_queue g_floppy_q[NDM_FLOPPY_MAX];
 static nd_floppy_dma    g_floppy[NDM_FLOPPY_MAX];
+static uint8_t          g_floppy_tw[NDM_FLOPPY_MAX];
 static int              g_floppy_n;
 static nd_storage_queue g_smd_q[NDM_SMD_MAX];
 static nd_smd           g_smd[NDM_SMD_MAX];
@@ -653,6 +654,7 @@ void nd_devices_init(void)
                                    &g_dma_engine, &g_floppy_q[g_floppy_n]))
             {
                 add_dev(nd_floppy_dma_device(&g_floppy[g_floppy_n]), FLOPPY_DEVCLASS, tw);
+                g_floppy_tw[g_floppy_n] = tw;
                 g_floppy_n++;
             }
             break;
@@ -1212,4 +1214,17 @@ uint16_t nd_devices_int_bits(void)
         bits |= g_devs[i].dev->interrupt_bits;
     nd_dev_unlock(NULL, was);
     return bits;
+}
+
+void nd_devices_new_diskette(uint8_t thumbwheel, uint8_t unit)
+{
+#if NDM_ENABLE_FAT
+    int i;
+
+    for (i = 0; i < g_floppy_n; i++)
+        if (g_floppy_tw[i] == thumbwheel)
+            nd_floppy_dma_new_diskette(&g_floppy[i], unit);
+#else
+    (void)thumbwheel; (void)unit;
+#endif
 }

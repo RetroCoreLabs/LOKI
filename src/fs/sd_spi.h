@@ -46,10 +46,14 @@ typedef enum
 
 /**
  * Initialise SPI1 and bring the card up (CMD0/CMD8/ACMD41/CMD58).
- * Idempotent: safe to call again to re-detect after a card swap.
+ * RESETS the card every time, so only ndm_fs.c calls it, while nobody has the
+ * card mounted; others ask ndm_fs_card_present().
  * @return true if a card was found and initialised.
  */
 bool sd_init(void);
+
+/** The longest single read and write of the card since last asked, in us. */
+void sd_longest(uint32_t *read_us, uint32_t *write_us);
 
 /** True once sd_init() has succeeded and no error has been latched since. */
 bool sd_present(void);

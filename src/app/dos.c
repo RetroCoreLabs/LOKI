@@ -207,8 +207,9 @@ static void dos_dir(const char *args)
     const char *path = (args != NULL && *args != '\0') ? args : ".";
     unsigned long files = 0, dirs = 0;
 
-    if (f_getcwd(cwd, sizeof(cwd)) == FR_OK)
-        printf("\r\nDirectory of %s\r\n\r\n", cwd);
+    if (path != args)       /* no folder given: the one we are in */
+        path = (f_getcwd(cwd, sizeof(cwd)) == FR_OK) ? cwd : ".";
+    printf("\r\nDirectory of %s\r\n\r\n", path);
 
     /* Column header + rule. The field widths here (Modified 16, Type 5, Size 9,
      * two spaces between columns) MUST stay in lock-step with the row printfs
@@ -415,15 +416,16 @@ static void dos_copy(const char *args)
     t0 = get_absolute_time();
     for (;;)
     {
-        fr = f_read(&fs_in, g_buf, sizeof(g_buf), &rd);
+        fr = f_read(&fs_in, g_speedbuf, sizeof(g_speedbuf), &rd);
         if (fr != FR_OK) { print_err("read", fr); break; }
         if (rd == 0) break;
 
-        fr = f_write(&fs_out, g_buf, rd, &wr);
+        fr = f_write(&fs_out, g_speedbuf, rd, &wr);
         if (fr != FR_OK) { print_err("write", fr); break; }
         if (wr != rd) { printf("short write - disk full?\r\n"); break; }
 
         total += wr;
+        vTaskDelay(1);      /* the file transfer (lowest priority) wants a turn too */
     }
     ms = (uint32_t)(absolute_time_diff_us(t0, get_absolute_time()) / 1000);
 
@@ -704,9 +706,14 @@ static void dos_dbg(const char *args)
 
     for (uint32_t s = 0; s < 3; s++)
     {
-        bool ok1 = sd_read_blocks(s1, lba + s, 1);
-        bool ok2 = sd_read_blocks(s2, lba + s, 1);   /* same sector again */
+        /* FatFs's own lock keeps the discs and the file transfer off the card. */
+        bool locked = ff_mutex_take(0) != 0;
+        bool ok1 = locked && sd_read_blocks(s1, lba + s, 1);
+        bool ok2 = locked && sd_read_blocks(s2, lba + s, 1);   /* same sector again */
         bool same = (memcmp(s1, s2, 512) == 0);
+
+        if (locked)
+            ff_mutex_give(0);
 
         printf("\r\n--- sector %lu (LBA %lu)  read1=%d read2=%d  deterministic=%s ---\r\n",
                (unsigned long)s, (unsigned long)(lba + s),
@@ -1282,8 +1289,7 @@ void handle_format(const char *args)
     unsigned c;
     bool     ok;
 
-    /* Not while mounted: starting the card again would upset open files. */
-    if (!ndm_fs_mounted() && !sd_init())
+    if (!ndm_fs_card_present())
     {
         printf("\r\nNo SD card detected (or it would not initialise).\r\n");
         return;
@@ -1344,7 +1350,7 @@ void handle_dos(const char *args)
 
     (void)args;
 
-    if (!sd_init())
+    if (!ndm_fs_card_present())
     {
         printf("\r\nNo SD card detected (or it would not initialise).\r\n");
         printf("Check the card is seated in the BB48R's on-board slot.\r\n");

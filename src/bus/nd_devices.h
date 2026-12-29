@@ -96,6 +96,10 @@ void nd_devices_storage_ready(void);
  *  devices itself, in its interrupt; the bus task then only calls
  *  nd_devices_after_clear(). The firmware keeps running. */
 void nd_devices_master_clear(void);
+
+/** Another diskette in the floppy card at this thumbwheel, or none: the card
+ *  forgets the deleted records and track formats of the old one. Core 0. */
+void nd_devices_new_diskette(uint8_t thumbwheel, uint8_t unit);
 void nd_devices_after_clear(void);
 /** The first half alone (bus side), for the backend that polls. */
 void nd_devices_reset_all(void);

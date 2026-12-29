@@ -488,6 +488,11 @@ ndm_host_test(host_ftp test_ftp.c
 target_include_directories(host_ftp PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
+# 2c10b. Who may start the SD card: only the first one to mount it.
+ndm_host_test(host_fs_mount test_fs_mount.c ${REPO_ROOT}/src/fs/ndm_fs.c)
+target_include_directories(host_fs_mount PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/shim_rtos ${REPO_ROOT}/src/fs ${REPO_ROOT}/external/FatFs)
+
 # 2c11. The SD card end of those file messages, on the real FatFs with a card
 #       in memory: attached images under every name they have.
 ndm_host_test(host_file_fat test_file_fat.c

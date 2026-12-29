@@ -13,6 +13,9 @@
 
 #include <string.h>
 
+#include "pico/time.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include "nd_spsc.h"          /* lock-free cross-core ring (NOT pico queue_t) */
 
 #include "nd_bus_virtual.h"
@@ -28,6 +31,16 @@
 static bus_cycle g_inject_buf[ND_BUS_VIRTUAL_QDEPTH];
 static nd_spsc   g_inject;
 static bool      g_inited = false;
+
+/* Answers for nd_bus_virtual_cycle(): cycles put in by the console, cycles the
+ * bus loop has answered, and the last answer. The bus loop writes g_answer
+ * before it counts, the console reads it after both counts are the same. */
+static volatile uint32_t g_put;
+static volatile uint32_t g_answered;
+static bus_response      g_answer;
+
+/* The ring takes one producer. That is the console, or the task that claimed it. */
+static TaskHandle_t volatile g_owner;
 
 /* --- transport: sample -------------------------------------------------- */
 
@@ -46,6 +59,10 @@ static void virt_drive(void *ctx, const bus_cycle *c, const bus_response *r)
     (void)ctx;
     if (c == NULL || r == NULL)
         return;
+
+    g_answer = *r;
+    __dmb();
+    g_answered = g_answered + 1u;
 
 #if NDM_ENABLE_DEBUG
     {
@@ -109,9 +126,45 @@ void nd_bus_virtual_init(void)
 
 bool nd_bus_virtual_inject(const bus_cycle *c)
 {
-    if (!g_inited || c == NULL)
+    if (!g_inited || c == NULL || (g_owner != NULL && g_owner != xTaskGetCurrentTaskHandle()))
         return false;
-    return nd_spsc_try_add(&g_inject, c);   /* false = ring full (PRODUCER) */
+    if (!nd_spsc_try_add(&g_inject, c))     /* false = ring full (PRODUCER) */
+        return false;
+    g_put = g_put + 1u;
+    return true;
+}
+
+bool nd_bus_virtual_claim(bool take)
+{
+    const TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    bool               ok;
+
+    taskENTER_CRITICAL();
+    ok = g_owner == NULL || g_owner == me;
+    if (ok)
+        g_owner = take ? me : NULL;
+    taskEXIT_CRITICAL();
+    return ok;
+}
+
+bool nd_bus_virtual_cycle(const bus_cycle *c, bus_response *r)
+{
+    const uint32_t start = time_us_32();
+    bool           put   = false;
+
+    memset(r, 0, sizeof *r);
+    while (time_us_32() - start < 100000u)
+    {
+        if (!put)
+            put = nd_bus_virtual_inject(c);
+        else if (g_answered == g_put)
+        {
+            __dmb();
+            *r = g_answer;
+            return true;
+        }
+    }
+    return false;
 }
 
 const nd_bus_transport *nd_bus_virtual_get(void)

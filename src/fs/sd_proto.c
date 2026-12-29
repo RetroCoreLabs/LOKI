@@ -50,15 +50,31 @@ static inline uint32_t now_ms(const sd_transport *t)  { return t->ticks_ms(t->ct
 /** Wait for the card to stop holding DO low (busy). Returns false on timeout.
  *  Structure matches the old make_timeout_time_ms/time_reached do-while: at
  *  least one exchange, then an elapsed-ms check (unsigned diff, wrap-safe). */
+static uint32_t s_longest_busy_ms;
+
 static bool wait_ready(const sd_transport *t, uint32_t timeout_ms)
 {
     uint32_t start = now_ms(t);
+    uint32_t took;
+    bool     ready;
+
     do
     {
-        if (xchg(t, 0xFF) == 0xFF)
-            return true;
-    } while ((now_ms(t) - start) < timeout_ms);
-    return false;
+        ready = xchg(t, 0xFF) == 0xFF;
+        took  = now_ms(t) - start;
+    } while (!ready && took < timeout_ms);
+
+    if (took > s_longest_busy_ms)
+        s_longest_busy_ms = took;
+    return ready;
+}
+
+uint32_t sd_proto_longest_busy(void)
+{
+    const uint32_t ms = s_longest_busy_ms;
+
+    s_longest_busy_ms = 0;
+    return ms;
 }
 
 /**

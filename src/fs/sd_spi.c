@@ -135,18 +135,47 @@ bool sd_init(void)
 
 /* --- block I/O (delegated to the portable protocol core) ---------------- */
 
+/* How long the card can keep everybody waiting: for sd_longest(). */
+static uint32_t g_longest_read_us, g_longest_write_us;
+
+static void longest(uint32_t *max, uint32_t t0)
+{
+    const uint32_t took = time_us_32() - t0;
+
+    if (took > *max)
+        *max = took;
+}
+
+void sd_longest(uint32_t *read_us, uint32_t *write_us)
+{
+    *read_us           = g_longest_read_us;
+    *write_us          = g_longest_write_us;
+    g_longest_read_us  = 0;
+    g_longest_write_us = 0;
+}
+
 bool sd_read_blocks(uint8_t *dst, uint32_t sector, uint32_t count)
 {
+    const uint32_t t0 = time_us_32();
+    bool           ok;
+
     if (!g_ok)
         return false;
-    return sd_proto_read_blocks(&g_transport, g_type, dst, sector, count);
+    ok = sd_proto_read_blocks(&g_transport, g_type, dst, sector, count);
+    longest(&g_longest_read_us, t0);
+    return ok;
 }
 
 bool sd_write_blocks(const uint8_t *src, uint32_t sector, uint32_t count)
 {
+    const uint32_t t0 = time_us_32();
+    bool           ok;
+
     if (!g_ok)
         return false;
-    return sd_proto_write_blocks(&g_transport, g_type, src, sector, count);
+    ok = sd_proto_write_blocks(&g_transport, g_type, src, sector, count);
+    longest(&g_longest_write_us, t0);
+    return ok;
 }
 
 bool sd_sync(void)

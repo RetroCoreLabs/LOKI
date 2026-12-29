@@ -45,6 +45,10 @@
 
 #include "nd_bus_transport.h"
 #include "nd_bus_virtual.h"
+#if NDM_ENABLE_FAT
+#include "sd_spi.h"    /* sd_longest */
+#include "sd_proto.h"  /* sd_proto_longest_busy */
+#endif
 #if NDM_BUS_PIO
 #include "nd_bus_pio.h"            /* real pins through the PIO bus engine */
 #include "nd_bus_pio_hw.h"
@@ -104,9 +108,11 @@
 #define ND_BUSTASK_PRIO   (configMAX_PRIORITIES - 1)
 
 /* Core-0 service task: drains the bridge (SD I/O + char printf). Stack must
- * hold a FatFs f_read/f_write + printf. */
+ * hold a FatFs f_read/f_write + printf. Above the console and everything else
+ * that uses the SD card, so the ND-100's blocks go first: it gets the card as
+ * soon as the FatFs call that is running ends. */
 #define ND_BUSSVC_STACK 2048
-#define ND_BUSSVC_PRIO  (tskIDLE_PRIORITY + 1)
+#define ND_BUSSVC_PRIO  (tskIDLE_PRIORITY + 2)
 
 /* The disc task (core 0): the controllers' work. Above everything else on core 0
  * but the timer task: a piece of it is a few us, and the SD card, the link and
@@ -342,6 +348,17 @@ void nd_busloop_pass_print(void)
     }
     printf("SD ANSWERS  %lu   DISC TASK WAKE-UPS  %lu\r\n", (unsigned long)g_sd_rings,
            (unsigned long)g_disc_wakes);
+#if NDM_ENABLE_FAT
+    {
+        uint32_t r, w;
+
+        sd_longest(&r, &w);
+        printf("LONGEST SD CARD ACCESS  read %lu.%lu ms   write %lu.%lu ms   busy %lu ms\r\n",
+               (unsigned long)(r / 1000u), (unsigned long)(r / 100u % 10u),
+               (unsigned long)(w / 1000u), (unsigned long)(w / 100u % 10u),
+               (unsigned long)sd_proto_longest_busy());
+    }
+#endif
     g_pass_restart = true;
 }
 

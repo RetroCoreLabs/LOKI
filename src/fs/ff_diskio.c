@@ -27,7 +27,8 @@ DSTATUS disk_initialize(BYTE pdrv)
     if (pdrv != DEV_SD)
         return STA_NOINIT;
 
-    /* sd_init() is idempotent, so a re-mount after a card swap re-detects. */
+    /* Only from f_mount() and f_mkfs() in ndm_fs.c, when nobody uses the card.
+     * It starts the card again, so a mount after a card swap finds the new one. */
     if (!sd_init())
         return STA_NOINIT;
 

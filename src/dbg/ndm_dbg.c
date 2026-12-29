@@ -49,6 +49,7 @@
 #include "nd_spsc.h"            /* lock-free cross-core ring for core-1 events     */
 #include "nd_bus_transport.h"   /* virtual-bus harness: inject IOX/IDENT cycles */
 #include "nd_bus_virtual.h"
+#include "ndm_disccheck.h"      /* a whole disc through a controller */
 #include "nd_ndmem.h"           /* virtual ND memory: mem dump/write + floppytest */
 #endif
 #include "ndm_dbg.h"
@@ -1827,7 +1828,7 @@ static void dbg_floppytest(const char *args)
     }
 
     /* Build the command block (words 0..5 are the request; rest unused). */
-    nd_ndmem_write(CB + 0, 0x0000);          /* READ_DATA, drive 0, format 0  */
+    nd_ndmem_write(CB + 0, 0x0F00);          /* READ_DATA, drive 0, format 17 */
     nd_ndmem_write(CB + 1, 0x0000);          /* LBA sector 0 -> byte pos 0     */
     nd_ndmem_write(CB + 2, 0x0000);          /* mem addr hi                    */
     nd_ndmem_write(CB + 3, (uint16_t)MT);    /* mem addr lo (DMA target)       */
@@ -2062,6 +2063,7 @@ static void dash_exec(char *line)
     else if (strcasecmp(name, "mem") == 0)      dbg_mem(args);
 #if NDM_ENABLE_FAT
     else if (strcasecmp(name, "floppytest") == 0) dbg_floppytest(args);
+    else if (strcasecmp(name, "disccheck") == 0)  dbg_disccheck(args);
     else if (strcasecmp(name, "smdtest") == 0)    dbg_smdtest(args);
     else if (strcasecmp(name, "smdwrite") == 0)   dbg_smdwrite(args);
     else if (strcasecmp(name, "stress") == 0)     dbg_stress(args);
@@ -2092,6 +2094,7 @@ static const command DEBUG_COMMANDS[] = {
     { "mem",     "ND memory: mem dump <waddr> [n] | mem write ...", dbg_mem    },
 #if NDM_ENABLE_FAT
     { "floppytest", "DMA-read the attached floppy: floppytest [words]", dbg_floppytest },
+    { "disccheck", "whole disc through its controller, with CRC: disccheck alone shows how", dbg_disccheck },
     { "smdtest", "DMA-read the SMD disk: smdtest [words] [cyl] [head] [sector]", dbg_smdtest },
     { "smdwrite","DMA-write the SMD disk: smdwrite [words] [cyl] [head] [sector]", dbg_smdwrite },
     { "stress",  "hammer the floppy DMA path (GAP-B hunt): stress [iters]", dbg_stress },

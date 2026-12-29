@@ -346,6 +346,9 @@ if(NDM_ENABLE_DEBUG)
         src/dbg/ndm_dbglog.c        # /log.txt file sink (PSRAM-cached ring)
     )
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)
+    if(NDM_ENABLE_FAT AND NDM_ENABLE_BUSSIM)
+        target_sources(ndmodule_core PRIVATE src/dbg/ndm_disccheck.c)  # whole disc through a controller
+    endif()
 endif()
 
 if(NDM_ENABLE_BUSSIM)

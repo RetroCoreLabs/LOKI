@@ -52,13 +52,14 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (39 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (41 tests, all `TB_RESULT: PASS`)
 
 The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 
 | Test | Exercises | Firmware source on host |
 |---|---|---|
 | `host_spsc` | lock-free cross-core ring: empty/full/FIFO/wrap arithmetic | `src/bus/nd_spsc.h` |
+| `host_fs_mount` | the SD card is started only while nobody has it mounted | `src/fs/ndm_fs.c` |
 | `host_ndmem` | virtual ND memory + the DMA start/poll/busy HAL, bounds → DMA error | `nd_ndmem.c` |
 | `host_bus_slave` | the ND-100 bus-slave IOX/IDENT handshake FSM | `nd_bus_slave.c` |
 | `host_bus_master` | the DMA bus master FSM vs a BCU+memory model (incl. read skew) | `nd_bus_master.c` |
@@ -775,6 +776,9 @@ samples it, dispatches to the real device, drives the response, and the logger s
 the full round-trip. A device's interrupt appears on the next tick and can be
 answered with `ident`. The higher-level device drivers add `floppytest`, `smdtest`,
 `smdwrite`, `stress` (chapter 6) which build the whole register/DMA sequence.
+`disccheck` (chapter 6) reads or writes a whole disc or diskette the same way and gives the CRC-32 to compare with
+the image on the PC. It runs beside the console, so a `copy` or a network transfer can go on at the same time;
+`buspass` then shows the longest single access to the SD card.
 
 ### 2.5 Bring-up phases
 
@@ -903,6 +907,31 @@ cd <your nd100x checkout>   # https://github.com/RetroCoreLabs/nd100x
   ready" errors).
 - Dead ends already tried — don't repeat them: plain stdin without `--pipe`, the telnet server
   (secondary terminals only), and the retrocore MCP `cli_run` for this purpose (hung).
+
+### LOKI's disc controllers in nd100x, under ND's own programs
+
+nd100x builds a second emulator, `nd100x_loki_discs`, when it is told where NDDeviceCore is
+(`-DND100X_NDDEVICECORE_DIR=<path>`). It is nd100x with its SMD and floppy controllers taken out and this
+card's put in (`tests/loki_discs.c`), so ND's test programs and SINTRAN run on the same code as the board.
+Run the same commands in `nd100x` and compare the screens; work on copies of the images.
+
+| Setting (environment) | Meaning |
+|---|---|
+| `LOKI_SMD_TYPE` | `smd15` (default) or `ecc` |
+| `LOKI_DISC_WAIT` | ND-100 instructions a disc access takes, default 500 |
+| `LOKI_DISC_PAUSE` | instructions every 20th write takes on top of that, default 0; 527500 is a second |
+| `LOKI_DISC_TRACE` | a file for every register access: `R`, `W` or `I`, address, value, octal; and each pause |
+
+Programs on the TPE floppy 210523I01-XX-01D (`--boot=floppy`):
+
+- `LOAD FLOPPY-STREA`, `FUNCTION`, `RUN`: the whole test of the floppy card, on a blank diskette mounted
+  after the load (1261568 bytes). `PROVOKE-ERRORS`, `All-tests` must provoke every code it tries. Type the
+  answers in full (`FLOPPY-DISC-1`, `0`): an empty line only shows the default and asks again.
+- `LOAD DISC-TEMA`: the SMD controller, see nd100x `docs/DISC-TEMA-TESTING.md`.
+
+State on 2026-12-29: the floppy test runs without an error message; DISC-TEMA READ, COMPARE and FUNCTION
+give the same screens as nd100x's own controller; SINTRAN III K boots and lists its files. This shows the
+controllers' behaviour, not the board's timing nor the bus pins.
 
 ### SINTRAN / RetroCore machines
 

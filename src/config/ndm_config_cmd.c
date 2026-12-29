@@ -184,6 +184,10 @@ static void on_media_change(ndm_ctrl ctrl, uint8_t unit, const char *name)
         k = NDM_KIND_WINCHESTER;
     if (k == NDM_KIND_NONE)
         return;   /* scsi: not a configured device kind */
+#if NDM_ENABLE_BUSSIM
+    if (k == NDM_KIND_FLOPPY)
+        nd_devices_new_diskette(ndm_media_ctrl_tw(ctrl), unit);
+#endif
     (void)ndm_config_set_image(&g_running, k, ndm_media_ctrl_tw(ctrl), unit, name);
     if (ndm_config_set_image(&g_saved, k, ndm_media_ctrl_tw(ctrl), unit, name) == NULL)
     {

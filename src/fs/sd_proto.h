@@ -65,6 +65,9 @@ typedef struct sd_transport
 bool sd_proto_init(const sd_transport *t, sd_type_t *out_type,
                    uint32_t *out_sectors);
 
+/** The longest the card has said "busy" in one go since last asked, in ms. */
+uint32_t sd_proto_longest_busy(void);
+
 /** Read `count` 512-byte sectors from LBA `sector`. `type` selects byte- vs
  *  block-addressing. CS is asserted/released internally. */
 bool sd_proto_read_blocks(const sd_transport *t, sd_type_t type,

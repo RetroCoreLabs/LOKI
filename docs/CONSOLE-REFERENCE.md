@@ -107,11 +107,17 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 | `ident <10-13>` | inject an IDENT |
 | `mem dump <waddr> [n] \| mem write …` | virtual ND memory |
 | `floppytest [words]` | program a real floppy DMA READ end-to-end |
+| `disccheck floppy\|smd <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
 | `smdtest [words] [cyl] [head] [sector]` | real SMD DMA READ |
 | `smdwrite [words] [cyl] [head] [sector]` | real SMD DMA WRITE (0x5xxx pattern) |
 | `stress [iters]` | hammer the floppy DMA path (GAP-B regression hunt) |
 | `set <name> <0\|1>`, `int <10-13> [on\|off]`, `dma read\|write <addr8> [words]`, `clear` | signal-level pin/irq/DMA pokes |
 | `exit` | leave debug mode |
+
+`disccheck` reads sectors 0 to N of an image: the CRC is the one Python's `zlib.crc32` gives for those bytes of
+the file on a PC (all numbers decimal; a 1.2 MB diskette has 1232 sectors, a 75 MB SMD pack 74070 of its layout,
+5 heads and 18 sectors). A write puts a test pattern on the image: **what was there is gone**. Read the same
+sectors after it: the CRC must be the same.
 
 `floppytest` targets ND mem `001000`; `smdtest`/`smdwrite` target `002000`. Round-trip
 check: `smdwrite N c h s` then `smdtest N c h s` + `mem dump 2000 N`.

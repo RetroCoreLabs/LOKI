@@ -19,6 +19,7 @@
 #include "task.h"
 
 #if NDM_ENABLE_FAT
+#include "ndm_fs.h"
 #include "sd_spi.h"            /* sd_init / sd_present / sd_type_name / ... */
 #endif
 
@@ -250,9 +251,7 @@ void handle_info(const char *args)
 #if NDM_ENABLE_FAT
     /* No hardware card-detect pin exists on the BB48R (only CS/CLK/CMD/DAT0 are
      * wired), so presence is PROBED over SPI, not read from a switch. */
-    if (!sd_present())
-        sd_init();                       /* idempotent one-shot detect */
-    if (sd_present())
+    if (ndm_fs_card_present())
     {
         uint32_t sec = sd_sector_count();
         printf("SD CARD   present: %s, %u sectors (%u MB)\r\n",

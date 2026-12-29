@@ -16,8 +16,11 @@
 extern "C" {
 #endif
 
-/* Low priority on purpose: the console must yield to anything real. */
-#define CONSOLE_TASK_PRIORITY   (tskIDLE_PRIORITY + 2)
+/* Low priority on purpose: the console must yield to anything real. Below the
+ * task that fetches the emulated discs' blocks (ND_BUSSVC_PRIO): the SD driver
+ * never sleeps, so a long `copy` on the same level or above it kept the ND-100
+ * waiting for its disc until the copy was done. */
+#define CONSOLE_TASK_PRIORITY   (tskIDLE_PRIORITY + 1)
 /* 8 KB. The ndfs boot inspector `ndfs_detect_boot_format` (and load_boot_code)
  * allocate a 2076-byte frame - `uint8_t page0[NDFS_PAGE_SIZE]` + locals - in one
  * function. At the old 2 KB that single frame overflowed the console stack the

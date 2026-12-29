@@ -14,6 +14,7 @@ typedef void         *TaskHandle_t;
 typedef void         *SemaphoreHandle_t;
 
 #define pdTRUE            1
+#define configASSERT(x)   ((void)(x))
 #define portMAX_DELAY     0xFFFFFFFFu
 #define tskIDLE_PRIORITY  0u
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
