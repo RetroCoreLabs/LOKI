@@ -331,12 +331,19 @@ static bool own_claims(void *ctx, uint32_t address)
 
 static uint16_t own_read(void *ctx, uint32_t address)
 {
-    return nd_memcard_mem_read((nd_memcard *)ctx, address).data;
+    const uint32_t was  = nd_ram_lock();
+    const uint16_t data = nd_memcard_mem_read((nd_memcard *)ctx, address).data;
+
+    nd_ram_unlock(was);
+    return data;
 }
 
 static void own_write(void *ctx, uint32_t address, uint16_t data)
 {
+    const uint32_t was = nd_ram_lock();
+
     nd_memcard_mem_write((nd_memcard *)ctx, address, data);
+    nd_ram_unlock(was);
 }
 
 static const nd_dma_local g_own_memory = { own_claims, own_read, own_write, &g_memcard };
@@ -701,7 +708,7 @@ void nd_devices_init(void)
 #if NDM_ENABLE_MEMCARD
     /* Memory card: where and how big comes from the configuration, in units
      * of 16K words. The ECCR at 100115 is its one IOX register; memory cycles
-     * do not go through this table. Not registered when the configuration
+     * do not go through this table but through nds_mem_read/_write. Not registered when the configuration
      * has no memory or asks for more than the PSRAM holds. */
     if (cfg->mem_on && cfg->mem_size <= NDM_MEMCARD_WORDS && g_dev_count < ND_MAX_DEVICES)
     {
@@ -1003,13 +1010,72 @@ static void nds_master_clear(void *ctx)
     }
 }
 
+/* Without memory of our own the three memory entries stay NULL: the PIO backend
+ * then does not look at memory cycles at all. */
 static const nd_bus_slave_dev g_slave_dev = {
-    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits, nds_dma_word,
-    nds_master_clear
+    .claims       = nds_claims,
+    .read         = nds_read,
+    .write        = nds_write,
+    .ident        = nds_ident,
+    .int_bits     = nds_int_bits,
+    .dma_word     = nds_dma_word,
+    .master_clear = nds_master_clear
 };
+
+#if NDM_ENABLE_MEMCARD
+/* Memory cycles on the ND bus to our own RAM. The switches do not change while
+ * the bus runs, so the address is compared without the lock. Only the RAM's own
+ * lock, one word long: such a cycle never waits for a controller's work. */
+static bool nds_mem_claims(void *ctx, uint32_t address)
+{
+    (void)ctx;
+    return nd_memcard_claims_mem(&g_memcard, address);
+}
+
+/* BPERR~ is not wired on board revision 1: the error code goes out on BD16-21 as
+ * on a real card, and nobody is told to look at it. */
+static uint32_t nds_mem_read(void *ctx, uint32_t address)
+{
+    nd_memcard_read_result r;
+    uint32_t               was;
+
+    (void)ctx;
+    was = nd_ram_lock();
+    r   = nd_memcard_mem_read(&g_memcard, address);
+    nd_ram_unlock(was);
+    return ((uint32_t)r.code << 16) | r.data;
+}
+
+static void nds_mem_write(void *ctx, uint32_t address, uint16_t data)
+{
+    uint32_t was;
+
+    (void)ctx;
+    was = nd_ram_lock();
+    nd_memcard_mem_write(&g_memcard, address, data);
+    nd_ram_unlock(was);
+}
+
+static const nd_bus_slave_dev g_slave_dev_mem = {
+    .claims       = nds_claims,
+    .read         = nds_read,
+    .write        = nds_write,
+    .ident        = nds_ident,
+    .int_bits     = nds_int_bits,
+    .dma_word     = nds_dma_word,
+    .master_clear = nds_master_clear,
+    .mem_claims   = nds_mem_claims,
+    .mem_read     = nds_mem_read,
+    .mem_write    = nds_mem_write
+};
+#endif
 
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)
 {
+#if NDM_ENABLE_MEMCARD
+    if (g_memcard_used)
+        return &g_slave_dev_mem;
+#endif
     return &g_slave_dev;
 }
 

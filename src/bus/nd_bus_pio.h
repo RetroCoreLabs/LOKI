@@ -106,6 +106,10 @@ typedef struct nd_bus_pio_ll
      * shorter than a pass is not lost. NULL: only the level is looked at. */
     bool (*mcl_latched)(void *ctx);
 
+    /* The bus lines at the last BAPR~ falling edge, NDB_LINE_* bits, 1 =
+     * asserted (ndb_ichain's note). */
+    uint32_t (*bapr_lines)(void *ctx);
+
     /* NDB_EDGE_* bits: the CPU's strobes that fell since the last call, from
      * the pads' edge latches, read AND cleared. */
     unsigned (*strobe_edges)(void *ctx);
@@ -117,9 +121,15 @@ typedef struct nd_bus_pio_ll
 
 #define NDB_EDGE_BIOXE    1u
 #define NDB_EDGE_INIDENT  2u
+#define NDB_EDGE_BDAP     4u
+
+/* nd_bus_pio_ll.bapr_lines: distances from BAPR_IN (GPIO20) */
+#define NDB_LINE_BMEM     (1u << 13)
+#define NDB_LINE_BINPUT   (1u << 16)
 
 /** THE INTERRUPT. One step of the state machine; the PIO and the pads call for
- *  it: BIOXE~, BINIDENT~ or BMCL~ fell, ndb_dbus delivered (address, data,
+ *  it: BIOXE~, BINIDENT~ or BMCL~ fell (BDAP~ too if the devices have
+ *  memory, nd_bus_slave_dev.mem_claims), ndb_dbus delivered (address, data,
  *  mask written), a script ended, our DMA cycle ended. Core 1 only. */
 void nd_bus_pio_event(void);
 
@@ -158,6 +168,8 @@ typedef struct nd_bus_pio_stats
 {
     uint32_t iox_answered;      /* IOX cycles to us, answered                      */
     uint32_t ident_answered;    /* IDENT searches answered with an ident code      */
+    uint32_t mem_reads;         /* memory reads answered from our own RAM          */
+    uint32_t mem_writes;        /* memory writes taken into our own RAM            */
     uint32_t dma_words;         /* DMA words completed without error               */
     uint32_t dma_berror;        /* DMA words ended by BERROR~                      */
     uint32_t dma_stuck;         /* DMA words given up: granted, never ended        */

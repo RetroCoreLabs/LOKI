@@ -19,12 +19,14 @@
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <sched.h>
 #include <time.h>
 
 #include "hardware/sync.h"
 #include "td_test.h"
 #include "nd_devices.h"
 #include "nd_dev_lock.h"
+#include "nd_memcard_psram.h"
 #include "nd_ndmem.h"
 #include "nd_terminal_backend.h"
 #include "nd_hdlc_backend.h"
@@ -265,6 +267,77 @@ static unsigned hdlc_bad(unsigned k, unsigned round)
     return bad;
 }
 
+/* ---- LOKI's own RAM: 16K words from 040000 -------------------------------- */
+#define RAM_START 0040000u
+#define SMD_TO    (RAM_START + 012000u)         /* the SMD's words never go on the bus */
+#define CPU_AT    (RAM_START + 030000u)         /* and the CPU has these to itself */
+
+/* A word is stored in two goes, as in the PSRAM, so that half a word can be seen.
+ * On a PC the time between the two is so short that nobody ever does: now and
+ * then the disc side gives way there, and the CPU reads the very word it is at.
+ * Without the lock that fails in every run (tried 2026-12-29). */
+static uint32_t g_storing;                      /* atomic: the disc side's word */
+
+static uint16_t g_ram_data[ND_MEMCARD_UNIT_WORDS];
+static uint8_t  g_ram_check[ND_MEMCARD_UNIT_WORDS];
+
+static uint32_t ram_load(void *ctx, uint32_t i)
+{
+    (void)ctx;
+    return ((uint32_t)g_ram_check[i] << 16) | g_ram_data[i];
+}
+
+static void ram_store(void *ctx, uint32_t i, uint32_t w)
+{
+    (void)ctx;
+    g_ram_data[i]  = (uint16_t)w;
+    if (g_shim_core == 0u && (i & 037u) == 0u)
+    {
+        __atomic_store_n(&g_storing, i, __ATOMIC_RELAXED);
+        (void)sched_yield();
+    }
+    g_ram_check[i] = (uint8_t)(w >> 16);
+}
+
+const nd_memcard_store *nd_memcard_psram_store(void)
+{
+    static const nd_memcard_store st = { ram_load, ram_store, NULL, ND_MEMCARD_UNIT_WORDS };
+    return &st;
+}
+
+static unsigned g_ram_cycles, g_ram_wrong;
+
+/* Memory cycles of the CPU while the disc side stores the SMD's words: its own
+ * words come back as written, and a word of the SMD's is whole, old or new. */
+static void ram_cycles(void)
+{
+    static uint16_t n;
+    const nd_bus_slave_dev *d = nd_devices_bus_slave_dev();
+    const uint32_t a = CPU_AT + (n & 01777u);
+
+    d->mem_write(d->ctx, a, n);
+    if (d->mem_read(d->ctx, a) != n)
+        g_ram_wrong++;
+    if ((d->mem_read(d->ctx, RAM_START + __atomic_load_n(&g_storing, __ATOMIC_RELAXED)) >> 16) != 0u)
+        g_ram_wrong++;
+    n++;
+    g_ram_cycles += 3u;
+}
+
+static unsigned ram_block_bad(uint32_t at)
+{
+    const nd_bus_slave_dev *d = nd_devices_bus_slave_dev();
+    unsigned i, bad = 0u;
+
+    for (i = 0u; i < 1024u; i++)
+    {
+        if (d->mem_read(d->ctx, at + i) != (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]))
+            bad++;
+        d->mem_write(d->ctx, at + i, 0125252u);
+    }
+    return bad;
+}
+
 static unsigned block_bad(uint32_t at)
 {
     unsigned i, bad = 0u;
@@ -294,6 +367,7 @@ int main(void)
     CHECK(ndm_config_add_device(&cfg, NDM_KIND_FLOPPY, 1u) == NULL, "second floppy added");
     CHECK(ndm_config_add_device(&cfg, NDM_KIND_HDLC, 1u) == NULL &&
           ndm_config_add_device(&cfg, NDM_KIND_HDLC, 2u) == NULL, "two HDLC added");
+    CHECK(ndm_config_set_memory(&cfg, true, RAM_START, ND_MEMCARD_UNIT_WORDS) == NULL, "own RAM set");
     memset(ch, 1, sizeof ch);
     memset(g_next, 1, sizeof g_next);
     memset(g_typed, 1, sizeof g_typed);
@@ -306,7 +380,9 @@ int main(void)
     nd_hdlc_backend_set_carrier(1u, true);
     for (t = 0u; t < 20u; t++)
         nd_devices_tick();                      /* the SMD looks at its packs */
-    (void)block_bad(02000u); (void)block_bad(06000u); (void)block_bad(012000u);
+    (void)block_bad(02000u); (void)block_bad(06000u); (void)ram_block_bad(SMD_TO);
+    CHECK(nd_devices_bus_slave_dev()->mem_claims != NULL, "own RAM is there");
+    wr(0100115u, 4u);                           /* ECCR: report every wrong bit */
 
     CHECK(pthread_create(&other, NULL, disc_side, NULL) == 0, "the disc side runs");
     g_shim_core = 1u;
@@ -318,9 +394,12 @@ int main(void)
         /* Commands called off in the middle: a device clear at any point. What
          * comes after must be right all the same. */
         hdlc_go(0u, rounds); hdlc_go(1u, rounds);
-        smd_go(012000u);
+        smd_go(SMD_TO);
         for (guard = 0u; guard < (rounds * 37u) % 400u; guard++)
+        {
             (void)rd(01544u);
+            ram_cycles();
+        }
         wr(01545u, 0000020u);
         hdlc_cmd(0u, 0u, 0u);
         hdlc_cmd(1u, 0u, 0u);
@@ -331,7 +410,7 @@ int main(void)
         hdlc_cmd(1u, 4u, HDLC_MEM(1u) + 0100u);
         floppy_go(01560u, 0072u, 02000u);
         floppy_go(01570u, 0120u, 06000u);
-        smd_go(012000u);
+        smd_go(SMD_TO);
         for (guard = 0u; guard < 2000000u && !done; guard++)
         {
             const uint16_t a = rd(01562u), b = rd(01572u), c = rd(01544u);
@@ -340,6 +419,7 @@ int main(void)
                 bad_status++;
             read_typed();
             ident_all();
+            ram_cycles();
             for (t = 0u; t < TERMS; t++)
             {
                 const uint32_t base = nd_devices_term_iox((uint8_t)t);
@@ -360,7 +440,7 @@ int main(void)
             printf("  round %u: %06o %06o %06o hdlc %d %d\n", rounds, rd(01562u), rd(01572u), rd(01544u),
                    hdlc_received(0u), hdlc_received(1u));
         }
-        bad_disc += block_bad(02000u) + block_bad(06000u) + block_bad(012000u);
+        bad_disc += block_bad(02000u) + block_bad(06000u) + ram_block_bad(SMD_TO);
         bad_hdlc += hdlc_bad(0u, rounds) + hdlc_bad(1u, rounds);
         rounds++;
         /* A busy PC gives one of the threads little time: not done before there
@@ -379,6 +459,7 @@ int main(void)
 
     CHECK_EQ(late, 0u, "every command ends");
     CHECK_EQ(bad_disc, 0u, "every disc word right");
+    CHECK_EQ(g_ram_wrong, 0u, "every word of the own RAM right and whole");
     CHECK_EQ(bad_hdlc, 0u, "every HDLC byte right");
     CHECK_EQ(bad_status, 0u, "every status word whole");
     CHECK_EQ(g_chars, sent, "every character came out");
@@ -391,8 +472,8 @@ int main(void)
     for (t = 0u; t < 2u; t++)
         CHECK_EQ(nd_devices_hdlc((uint8_t)t)->cmd_queue_overflow, 0u, "no HDLC command dropped");
     CHECK(rounds >= 40u || late != 0u, "at least 40 rounds");
-    printf("  %u rounds, %u register accesses, %u characters out, %u in, %u IDENT\n", rounds,
-           g_accesses, sent, g_in, g_idents);
+    printf("  %u rounds, %u register accesses, %u characters out, %u in, %u IDENT, %u memory cycles\n", rounds,
+           g_accesses, sent, g_in, g_idents, g_ram_cycles);
     printf("%d checks, %d failures\n", g_checks, g_failures);
     printf("TB_RESULT: %s\n", (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;

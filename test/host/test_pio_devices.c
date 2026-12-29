@@ -1077,6 +1077,85 @@ static void test_own_memory(void)
     expect_clean("own memory");
 }
 
+/* ---- 10. the ND-100 uses our memory over the bus ----------------------------- *
+ * It writes a floppy command into LOKI's RAM, starts the floppy, and reads what
+ * came: every one of its words is a memory cycle, the floppy's own go direct.
+ * Then the ECC control register, which every memory card takes. */
+static bool ram_write(uint32_t addr, uint16_t data)
+{
+    return cpu_cycle(CPU_MEM_WRITE, addr, data, false);
+}
+
+static bool ram_read(uint32_t addr, uint16_t *out)
+{
+    const bool ok = cpu_cycle(CPU_MEM_READ, addr, 0u, false);
+
+    *out = W.cpu_got;
+    return ok;
+}
+
+static void test_ram_on_bus(void)
+{
+    const uint32_t   start = 04000000u, cb = start + 0100u, to = start + 02000u;
+    const uint32_t   last = start + ND_MEMCARD_UNIT_WORDS - 1u;
+    const uint16_t   cmd[7] = { 007400u, 0u, (uint16_t)(to >> 16), (uint16_t)to, 0100000u, 02000u, 0u };
+    nd_bus_pio_stats st0, st;
+    unsigned         i, bad = 0u;
+    uint16_t         v = 0u;
+
+    printf("test_ram_on_bus\n");
+    nd_bus_pio_get_stats(&st0);
+    CHECK(ram_write(start, 0125252u) && ram_read(start, &v) && v == 0125252u, "ram: first word");
+    CHECK(ram_write(last, 0052525u) && ram_read(last, &v) && v == 0052525u, "ram: last word");
+    CHECK(!cpu_cycle(CPU_MEM_READ, last + 1u, 0u, false) && W.loki_bdry_falls == 0 &&
+          !cpu_cycle(CPU_MEM_READ, start - 1u, 0u, false) && W.loki_bdry_falls == 0,
+          "ram: outside it nobody answers");
+
+    for (i = 0u; i < 7u; i++)
+        if (!ram_write(cb + i, cmd[i]))
+            bad++;
+    CHECK(iox_write(01565u, (uint16_t)(cb >> 16)) && iox_write(01567u, (uint16_t)cb) &&
+          iox_write(01563u, 000400u), "ram: floppy GO answered");
+    for (i = 0u, v = 0u; i < 2000u && (v & 0010u) == 0u; i++)
+    {
+        /* the ND-100 goes on using the memory meanwhile */
+        uint16_t w;
+
+        if (!ram_write(last - (i & 077u), (uint16_t)(i * 7u)) || !ram_read(last - (i & 077u), &w) ||
+            w != (uint16_t)(i * 7u))
+            bad++;
+        run_cycles(500u);
+        if (!iox_read(01562u, &v))
+            bad++;
+    }
+    CHECK_EQ(v, 0140010u, "ram: floppy ended, no error");
+    for (i = 0u; i < 1024u; i++)
+    {
+        const uint16_t want = (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]);
+
+        if (!ram_read(to + i, &v) || v != want)
+            bad++;
+    }
+    CHECK_EQ(bad, 0u, "ram: every word right, every cycle answered");
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(st.dma_words - st0.dma_words, 0u, "ram: the floppy never went over the bus");
+
+    /* ECCR bit 0 (0TST): data bit 0 counts as 1 in the check bits, so a stored
+     * even word reads back with bit 0 as a single error, corrected and - with
+     * ANY, bit 2 - reported on BD16-21 (ND-06.015 5.8.1). */
+    CHECK(cpu_cycle(CPU_IOX_WRITE, ND_MEMCARD_ECCR_IOX, 000005u, false), "ram: ECCR write answered");
+    CHECK(ram_write(start, 0000100u) && ram_read(start, &v), "ram: with 0TST");
+    {
+        const nd_memcard_read_result r = nd_memcard_mem_read(nd_devices_memcard(), start);
+
+        CHECK(r.perr && v == r.data && (W.cpu_got_high & 077u) == r.code, "ram: error code on BD16-21");
+    }
+    CHECK(cpu_cycle(CPU_IOX_WRITE, ND_MEMCARD_ECCR_IOX, 0u, false), "ram: ECCR off");
+    CHECK(ram_write(start, 0000100u) && ram_read(start, &v) && v == 0000100u && (W.cpu_got_high & 077u) == 0u,
+          "ram: no error after it");
+    expect_clean("ram on the bus");
+}
+
 int main(void)
 {
     g_hal = nd_bus_pio_dma_hal();
@@ -1092,6 +1171,7 @@ int main(void)
     test_bus_never_waits_for_disc();
     test_all_controllers_at_once();
     test_own_memory();
+    test_ram_on_bus();
 
     TD_DONE();
 }

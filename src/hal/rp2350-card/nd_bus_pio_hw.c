@@ -214,7 +214,7 @@ static bool ll_mcl_latched(void *ctx)
     return true;
 }
 
-/* The falling edges of BIOXE~ and BINIDENT~ (rising at the pins), same latch. */
+/* The falling edges of BIOXE~, BINIDENT~ and BDAP~ (rising at the pins), same latch. */
 #define EDGE_WORD(gpio)  ((gpio) / 8u)
 #define EDGE_BIT(gpio)   ((uint32_t)GPIO_IRQ_EDGE_RISE << (4u * ((gpio) % 8u)))
 
@@ -233,7 +233,21 @@ static unsigned ll_strobe_edges(void *ctx)
         io_bank0_hw->intr[EDGE_WORD(NDB_PIN_INIDENT_IN)] = EDGE_BIT(NDB_PIN_INIDENT_IN);
         seen |= NDB_EDGE_INIDENT;
     }
+    if (io_bank0_hw->intr[EDGE_WORD(NDB_PIN_BDAP_IN)] & EDGE_BIT(NDB_PIN_BDAP_IN))
+    {
+        io_bank0_hw->intr[EDGE_WORD(NDB_PIN_BDAP_IN)] = EDGE_BIT(NDB_PIN_BDAP_IN);
+        seen |= NDB_EDGE_BDAP;
+    }
     return seen;
+}
+
+/* ndb_ichain's note of the last BAPR~ edge: entry 0 of its RX FIFO, a register. */
+static uint32_t ll_bapr_lines(void *ctx)
+{
+    const sm_slot *s = &g_sm[NDB_SM_ICHAIN];
+
+    (void)ctx;
+    return s->pio->rxf_putget[s->sm][0];
 }
 
 static uint32_t ll_lock(void *ctx)
@@ -263,6 +277,7 @@ static const nd_bus_pio_ll g_ll = {
     .release_bus   = ll_release_bus,
     .mcl_latched   = ll_mcl_latched,
     .strobe_edges  = ll_strobe_edges,
+    .bapr_lines    = ll_bapr_lines,
     .lock          = ll_lock,
     .unlock        = ll_unlock
 };
@@ -342,8 +357,8 @@ void nd_bus_pio_hw_init(void)
     sm_config_set_in_pins(&c, NDB_PIN_READ_BASE);
     sm_config_set_set_pins(&c, NDB_PIN_OE_IN_0, 3u);
     sm_config_set_sideset_pins(&c, NDB_PIN_LE_INT);
-    sm_config_set_out_shift(&c, true, false, 32u);
-    sm_config_set_in_shift(&c, true, false, 32u);
+    sm_config_set_out_shift(&c, true, false, 16u);      /* jmp !osre: after the two U16 bytes */
+    sm_config_set_in_shift(&c, true, true, 32u);        /* autopush */
     sm_config_set_mov_status(&c, STATUS_IRQ_SET, 7u);
     pio_sm_init(PIO_DATA, 1u, g_sm[NDB_SM_DBUS].start, &c);
 
@@ -365,13 +380,14 @@ void nd_bus_pio_hw_init(void)
     pio_sm_init(PIO_GRANT, 1u, g_sm[NDB_SM_CGATE].start, &c);
 
     /* ndb_ichain: OUT and SET = OE_DAISY_IDENT, JMP = BAPR_IN (1 = BAPR~
-     * low), no autopull (it pulls itself, without blocking). Starts at its
-     * wrap target. */
+     * low), IN from BAPR_IN (the note for C), no autopull (it pulls itself,
+     * without blocking). Starts at its wrap target. */
     off = (uint)pio_add_program(PIO_GRANT, &ndb_ichain_program);
     slot(NDB_SM_ICHAIN, PIO_GRANT, 2u, off, ndb_ichain_wrap_target);
     c = ndb_ichain_program_get_default_config(off);
     sm_config_set_out_pins(&c, NDB_PIN_OE_DAISY_IDENT, 1u);
     sm_config_set_set_pins(&c, NDB_PIN_OE_DAISY_IDENT, 1u);
+    sm_config_set_in_pins(&c, NDB_PIN_BAPR_IN);
     sm_config_set_jmp_pin(&c, NDB_PIN_BAPR_IN);
     sm_config_set_out_shift(&c, true, false, 32u);
     pio_sm_init(PIO_GRANT, 2u, g_sm[NDB_SM_ICHAIN].start, &c);
@@ -395,7 +411,7 @@ void nd_bus_pio_hw_init(void)
     pio_sm_init(PIO_CYCLE, 1u, g_sm[NDB_SM_BERR].start, &c);
 
     /* ndb_exec: SET = BDRY_OUT + BINPUT_OUT, SIDE = BD_OE_BUS, IN from
-     * BIOXE_IN (pin 13 = BINACK_IN, pin 17 = INIDENT_IN), autopull, the TX
+     * BIOXE_IN (pin 1 = BDAP_IN, pin 13 = BINACK_IN, pin 17 = INIDENT_IN), autopull, the TX
      * FIFO 8 words deep */
     off = (uint)pio_add_program(PIO_CYCLE, &ndb_exec_program);
     slot(NDB_SM_EXEC, PIO_CYCLE, 2u, off, ndb_exec_wrap_target);
@@ -448,6 +464,8 @@ void nd_bus_pio_hw_init(void)
 /* ---- the interrupts ----------------------------------------------------------- *
  * Five causes, one handler, one step of the driver's state machine each:
  *   pads   BIOXE~, BINIDENT~, BMCL~ fell           IO_IRQ_BANK0
+ *          BDAP~ too, only if the devices have memory: it falls in every
+ *          memory cycle on the bus
  *   PIO0   ndb_dbus delivered a word (RX FIFO)     PIO0_IRQ_0
  *   PIO2   our DMA cycle ended (RX FIFO),
  *          an answer script ended (flag 3)         PIO2_IRQ_0
@@ -469,7 +487,8 @@ static void bus_pad_isr(void)
 
 void nd_bus_pio_hw_start(const nd_bus_slave_dev *dev)
 {
-    static const uint pads[] = { NDB_PIN_BIOXE_IN, NDB_PIN_INIDENT_IN, NDB_PIN_BMCL_IN };
+    static const uint pads[] = { NDB_PIN_BIOXE_IN, NDB_PIN_INIDENT_IN, NDB_PIN_BMCL_IN, NDB_PIN_BDAP_IN };
+    const uint n = (dev->mem_claims != NULL) ? 4u : 3u;
     uint64_t mask = 0u;
     uint i;
 
@@ -482,10 +501,10 @@ void nd_bus_pio_hw_start(const nd_bus_slave_dev *dev)
     irq_set_exclusive_handler(PIO0_IRQ_0, bus_isr);
     irq_set_exclusive_handler(PIO2_IRQ_0, bus_isr);
 
-    for (i = 0u; i < sizeof pads / sizeof pads[0]; i++)
+    for (i = 0u; i < n; i++)
         mask |= BIT64(pads[i]);
     gpio_add_raw_irq_handler_masked64(mask, bus_pad_isr);
-    for (i = 0u; i < sizeof pads / sizeof pads[0]; i++)
+    for (i = 0u; i < n; i++)
         gpio_set_irq_enabled(pads[i], GPIO_IRQ_EDGE_RISE, true);
 
     irq_set_priority(PIO0_IRQ_0, 0u);

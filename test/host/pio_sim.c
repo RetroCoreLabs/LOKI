@@ -41,6 +41,8 @@ void pio_sim_sm_start(pio_sim *sim, unsigned block, unsigned sm)
     m->stalled = false;
     m->irq_wait_pending = false;
     m->osr_count = 32u;
+    m->isr_count = 0u;
+    m->push_pending = false;
     m->exec_pending = false;
     m->tx_n = m->rx_n = 0u;
     m->executed = 0u;
@@ -244,7 +246,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 4u: take = (m->y != 0u); m->y--; break;
         case 5u: take = (m->x != m->y); break;
         case 6u: take = ((window_in(sim, b) >> ((m->jmp_pin - b->gpio_base) & 31u)) & 1u) != 0u; break;
-        default: sim_fail(sim, m, "JMP !OSRE is not modelled", instr); return;
+        default: take = m->osr_count < (m->pull_thresh != 0u ? m->pull_thresh : 32u); break;    /* !OSRE */
         }
         if (take)
         {
@@ -293,6 +295,15 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         uint32_t data;
 
         if (n == 0u) n = 32u;
+        if (m->push_pending)                        /* shifted already: only the push is left */
+        {
+            if (m->rx_n >= PIO_SIM_FIFO) { advance = false; break; }
+            m->rx[m->rx_n++] = m->isr;
+            m->isr = 0u;
+            m->isr_count = 0u;
+            m->push_pending = false;
+            break;
+        }
         switch (source)
         {
         case 0u: data = in_pins(sim, b, m); break;
@@ -309,6 +320,21 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
             m->isr = (n == 32u) ? data : ((m->isr >> n) | (data << (32u - n)));
         else
             m->isr = (n == 32u) ? data : ((m->isr << n) | data);
+        m->isr_count = (m->isr_count + n > 32u) ? 32u : (m->isr_count + n);
+        if (m->autopush && m->isr_count >= 32u)
+        {
+            if (m->rx_n < PIO_SIM_FIFO)
+            {
+                m->rx[m->rx_n++] = m->isr;
+                m->isr = 0u;
+                m->isr_count = 0u;
+            }
+            else
+            {
+                m->push_pending = true;
+                advance = false;
+            }
+        }
         break;
     }
 
@@ -339,7 +365,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 2u: m->y = data; break;
         case 3u: break;
         case 4u: write_group(b, &b->next_dir, m->out_base, m->out_count, data); break;
-        case 6u: m->isr = data; break;
+        case 6u: m->isr = data; m->isr_count = n; break;
         case 7u: m->exec_instr = data & 0xFFFFu; new_exec = true; break;   /* runs next cycle */
         default: sim_fail(sim, m, "OUT destination is not modelled", instr); return;
         }
@@ -351,6 +377,11 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         const bool is_pull = (arg & 0x80u) != 0u;
         const bool block_f = (arg & 0x20u) != 0u;
 
+        if ((arg & 0xF0u) == 0x10u && m->rx_put)        /* MOV RXFIFO[n], ISR */
+        {
+            m->putget[(arg & 8u) ? (arg & 3u) : (m->y & 3u)] = m->isr;
+            break;
+        }
         if ((arg & 0x5Fu) != 0u)
         {
             sim_fail(sim, m, "conditional PUSH/PULL or FIFO MOV is not modelled", instr);
@@ -380,12 +411,13 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
             if (m->rx_n >= (m->fjoin_tx ? 0u : PIO_SIM_FIFO))
             {
                 if (block_f) advance = false;
-                else         m->isr = 0u;           /* dropped */
+                else         { m->isr = 0u; m->isr_count = 0u; }    /* dropped */
             }
             else
             {
                 m->rx[m->rx_n++] = m->isr;
                 m->isr = 0u;
+                m->isr_count = 0u;
             }
         }
         break;
@@ -428,7 +460,7 @@ static void step_sm(pio_sim *sim, unsigned block, unsigned index)
         case 1u: m->x = v; break;
         case 2u: m->y = v; break;
         case 3u: write_group(b, &b->next_dir, m->out_base, m->out_count, v); break;
-        case 6u: m->isr = v; break;
+        case 6u: m->isr = v; m->isr_count = 0u; break;
         case 7u: m->osr = v; m->osr_count = 0u; break;
         default: sim_fail(sim, m, "MOV destination is not modelled", instr); return;
         }

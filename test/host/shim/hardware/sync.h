@@ -33,8 +33,14 @@
 #include <stdlib.h>
 typedef unsigned int uint;
 typedef volatile uint8_t spin_lock_t;
-static inline int spin_lock_claim_unused(int required) { (void)required; return 0; }
-static inline spin_lock_t *spin_lock_init(uint n) { static spin_lock_t l[1]; return &l[n]; }
+static inline int spin_lock_claim_unused(int required) 
+{
+    static int next;                            /* each caller its own, as on the chip */
+
+    (void)required;
+    return next++;
+}
+static inline spin_lock_t *spin_lock_init(uint n) { static spin_lock_t l[32]; return &l[n]; }
 #ifdef NDM_HOST_THREADS
 #include <sched.h>
 static inline void spin_lock_unsafe_blocking(spin_lock_t *l)

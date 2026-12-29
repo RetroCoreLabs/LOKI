@@ -11,7 +11,8 @@
 ** it (nd_dev_lock.c).                                                      **
 **                                                                        **
 ** What is done with the lock held must run from SRAM and touch no PSRAM:   **
-** the other core would wait for the flash or the PSRAM too.                **
+** the other core would wait for the flash or the PSRAM too. One exception: **
+** one word of LOKI's own ND memory (nd_ram_lock).                          **
 **                                                                        **
 ** The arguments are those of nd_bus_hal.lock/unlock. May be nested.        **
 **                                                                        **
@@ -28,11 +29,19 @@ void nd_dev_lock_init(void);
 uint32_t nd_dev_lock(void *ctx);
 void     nd_dev_unlock(void *ctx, uint32_t was);
 
-/** Longest wait of core 1 for the lock, in processor clocks, since the last
+/** The words of LOKI's own ND memory have a lock of their own, held for ONE word,
+ *  read or written. A memory cycle of the ND-100 takes only this one, so it never
+ *  waits for a controller's work. Core 0 may take it with nd_dev_lock held, never
+ *  the other way round. */
+uint32_t nd_ram_lock(void);
+void     nd_ram_unlock(uint32_t was);
+
+/** Longest wait of core 1 for nd_dev_lock, in processor clocks, since the last
  *  call of this function. */
 uint32_t nd_dev_lock_wait_max(void);
 
-/** Times taken, and how deep it is held now: for the tests. */
+/** Times taken, and how deep it is held now: for the tests.
+ *  The depth counts both locks. */
 uint32_t nd_dev_lock_count(void);
 uint32_t nd_dev_lock_depth(void);
 

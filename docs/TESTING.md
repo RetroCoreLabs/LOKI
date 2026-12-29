@@ -67,9 +67,9 @@ The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 | `host_bus_gpio` | the real-pins backend over a 74LVC574 latch model: 3-chunk LE_OUT/OE_IN, `/BD_OE_BUS`, LE_INT, the CAPTURE strobe that fetches the data word of an IOX write (address read first, one strobe, none for a read or a foreign address), IDENT chain block before an interrupt line is asserted, grant chain block before BREQ; the DMA master on the pins against a bus control unit + memory model (read, write, word 0, slow memory, a grant that is not ours at every alignment of BMEM, IOX answered while waiting, BERROR as a level and as a pulse shorter than a poll in the data and in the address phase, a foreign BERROR while waiting, a timeout of a cycle to us, memory that never answers) and the order of BD against the strobes inside a poll; master clear (BMCL~ as a pulse between two polls in the middle of our DMA write with an interrupt line low: all released in that poll, chains open, the word dropped and not requested again; BMCL~ held: nothing goes out, one clear; afterwards a DMA word and an IOX read) | `nd_bus_gpio.c`, `nd_bus_slave.c`, `nd_bus_arbiter.c`, `nd_bus_ident_gate.c`, `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
 | `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
-| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs; master clear in our DMA cycle, as a 60 ns pulse between two passes, and held (§7.7). How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
-| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, the same command again ends with the right data) and in the middle of its DMA words; register accesses while the disc side is busy for 1 ms; two floppy controllers, the SMD, eight terminals and the printer at work at once; status reads do not wake the disc side, a write does | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
-| `host_two_cores` | the bus side and the disc side on two real threads at the same time, with the firmware's own lock: two floppy controllers, the SMD, two HDLC controllers and eight terminals both ways, interrupts and IDENT, commands called off by a device clear in the middle; every word and character checked, at least 40 rounds. `NDM_TWO_CORES_S` sets the seconds (default 2) | `nd_dev_lock.c`, `nd_devices.c`, `nd_ndmem.c` + NDDeviceCore |
+| `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; memory cycles of the CPU and of another card's DMA to LOKI's own RAM and to other memory; a bus loop that is too slow; an answer that hangs; master clear in our DMA cycle, as a 60 ns pulse between two passes, and held (§7.7). How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
+| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, the same command again ends with the right data) and in the middle of its DMA words; register accesses while the disc side is busy for 1 ms; two floppy controllers, the SMD, eight terminals and the printer at work at once; status reads do not wake the disc side, a write does; the real memory card as LOKI's RAM: a floppy command block and its data in it, read back over the bus, and the error code of a wrong word | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_two_cores` | the bus side and the disc side on two real threads at the same time, with the firmware's own lock: two floppy controllers, the SMD, two HDLC controllers and eight terminals both ways, LOKI's own RAM (the SMD stores into it while the CPU reads and writes it), interrupts and IDENT, commands called off by a device clear in the middle; every word and character checked, at least 40 rounds. `NDM_TWO_CORES_S` sets the seconds (default 2) | `nd_dev_lock.c`, `nd_devices.c`, `nd_ndmem.c` + NDDeviceCore |
 | `host_link_hdlc` | the RP2350 end of the HDLC messages against the ESP32's real route: two channels both ways with slow readers, a stopped controller, too long and bad frames, line and ESP lost in the middle of a frame | `ndm_link_hdlc.c`, `nd_hdlc_backend.c`, `ndm_hdlc_route.c` |
 | `host_master_clear` | master clear's queue helpers against the genuine NDDeviceCore DMA, storage and character queues (every request dropped as done + error with no callback, a started storage op reported, a character request in flight polled to its end, the same requests submitted again and completed), and the core 1 → core 0 event (one report per clear, none lost, none twice) | `nd_master_clear.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
@@ -578,7 +578,7 @@ QSPI memory bus, so a flash fetch on either core can hold up a PSRAM access that
 waiting for. The test build therefore runs the whole firmware from SRAM, with the memory card,
 floppy, SMD and terminal drivers all built in.
 
-**Build** (a separate build folder; nothing else changes, both options are off by default):
+**Build** (a separate build folder; nothing else changes, `NDM_ENABLE_MEMCARD` is on by default, `NDM_RUN_FROM_RAM` is not):
 
 ```powershell
 cmake -S . -B build-ram -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNDM_ENABLE_MEMCARD=ON -DNDM_RUN_FROM_RAM=ON
@@ -586,8 +586,8 @@ cmake -S . -B build-ram -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNDM_ENABLE_MEMCARD=O
 ```
 
 - `NDM_ENABLE_MEMCARD` builds the NDDeviceCore memory-card core (`nd_memcard`: ND ECC, ECCR at IOX
-  100115) with 1M words (2 MB of ND memory) in PSRAM, kept as 3 bytes a word (3 MB), at lower limit
-  `NDM_MEMCARD_LL_UNITS` (default 0200 = 2M words). It registers the card for its ECCR write and
+  100115) with 1M words (2 MB of ND memory) in PSRAM, kept as 3 bytes a word (3 MB). Start and size come from the configuration
+  (`config memory <start> <size>`, off by default). It registers the card for its ECCR write and
   adds the console command `memcard` (advanced).
 - `NDM_RUN_FROM_RAM` uses pico-sdk's `copy_to_ram` binary type: the boot copies the image into
   SRAM and nothing is fetched from flash while running.
@@ -613,13 +613,16 @@ The self-test wipes the card's memory. It:
   22 single stored-bit faults;
 - times one core read and write at 200,000 random addresses with the cycle counter, and reports the
   average and the worst case against the ND bus time-out of 8 us;
+- times a write with a read right after it, alone and while the other core copies blocks to and from
+  PSRAM, and a read of a word with one bad bit;
 - says whether its own code runs from SRAM.
 
-It ends with `TB_RESULT: PASS` or `TB_RESULT: FAIL`. **Not yet run on a board.**
+It ends with `TB_RESULT: PASS` or `TB_RESULT: FAIL`. Run on the first rev1 board 2026-12-29 (normal build, code in flash except the bus side): PASS;
+the times are in [PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md).
 
-**Not done:** the bus side. `nd_bus_slave` still ignores memory cycles (BMEM~), so the card answers
-no real ND memory cycle yet, and the core has no RTL-equivalence gate in nd-120 yet. The core's
-host test is NDDeviceCore `test_memcard` (122 checks, the same expected values as the Verilog
+**Not done:** a real bus. The PIO backend answers memory cycles in the simulation only (`host_pio_bus`,
+`host_pio_devices`), and the core has no RTL-equivalence gate in nd-120 yet. The core's
+host test is NDDeviceCore `test_memcard` (123 checks, the same expected values as the Verilog
 card's testbench).
 
 ## 2. Bus harness

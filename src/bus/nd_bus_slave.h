@@ -94,6 +94,13 @@ typedef struct nd_bus_slave_dev
      *  devices to their power-on state NOW, from the interrupt - the next bus
      *  cycle may come before the bus task runs again. */
     void (*master_clear)(void *ctx);
+
+    /** OPTIONAL (all three or none): our own memory on the ND bus, by 24-bit word
+     *  address. read gives the word in bits 0-15 and what goes on BD16-21 (the
+     *  error code) above it. Called from the PIO backend's interrupt. */
+    bool     (*mem_claims)(void *ctx, uint32_t address);
+    uint32_t (*mem_read)(void *ctx, uint32_t address);
+    void     (*mem_write)(void *ctx, uint32_t address, uint16_t data);
 } nd_bus_slave_dev;
 
 /** Raw bus inputs sampled this step (all active low; see convention above). */

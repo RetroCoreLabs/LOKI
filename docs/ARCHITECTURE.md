@@ -262,7 +262,7 @@ written before the board and the PIO engine existed. Most of it is now covered b
 | IOX, IDENT and DMA cycle handlers, bus phases, several devices at once | [BUS-SCENARIOS.md](BUS-SCENARIOS.md), [BUS-PROTOCOL.md](BUS-PROTOCOL.md) |
 | IDENT timing and the CPLD question | [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "IDENT: no CPLD" |
 | LED design with a 74HC595 | not built; rev1 has no 74HC595 |
-| Memory emulation | `NDM_ENABLE_MEMCARD`: LOKI's own controllers reach it by DMA; the ND-100's memory cycles are not answered yet |
+| Memory emulation | `NDM_ENABLE_MEMCARD`: LOKI's own controllers reach it directly; the ND-100's memory cycles are answered by the PIO engine ([PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md)), simulated only |
 
 What follows is the part that still holds and that code comments point to.
 
@@ -314,5 +314,5 @@ The old design's risk table, with its IDENT row corrected:
 | Bus contention damage | **Critical** | every driver is off by default (pull resistors), one drive path; a default build drives no bus pin (§1.4) |
 | Bus phase races | High | one owner of the bus at a time (the arbiter in `src/bus/nd_bus_arbiter.h`) |
 | Several devices on one card | High | one bus-loop task, one drive path |
-| Memory emulation | Medium | the answer to the ND-100's memory cycles is not made yet |
+| Memory emulation | Medium | answered by the PIO engine, simulated; about 6 of the 8 µs in the worst case; not run on a bus |
 | DMA throughput at SMD rate | Medium | to be measured on hardware |

@@ -4,7 +4,7 @@
 hardware.** Written 2026-12-01, IOX/IDENT side and firmware driver added 2026-12-02.
 
 Everything on the ND-100 bus that has to be on time is done by PIO programs. C decides what to do
-and queues it. Three kinds of cycle:
+and queues it. Four kinds of cycle:
 
 | Cycle | What is timed | Simulated worst case | Allowed |
 |---|---|---|---|
@@ -13,6 +13,8 @@ and queues it. Three kinds of cycle:
 | IOX read to one of our registers | BAPR~ low → our BDRY~ low | **1.84 µs** (2 interrupts) | 8 µs |
 | IOX write | same | **2.22 µs** (3 interrupts) | 8 µs |
 | IDENT for one of our interrupts | same | **2.41 µs** (3 interrupts; 2 if another request waits on that level) | 8 µs |
+| Memory read from LOKI's own RAM | same | **1.69 µs** (2 interrupts) + the RAM's own time, below | 8 µs |
+| Memory write to it | same | **2.28 µs** (3 interrupts) + the same after a write just before | 8 µs |
 
 The 8 µs is the CPU's bus timer (ND-06.016.01; 19.5–32.6 µs on the ND-120). The IOX and IDENT
 figures count 0.5 µs from an interrupt's cause to the end of the C step it starts: **assumed, not
@@ -40,10 +42,10 @@ state machines run at the system clock, 150 MHz: one instruction is 6.67 ns.
 | Block | `GPIOBASE` | Program | Job | Instructions |
 |---|---|---|---|---|
 | PIO0 | 0 | `ndb_load` | 24 bits into the output latches U7–U9 over DBUS | 10 |
-| PIO0 | 0 | `ndb_dbus` | writes the interrupt latch U16 (interrupt mask, CAPTURE strobe) and reads the input latches U1/U2 into the RX FIFO | 22 |
+| PIO0 | 0 | `ndb_dbus` | writes the interrupt latch U16 (interrupt mask, CAPTURE strobe) and reads the input latches U1–U3 into the RX FIFO | 22 |
 | PIO1 | 16 | `ndb_grant` | BREQ~, the freeze at BMEM~, take the grant or pass it on | 20 |
 | PIO1 | 16 | `ndb_cgate` | lets C's commands through to `ndb_dbus`, but not during our own DMA cycle | 4 |
-| PIO1 | 16 | `ndb_ichain` | blocks and opens the IDENT chain, only at a BAPR~ falling edge | 8 |
+| PIO1 | 16 | `ndb_ichain` | blocks and opens the IDENT chain, only at a BAPR~ falling edge; notes the bus lines (BMEM~, BINPUT~) at that edge for C | 8 |
 | PIO2 | 16 | `ndb_dma_cycle` | BD drivers and strobes of the DMA cycle | 26 |
 | PIO2 | 16 | `ndb_berr` | BERROR~ latch for the DMA cycle | 3 |
 | PIO2 | 16 | `ndb_exec` | runs a script: the answer to an IOX or IDENT cycle | 1 |
@@ -84,7 +86,7 @@ on the ND's bus. The rules:
 | 9 | read: `ndb_dma_cycle` | BD drivers off | – |
 | 10 | `ndb_dma_cycle` | BDAP~ low | – |
 | 11 | memory | BDRY~ low | memory's time |
-| 12 | read: `ndb_dbus` | CAPTURE strobe: U1–U3 take BD at most 120 ns after BDRY~ fell, BDAP~ still low. Then U1 and U2 are read over DBUS. The strobe rewrites U16 with the interrupt mask it has | 31 cycles in all |
+| 12 | read: `ndb_dbus` | CAPTURE strobe: U1–U3 take BD at most 120 ns after BDRY~ fell, BDAP~ still low. Then U1–U3 are read over DBUS (C ignores U3). The strobe rewrites U16 with the interrupt mask it has | 31 cycles in all |
 | 13 | `ndb_dma_cycle` | All strobes released, 8 cycles later BD drivers off, wait for BDRY~ high, one word to C = done | – |
 | 14 | `ndb_grant` | When INGRANT~ is gone: chain passes again | – |
 
@@ -107,6 +109,51 @@ A cycle for another card: step 3 finds no device for the address, nothing is dri
 with it. The next cycle announces itself: the pad latches every fall of BIOXE~, also while C is busy
 with the one before.
 
+## A memory cycle to LOKI's own RAM, step by step
+
+Only when the configuration has a `memory` line (`docs/CONFIGURATION.md`). Diagrams:
+`docs/BUS-SCENARIOS.md` §8a.
+
+| Step | Who | What | C state after it |
+|---|---|---|---|
+| 0 | `ndb_ichain` | At BAPR~ low: notes all bus lines in a register C can read any time. BMEM~ and BINPUT~ may be gone before C looks | |
+| 1 | C, interrupt: BDAP~ fell | The note says memory cycle, and it is not our own DMA cycle: one command to read U1–U3 | `SL_MEM_ADDR` |
+| 2 | C, interrupt: address there | BDAP~ is still low and has not fallen again: the address is this cycle's. Not in our range: done, nothing driven | |
+| 3a | read | The word from the RAM, and the read script: **word into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BDAP~ high → released** | `SL_MEM_ANSWER` |
+| 3b | write | U1–U3 clocked again and read: the data word | `SL_MEM_DATA` |
+| | C, interrupt: data there | The write script: **BDRY~ low → wait for BDAP~ high → released**. Then the word is stored, in the same interrupt | `SL_MEM_ANSWER` |
+
+**The RAM's own time.** The words are in the module's PSRAM, which shares one memory bus with the flash
+and is used by core 0 too (block cache, log, ndfs). Measured on the first rev1 board (console
+`memcard test`, 2026-12-29, without a real bus), the longest of 200,000 random words:
+
+| | Nobody else | Core 0's kind of copying at the same time |
+|---|---|---|
+| read | 1.13 µs | 2.25 µs |
+| write | 0.85 µs | 2.18 µs |
+| write and right after it a read | 1.95 µs | 4.22 µs |
+| read of a word with one bad bit | 1.28 µs | not measured |
+
+So the slowest read, one that comes while the word before is still being stored, takes about
+1.7 + 4.2 = 5.9 µs of the 8, with the assumed 0.5 µs an interrupt. On top can come a word that core 0
+moves to or from the same RAM for a disc at that moment, one per access; that wait is not measured.
+Three things keep it there:
+
+- The RAM is read and written past the XIP cache. Through the cache a read took up to 2.7 µs with
+  nobody else on it.
+- The RAM has a lock of its own between the cores (`nd_ram_lock`), held for one word. A memory cycle
+  never waits for the lock the controllers' work uses.
+- A bad bit is looked up in a table (`nd_memcard.c`). The search it replaces took 10 µs.
+
+**Never let a DMA channel copy long blocks to or from PSRAM.** With 1024 words at a time a read waited
+12.8 µs. Nothing in the firmware does it; the processor's own copies are what is measured above.
+
+**The price of having RAM.** With it on, every memory cycle on the bus interrupts core 1, also those for
+other cards and our own DMA words. How much of core 1 that takes in a real machine is not measured.
+
+**Nobody answers while the flash is written** (`config save`, a firmware update): PSRAM and flash share
+the memory bus, and core 1 is stopped. An ND-100 that is running then gets no answer from LOKI's RAM.
+
 ## The interrupts
 
 The C state machine (`slave_state` in `nd_bus_pio.c`) takes one step per interrupt, and each
@@ -114,9 +161,9 @@ interrupt is the end of a step of a PIO state machine or of the CPU:
 
 | Cause | From | Wakes C in |
 |---|---|---|
-| BIOXE~, BINIDENT~ or BMCL~ fell | the pads' edge latches | `SL_IDLE`; BMCL~ in any state |
-| `ndb_dbus` delivered: address, data, or "mask is in U16" | PIO0, RX FIFO not empty | `SL_IOX_ADDR`, `SL_IOX_DATA`, `SL_IDENT_ADDR`, `SL_IDENT_MASK`; the data word of our own DMA read |
-| `ndb_exec` ran an answer script to its end | PIO2, flag 3 | `SL_IOX_ANSWER`, `SL_IDENT_ANSWER` |
+| BIOXE~, BINIDENT~, BMCL~ fell; BDAP~ too if LOKI has RAM | the pads' edge latches | `SL_IDLE`; BMCL~ in any state |
+| `ndb_dbus` delivered: address, data, or "mask is in U16" | PIO0, RX FIFO not empty | `SL_IOX_ADDR`, `SL_IOX_DATA`, `SL_IDENT_ADDR`, `SL_IDENT_MASK`, `SL_MEM_ADDR`, `SL_MEM_DATA`; the data word of our own DMA read |
+| `ndb_exec` ran an answer script to its end | PIO2, flag 3 | `SL_IOX_ANSWER`, `SL_IDENT_ANSWER`, `SL_MEM_ANSWER` |
 | `ndb_dma_cycle` ended | PIO2, RX FIFO not empty | our own DMA word |
 
 All on core 1, all on priority 0. That is above everything FreeRTOS can hold back
@@ -260,6 +307,23 @@ Faults the simulation found in the first versions, now fixed:
 - The two input latches were switched with one cycle in between (a 74LVC574A may take 8 ns to let go
   and 1 ns to come on); and a round that began just after BREQ~ went out was treated as not ours.
 
+**LOKI's own RAM** (`test_memory`, 180 runs: interrupts of 0.13 to 2 µs, three loop speeds): the CPU and
+another card's DMA read and write it, mixed with IOX cycles, cycles for other memory and our own DMA
+words. The right word at the right address, no answer to anybody else's cycle, no two drivers on BD. BMEM~
+and BINPUT~ go away early in many runs. Five broken versions were tried and all failed the test: direction or
+BMEM~ read late from the pin, no check that it is the same cycle, the top address byte ignored, no
+note at BAPR~. BAPR~ low → BDRY~ low, without the RAM's own time:
+
+| Interrupt | read | write |
+|---|---|---|
+| 0.13 µs | 0.96 µs | 1.18 µs |
+| 0.5 µs | 1.69 µs | 2.28 µs |
+| 1 µs | 2.42 µs | 3.78 µs |
+| 2 µs | 4.42 µs | 6.78 µs |
+
+`host_pio_devices` does it with the real memory card core: a floppy command block and its sector in
+LOKI's own RAM, read back by the CPU over the bus.
+
 ## What the models assume
 
 - Chip delays: maxima from the datasheets as listed in `docs/HARDWARE.md (was CHIP-SELECTION.md)`; 1 ns
@@ -277,7 +341,7 @@ Faults the simulation found in the first versions, now fixed:
 - The bus control unit starts a DMA round 30–300 ns after BREQ~, never inside a CPU cycle; the
   grant reaches our slot 60 ns after BMEM~ unless a test varies it.
 - The PIO model: every instruction as in the RP2350 datasheet; a pin written in a cycle changes at
-  the end of that cycle. Not modelled: clock dividers, autopush. The model stops with an error on
+  the end of that cycle. Not modelled: clock dividers. The model stops with an error on
   anything it does not model.
 
 ## In the firmware
@@ -287,7 +351,7 @@ Faults the simulation found in the first versions, now fixed:
 `nd_bus_pio_hw_init()` loads the programs into PIO0–PIO2 and starts them; the bus task on core 1
 then calls `nd_bus_pio_hw_start()`, which switches the interrupts on, and `nd_bus_pio_poll()` every pass. The polled backend (`nd_bus_gpio.c`) stays for the slow Tang rig.
 
-Counters (`nd_bus_pio_get_stats()`): IOX and IDENT answered, DMA words, DMA words ended by BERROR~,
+Counters (`nd_bus_pio_get_stats()`): IOX, IDENT and memory cycles answered, DMA words, DMA words ended by BERROR~,
 DMA cycles that never ended, cycles that were over before their address was read, commands that
 never came back, answers taken back, master clears, DMA words dropped by a master clear.
 
@@ -406,8 +470,9 @@ uncommitted work in it); not run on hardware.
    out, BD and BDRY~ are driven for up to 0.3 µs after the CPU ended the cycle.
 9. **A slave-side BERROR~ is not counted** by this backend. (Master clear is handled since
    2026-12-15: see "Master clear (BMCL~)" above.)
-10. **Reads take BD0–15 only.** There is no room in PIO0 for the third latch; an IOX or DMA word is
-    16 bits. BD16–23 are driven high (released) in answers.
+10. **BD16–23** are read (the top of a memory address) but the driver uses them for nothing else; an
+    IOX or DMA word is 16 bits. In answers they are driven high (released), except in a read of
+    LOKI's own RAM: there they carry the error code.
 11. **The system clock must be 150 MHz.** Every delay is counted in cycles. At another clock the
     counts must be redone.
 12. **Slower than ND's own controller.** The 3207 has BAPR~ out 30–40 ns after the grant and BDAP~ at

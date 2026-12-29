@@ -678,6 +678,73 @@ flowchart TD
 
 ---
 
+## 8a. Scenario: the ND-100 reads or writes LOKI's own RAM
+
+Only the PIO backend (`NDM_BUS_PIO`) answers memory cycles, and only when the configuration has a
+`memory` line. The polled backend ignores them. Simulated (`host_pio_bus`, `host_pio_devices`),
+**not run on a bus**.
+
+Every memory card on the bus gets every memory cycle, from the CPU and from every DMA controller.
+LOKI must answer the ones inside its own range and keep quiet in all others. Its own controllers do not
+use this path: their words for LOKI's own RAM never leave LOKI (`nd_dma_local`).
+
+- **What tells LOKI:** BDAP~ falling. The address, BMEM~ and BINPUT~ (low = write) are valid at BAPR~
+  and may be gone again before C looks. The latches U1–U3 hold the address; the PIO program
+  `ndb_ichain` notes the bus lines at every BAPR~, and C reads the note.
+- **Is it still the same cycle?** BDAP~ was low, and has not fallen again since. If not, the address is
+  thrown away and nothing is driven.
+- **Write:** BDRY~ is given first, the word is stored after it, in the same interrupt.
+- **Read of a word with one bad bit:** the bit is corrected, as on ND's card. BPERR~ is not wired on
+  rev1, so the ND-100 is not told; the error code goes out on BD16–21.
+
+```mermaid
+sequenceDiagram
+    participant M as CPU or DMA controller
+    participant PIO as PIO programs
+    participant C as nd_bus_pio (core 1, interrupt)
+    participant RAM as nd_memcard + PSRAM
+    M->>PIO: address on BD, BMEM, BINPUT, BAPR
+    Note over PIO: latches take the address,<br/>ndb_ichain notes the bus lines
+    M->>C: BDAP falls (interrupt)
+    C->>PIO: read the three latches
+    PIO->>C: address (interrupt)
+    C->>RAM: is it ours?
+    alt read
+        C->>RAM: read, correct a bad bit
+        RAM-->>C: word and error code
+        C->>PIO: word and read script
+        PIO->>M: data on BD, then BDRY
+    else write
+        C->>PIO: clock the latches again and read them
+        PIO->>C: data word (interrupt)
+        C->>PIO: write script
+        PIO->>M: BDRY
+        C->>RAM: store the word
+    end
+    M->>PIO: BDAP rises
+    PIO->>M: BDRY and BD released
+    PIO->>C: script ended (interrupt)
+```
+
+```mermaid
+flowchart TD
+    E["BDAP fell"] --> K{"noted at BAPR: BMEM low,<br/>and not our own DMA cycle?"}
+    K -->|"no"| IDLE["SL_IDLE"]
+    K -->|"yes"| A["SL_MEM_ADDR: read U1 to U3"]
+    A --> S{"same cycle, and our address?"}
+    S -->|"no"| IDLE
+    S -->|"yes, read"| R["word from the RAM, read script"]
+    S -->|"yes, write"| D["SL_MEM_DATA: clock and read U1, U2"]
+    D --> S2{"same cycle?"}
+    S2 -->|"no"| IDLE
+    S2 -->|"yes"| W["write script (BDRY), then store"]
+    R --> ANS["SL_MEM_ANSWER"]
+    W --> ANS
+    ANS -->|"script ended"| IDLE
+```
+
+---
+
 ## 9. The bus-ownership arbiter — making DMA-vs-IOX collisions impossible
 
 The card can drive the shared BD transceiver in two mutually exclusive roles — **SLAVE**
@@ -747,6 +814,7 @@ cannot enable the 74LVT16245 BD drivers without the grant.
 | Interrupt assert | `nd_busloop` + `nd_bus_gpio` | `nd_devices_int_bits`, `nd_bus_gpio_set_int` (mask → LE_INT latch) | BINT via LE_INT latch (open-drain), ungated by arbiter |
 | DMA read | `nd_bus_master` | REQ→ADDR→DATA(read)→END | `nd_bus_master_hal` co-sim (NDM_DMA_VIA_MASTER); no real-pins master yet |
 | DMA write | `nd_bus_master` | REQ→ADDR(drive wdata)→DATA(write)→END | same |
+| Memory read / write to our RAM | `nd_bus_pio` | `mem_cycle_new`, `SL_MEM_ADDR`, `SL_MEM_DATA`, `SL_MEM_ANSWER`, `nds_mem_*` | PIO backend only (`NDM_BUS_PIO`), simulated |
 | Ownership | `nd_bus_arbiter` | `nd_bus_arbiter_step` owner gating | host tests only (not yet a runtime gate) |
 
 ---

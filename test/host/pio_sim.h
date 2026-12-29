@@ -20,8 +20,10 @@
 **    cycle), autopull (an OUT on an empty shift register refills it and   **
 **    waits one cycle), the TX FIFO joined to 8 words, MOV from STATUS     **
 **    with an IRQ flag as its source.                                      **
+**  - autopush at 32 bits (an IN that fills the shift register waits while **
+**    the RX FIFO is full), MOV RXFIFO[n] from the ISR, JMP !OSRE with its threshold.                  **
 ** NOT modelled: clock dividers (everything runs at the system clock),     **
-** autopush, OUT/MOV to PC, MOV EXEC, STATUS from a FIFO level, the        **
+** OUT/MOV to PC, MOV EXEC, STATUS from a FIFO level, the        **
 ** relative IRQ index, WAIT JMPPIN. A program that uses one of these       **
 ** stops the simulation with an error - it never silently does nothing.    **
 **                                                                       **
@@ -65,6 +67,9 @@ typedef struct
     unsigned jmp_pin;
     bool     in_shift_right;       /* out shift is always right here */
     bool     autopull;             /* OSR refilled from the TX FIFO after 32 bits   */
+    bool     autopush;             /* ISR to the RX FIFO after 32 bits              */
+    unsigned pull_thresh;          /* JMP !OSRE: bits out that count as empty, 0 = 32 */
+    bool     rx_put;               /* RX FIFO is 4 registers for MOV RXFIFO[], ISR   */
     bool     fjoin_tx;             /* TX FIFO 8 words deep, no RX FIFO              */
     bool     status_irq;           /* MOV x, STATUS = all ones if an IRQ flag is set */
     unsigned status_n;             /* which: 0-7 this block, +8 previous, +16 next   */
@@ -77,6 +82,8 @@ typedef struct
     bool     stalled;              /* the current instruction is waiting */
     bool     irq_wait_pending;
     unsigned osr_count;            /* bits shifted out of the OSR; 32 = empty        */
+    unsigned isr_count;            /* bits shifted into the ISR                      */
+    bool     push_pending;         /* an IN has filled the ISR and waits for the FIFO */
     bool     exec_pending;         /* an OUT EXEC instruction runs next              */
     unsigned exec_instr;
 
@@ -84,6 +91,8 @@ typedef struct
     unsigned tx_n;
     uint32_t rx[PIO_SIM_FIFO_MAX];
     unsigned rx_n;
+
+    uint32_t putget[4];            /* the RX FIFO as registers (rx_put)              */
 
     uint64_t executed;             /* instructions completed, for tests */
 } pio_sim_sm;

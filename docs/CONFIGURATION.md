@@ -92,7 +92,7 @@ is made:
 | SMD | one controller, with its 4 drive units (one controller is 8.5 KB of RAM, units cost almost nothing) |
 | HDLC | two controllers; the first `device hdlc` is channel 0 on the ESP32, the second channel 1 (its `HDLC 0` and `HDLC 1` settings) |
 | tape reader, winchester | no core wired yet: left out |
-| memory card | only with `NDM_ENABLE_MEMCARD`, at most the PSRAM size (1M words) |
+| memory card | off unless there is a `memory` line; at most 1M words (2 MB), in steps of 16K words. The ND-100 can use it only over the real bus (`NDM_BUS_PIO`); it must not overlap another memory card |
 
 ## Console
 

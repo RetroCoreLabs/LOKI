@@ -9,9 +9,10 @@
 ** owns the nd_memcard instance and registers it for the ECCR IOX write;  **
 ** this file only provides the storage and the console self-test.         **
 **                                                                        **
-** NOT DONE: the bus side. nd_bus_slave ignores memory cycles (BMEM~), so **
-** no real ND memory cycle reaches the card yet. LOKI's own controllers do **
-** reach it: the DMA engine moves their words straight to and from it.    **
+** The ND-100's memory cycles reach it through the PIO backend            **
+** (nd_bus_pio.c, simulated only); the polled gpio backend ignores them.  **
+** LOKI's own controllers reach it without the bus: the DMA engine moves  **
+** their words straight to and from it.                                   **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/

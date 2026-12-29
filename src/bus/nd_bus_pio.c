@@ -13,6 +13,11 @@
 **  the CAPTURE strobe in between. A script ends by raising a flag; until   **
 **  that flag is seen nothing new is started.                               **
 **                                                                        **
+**  Memory. A cycle to our own RAM goes the same way: BDAP~ falls, the lines   **
+**  that ndb_ichain noted at BAPR~ say whether it is a memory cycle and which  **
+**  way, the address comes out of the latches, and a script answers. A write  **
+**  is answered first and stored after it.                                    **
+**                                                                        **
 **  DMA. dma_start() queues the word (address, data, strobe patterns) and   **
 **  one token for ndb_grant. From there to the end of the cycle no C code   **
 **  takes part; this file only collects the result.                         **
@@ -46,10 +51,12 @@
 #define DBUS_WORD(first, second, tag) \
     ((uint32_t)(first) | ((uint32_t)(second) << 8) | ((uint32_t)(tag) << 16))
 
-/* The result: [11:0] U1 + bus bits, [23:12] U2 + bus bits, [31:24] tag.
+/* The result, two words: [11:0] U1 + bus bits, [23:12] U2 + bus bits,
+ * [31:24] U3; then the tag.
  * The bus bits (BAPR, BIOXE, BDAP, BDRY; 1 = asserted) are taken in the same
  * clock cycle as the byte beside them, about 50 ns apart for U1 and U2. */
-#define RX_TAG(w)      ((uint8_t)((w) >> 24))
+#define RX_TAG(w)      ((uint8_t)(w))
+#define RX_BD24(w)     (RX_BD16(w) | (((w) >> 24) << 16))
 #define RX_BD16(w)     ((uint32_t)(((w) & 0xFFu) | ((((w) >> 12) & 0xFFu) << 8)))
 /* BIOXE~ low at both bytes: both are from ONE IOX cycle, the one whose data
  * phase is running. (Between two cycles BIOXE~ is high for far longer than
@@ -66,7 +73,8 @@
  * ndb_exec has one optional side-set pin (BD_OE_BUS), so in every instruction
  * bit 12 = "side-set given", bit 11 = its value, bits 10:8 = delay.
  * SET pins: bit 0 BDRY_OUT, bit 1 BINPUT_OUT (1 = released).
- * WAIT pins, from BIOXE_IN: 0 BIOXE, 13 BINACK, 17 BINIDENT (1 = asserted). */
+ * WAIT pins, from BIOXE_IN: 0 BIOXE, 1 BDAP, 13 BINACK, 17 BINIDENT (1 =
+ * asserted). */
 #define X_DELAY(n)          ((uint16_t)((n) << 8))
 #define X_BD_ON             ((uint16_t)0x1000u)             /* side 0 */
 #define X_BD_OFF            ((uint16_t)0x1800u)             /* side 1 */
@@ -77,6 +85,7 @@
 #define X_DONE              ((uint16_t)0xC003u)             /* irq set 3      */
 
 #define XP_BIOXE     0u
+#define XP_BDAP      1u
 #define XP_BINACK    13u
 #define XP_BINIDENT  17u
 
@@ -125,6 +134,29 @@ static const uint16_t k_script_ident[] = {
     X_DONE
 };
 
+/* Memory read from our own RAM: BDAP~ is low already and nobody drives BD. Data
+ * into U7-U9, BD drivers on, 120 ns, BDRY~; let go when BDAP~ goes high. */
+static const uint16_t k_script_mem_read[] = {
+    X_LOAD_GO,
+    X_NOP | X_DELAY(7u),
+    X_NOP | X_BD_ON | X_DELAY(7u),
+    X_NOP | X_DELAY(7u),
+    X_SET_PINS(XS_BDRY),
+    X_WAIT_PIN(0u, XP_BDAP),
+    X_SET_PINS(XS_IDLE),
+    X_NOP | X_BD_OFF,
+    X_DONE,
+    X_NOP
+};
+
+/* Memory write: the word is in the latches already. BDRY~ until BDAP~ goes high. */
+static const uint16_t k_script_mem_write[] = {
+    X_SET_PINS(XS_BDRY),
+    X_WAIT_PIN(0u, XP_BDAP),
+    X_SET_PINS(XS_IDLE),
+    X_DONE
+};
+
 /* ---- limits, in passes of nd_bus_pio_poll() ------------------------------- */
 #define CMD_TIMEOUT_POLLS   4096u   /* a DBUS command that never comes back        */
 #define DMA_STUCK_POLLS     4096u   /* a granted cycle that never ends (no CPU)    */
@@ -142,6 +174,9 @@ typedef enum
     SL_IDENT_MASK,      /* ours: the interrupt line is released first             */
     SL_IDENT_ANSWER,    /* the script is answering: waiting for its end           */
     SL_IDENT_PASSING,   /* a search that is not ours is going by                  */
+    SL_MEM_ADDR,        /* a memory cycle: waiting for its address                */
+    SL_MEM_DATA,        /* a write to our RAM: waiting for the word               */
+    SL_MEM_ANSWER,      /* the script is answering: waiting for its end           */
     SL_WAIT_QUIET       /* the engine was restarted: wait for a quiet bus         */
 } slave_state;
 
@@ -156,6 +191,10 @@ static struct
     /* strobe edges seen and not yet used (nd_bus_pio_ll.strobe_edges) */
     bool     edge_iox;          /* BIOXE~ fell: a cycle C has not looked at    */
     bool     edge_ident;        /* BINIDENT~ fell                              */
+    bool     edge_mem;          /* BDAP~ fell                                  */
+    bool     bdap;              /* BDAP~ low, sampled before the edges were read */
+    bool     mem_wr;            /* the memory cycle in hand is a write         */
+    uint32_t mem_addr;
 
     /* interrupt lines */
     uint8_t  int_want;          /* what the devices want                       */
@@ -169,6 +208,8 @@ static struct
     uint32_t cmd_polls;
     bool     got_addr, got_data;
     uint32_t rx_word;
+    bool     rx_half;           /* the first word of a result is in rx_first   */
+    uint32_t rx_first;
 
     /* the answer script */
     uint32_t script_polls;
@@ -318,7 +359,8 @@ static void engine_reset(void)
 
     g.cmd_busy   = false;
     g.got_addr   = g.got_data = false;
-    g.edge_iox   = g.edge_ident = false;
+    g.rx_half    = false;
+    g.edge_iox   = g.edge_ident = g.edge_mem = false;
     g.dma_queued = false;
     g.int_bus    = 0u;
     mask_write(0u);
@@ -566,11 +608,19 @@ static void dma_watch(void)
 
 static void take_results(void)
 {
-    uint32_t word;
+    uint32_t word, tag;
 
-    while (g.ll->rx_get(g.ll->ctx, NDB_SM_DBUS, &word))
+    while (g.ll->rx_get(g.ll->ctx, NDB_SM_DBUS, &tag))
     {
-        switch (RX_TAG(word))
+        if (!g.rx_half)                 /* the tag is a cycle or two behind it */
+        {
+            g.rx_first = tag;
+            g.rx_half  = true;
+            continue;
+        }
+        g.rx_half = false;
+        word      = g.rx_first;
+        switch (RX_TAG(tag))
         {
         case TAG_DMA:
             g.dma_rdata     = (uint16_t)((~RX_BD16(word)) & 0xFFFFu);
@@ -695,6 +745,40 @@ static void script_watch(bool strobe_low)
     }
 }
 
+/* Is BDAP~ low for a memory cycle of somebody else's, one we have not looked at?
+ * BDAP~ is also low in an IOX and in our own DMA cycle: the lines noted at BAPR~
+ * tell. Refresh has no BAPR~ and no BDAP~. */
+static bool mem_cycle_new(void)
+{
+    uint32_t lines;
+
+    if (!g.edge_mem)
+        return false;
+    if (g.dev == NULL || g.dev->mem_claims == NULL ||
+        !g.ll->pin(g.ll->ctx, NDB_PIN_BDAP_IN) ||
+        g.ll->flag(g.ll->ctx, NDB_FLAG_DMA_CYCLE))
+    {
+        g.edge_mem = false;             /* over already; a newer one has a new edge */
+        return false;
+    }
+    lines = g.ll->bapr_lines(g.ll->ctx);
+    if ((lines & NDB_LINE_BMEM) == 0u)
+    {
+        g.edge_mem = false;
+        return false;
+    }
+    g.mem_wr = (lines & NDB_LINE_BINPUT) != 0u;
+    return true;
+}
+
+/* The memory cycle the latches were read for is still running: BDAP~ was low
+ * before the edges were read and has not fallen again. So there was no new BAPR~
+ * either, and what was read belongs to it. */
+static bool mem_cycle_same(void)
+{
+    return g.bdap && !g.edge_mem;
+}
+
 /* One step. `bioxe` and `binident` were sampled BEFORE the edge latches were
  * read: a strobe that is low then, with no new edge after, is still the cycle
  * the latches were read for. */
@@ -711,6 +795,15 @@ static void slave_step(bool bioxe, bool binident)
     switch (g.sl)
     {
     case SL_IDLE:
+        if (mem_cycle_new())
+        {
+            if (g.cmd_busy)
+                break;                  /* a mask write is on its way: its end interrupts */
+            g.edge_mem = false;
+            read_latches();
+            g.sl = SL_MEM_ADDR;
+            break;
+        }
         /* Here the other way round: sampled after the edge latches were read.
          * High now = that cycle is over already; one that begins after this
          * look latches a new edge and interrupts again. */
@@ -841,6 +934,52 @@ static void slave_step(bool bioxe, bool binident)
         g.sl = SL_IDLE;
         break;
 
+    case SL_MEM_ADDR:
+        if (!g.got_addr)
+            break;
+        g.got_addr = false;
+        g.mem_addr = (~RX_BD24(g.rx_word)) & 0xFFFFFFu;
+        if (!mem_cycle_same() || !g.dev->mem_claims(g.dev->ctx, g.mem_addr))
+        {
+            g.sl = SL_IDLE;             /* over, or another card's memory */
+            break;
+        }
+        if (g.mem_wr)
+        {
+            g.got_data = false;
+            dbus_command(g.int_bus | NDB_INTLATCH_CAPTURE, g.int_bus, TAG_DATA);
+            g.sl = SL_MEM_DATA;
+            break;
+        }
+        queue_answer((~g.dev->mem_read(g.dev->ctx, g.mem_addr)) & 0xFFFFFFu);
+        run_script(k_script_mem_read, sizeof k_script_mem_read / sizeof k_script_mem_read[0]);
+        g.stats.mem_reads++;
+        g.sl = SL_MEM_ANSWER;
+        break;
+
+    case SL_MEM_DATA:
+        if (!g.got_data)
+            break;
+        g.got_data = false;
+        if (!mem_cycle_same())
+        {
+            g.stats.stale_cycles++;     /* the CPU gave up on us: nothing is stored */
+            g.sl = SL_IDLE;
+            break;
+        }
+        /* BDRY~ first, the word into the RAM after it: whoever reads it next comes
+         * through this interrupt too, or waits for the devices' lock. */
+        run_script(k_script_mem_write, sizeof k_script_mem_write / sizeof k_script_mem_write[0]);
+        g.dev->mem_write(g.dev->ctx, g.mem_addr, (uint16_t)(~RX_BD16(g.rx_word)));
+        g.stats.mem_writes++;
+        g.sl = SL_MEM_ANSWER;
+        break;
+
+    case SL_MEM_ANSWER:
+        if (script_finished())
+            g.sl = SL_IDLE;
+        break;
+
     case SL_IDENT_ADDR:
         if (!g.got_addr)
             break;
@@ -942,7 +1081,7 @@ static void slave_step(bool bioxe, bool binident)
 
     case SL_WAIT_QUIET:
     default:
-        if (!bioxe && !binident && !g.cmd_busy)
+        if (!bioxe && !binident && !g.bdap && !g.cmd_busy)
             g.sl = SL_IDLE;
         break;
     }
@@ -965,16 +1104,20 @@ static void slave_look(void)
 {
     const bool bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
     const bool binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
-    const unsigned edges = g.ll->strobe_edges(g.ll->ctx);
+    unsigned edges;
 
+    g.bdap = g.ll->pin(g.ll->ctx, NDB_PIN_BDAP_IN);
+    edges  = g.ll->strobe_edges(g.ll->ctx);
     if (edges & NDB_EDGE_BIOXE)
         g.edge_iox = true;
     if (edges & NDB_EDGE_INIDENT)
         g.edge_ident = true;
+    if (edges & NDB_EDGE_BDAP)
+        g.edge_mem = true;
     slave_service(bioxe, binident);
 
     /* A script's end that nobody waits for would interrupt for ever. */
-    if (g.sl != SL_IOX_ANSWER && g.sl != SL_IDENT_ANSWER)
+    if (g.sl != SL_IOX_ANSWER && g.sl != SL_IDENT_ANSWER && g.sl != SL_MEM_ANSWER)
         g.ll->flag_clear(g.ll->ctx, NDB_FLAG_SCRIPT_DONE);
 }
 
@@ -1045,6 +1188,7 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
 
     bioxe    = g.ll->pin(g.ll->ctx, NDB_PIN_BIOXE_IN);
     binident = g.ll->pin(g.ll->ctx, NDB_PIN_INIDENT_IN);
+    g.bdap   = g.ll->pin(g.ll->ctx, NDB_PIN_BDAP_IN);
     switch (g.sl)
     {
     case SL_IDLE:
@@ -1056,6 +1200,9 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
         break;
     case SL_IDENT_ANSWER:
         script_watch(binident);
+        break;
+    case SL_MEM_ANSWER:
+        script_watch(g.bdap);
         break;
     case SL_IDENT_PASSING:
     case SL_WAIT_QUIET:

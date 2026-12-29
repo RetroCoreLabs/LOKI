@@ -152,7 +152,7 @@ static const int k_line_gpio[L_COUNT] = {
 /* A wired-OR line is low while anybody pulls it. */
 enum { SRC_LOKI, SRC_MEM /* memory, or another card */, SRC_CPU, SRC_COUNT };
 
-enum { CPU_NONE = 0, CPU_IOX_READ, CPU_IOX_WRITE, CPU_IDENT };
+enum { CPU_NONE = 0, CPU_IOX_READ, CPU_IOX_WRITE, CPU_IDENT, CPU_MEM_READ, CPU_MEM_WRITE };
 
 typedef struct
 {
@@ -200,6 +200,9 @@ typedef struct
     bool     pulls[L_COUNT][SRC_COUNT];
     sig      line[L_COUNT];
     sig      in_pad[L_COUNT];               /* the receivers' outputs */
+    bool     mem_master;                    /* the memory cycle is a DMA card's: other timing */
+    bool     iox_bdap;                      /* the CPU pulls BDAP~ with BIOXE~, as recorded on an ND-120 */
+    bool     bmem_short;                    /* BMEM~ is let go before the memory has answered */
     unsigned strobe_edge;                   /* the same of BIOXE_IN and INIDENT_IN: NDB_EDGE_* */
     bool     mcl_edge;                      /* the BMCL_IN pad's rising-edge latch (IO_BANK0 INTR) */
     bool     mem_drives;                    /* memory or another card drives BD */
@@ -225,6 +228,7 @@ typedef struct
     bool     foreign_served;
     /* memory */
     bool     mem_dead;
+    uint8_t  cpu_got_high;                  /* BD16-23 of a memory read */
     uint16_t mem_word;                      /* what a read returns */
     uint32_t mem_addr;                      /* what memory saw */
     bool     mem_write;
@@ -394,7 +398,7 @@ static void resolve_bd(void)
             violation("write data changed on BD before memory answered with BDRY");
         if (W.now - W.latch_clk_rise_t < REQ_LATCH_HOLD)
             violation("BD changed inside the hold time of the input latches");
-        if (W.cpu_wait && W.cpu_got_bdry && W.cpu_kind != CPU_IOX_WRITE &&
+        if (W.cpu_wait && W.cpu_got_bdry && W.cpu_kind != CPU_IOX_WRITE && W.cpu_kind != CPU_MEM_WRITE &&
             W.now - W.cpu_t_bdry <= W.d_cpu_take)
             violation("BD changed between BDRY and the moment the CPU took it");
         if (W.m_addr_hold < 0 && W.t_bapr_fall >= 0)
@@ -431,8 +435,9 @@ static void pull(int id, int src, bool on)
         {
         case L_BDRY:
             W.loki_bdry_falls++;
-            if (W.line[L_BIOXE].v != 0 && W.line[L_INIDENT].v != 0)
-                violation("LOKI pulled BDRY with neither BIOXE nor BINIDENT low");
+            if (W.line[L_BIOXE].v != 0 && W.line[L_INIDENT].v != 0 &&
+                !(W.cpu_kind != CPU_NONE && W.cpu_kind >= CPU_MEM_READ && W.line[L_BDAP].v == 0))
+                violation("LOKI pulled BDRY with neither BIOXE, BINIDENT nor a memory cycle's BDAP low");
             if (W.line[L_INIDENT].v == 0 && W.outident.v == 0)
                 violation("LOKI answered an IDENT search it had passed on");
             break;
@@ -491,8 +496,17 @@ static uint16_t *g_ram = NULL;
 static uint32_t  g_ram_mark = 0xFFFFFFFFu;
 static unsigned  g_ram_above;
 
+/* A memory cycle of the CPU model below: the memory there is LOKI, or another
+ * card played by the CPU model itself. */
+static bool cpu_mem(void)
+{
+    return W.cpu_kind == CPU_MEM_READ || W.cpu_kind == CPU_MEM_WRITE;
+}
+
 static void mem_on_bapr_fall(void)
 {
+    if (cpu_mem())
+        return;
     if (W.line[L_BMEM].v != 0)
         return;                             /* not a memory cycle: an IOX or IDENT address */
     W.m_addr_setup = W.now - W.bd_t;
@@ -510,6 +524,8 @@ static void mem_on_bapr_fall(void)
 
 static void mem_on_bdap_fall(void)
 {
+    if (W.cpu_kind != CPU_NONE)
+        return;
     W.t_bdap_fall = W.now;
     if (W.line[L_BAPR].v == 0)
         violation("BDAP fell while BAPR was still low");
@@ -540,6 +556,8 @@ static void mem_on_bdap_fall(void)
 
 static void mem_on_bdap_rise(void)
 {
+    if (W.cpu_kind != CPU_NONE)
+        return;
     if (W.mem_dead)
         return;
     at(W.now + W.d_mem_relrdy, EV_PULL, PULL_ARG(L_BDRY, SRC_MEM), 0u);
@@ -554,15 +572,28 @@ static void mem_on_bdap_rise(void)
  *               BIOXE~ high, then BINACK~ high; the card lets go.
  * IDENT: level code + BAPR~; BD let go; BINIDENT~ down the chain; the card
  *        that is flagged drives its code, then BDRY~; BINIDENT~ high.
+ * Memory (CPU, or a DMA card: mem_master), as recorded on the ND-120:
+ *        BMEM~, address and direction (BINPUT~ low = write), BAPR~; then BDAP~
+ *        150 ns after BAPR~ (a DMA card: 76 ns). write: the word on BD before
+ *        BDAP~. read: BD let go before BDAP~. A DMA card lets go of BINPUT~
+ *        with BAPR~, a CPU holds it. The card answers BDRY~; BDAP~ high.
  * The bus timer runs from BAPR~: 8 us without BDRY~ and the CPU ends the
  * cycle itself, with BERROR~ and BDRY~ for 50 ns. */
 enum { CS_BEGIN, CS_BAPR, CS_AFTER_ADDR, CS_BAPR_END, CS_STROBE, CS_BD_OFF, CS_BINACK,
        CS_TAKE, CS_END, CS_TAIL };
 
+static void cpu_strobe(int level)
+{
+    if (cpu_mem())
+        pull(L_BDAP, SRC_CPU, level == 0);
+    else
+        set_line((W.cpu_kind == CPU_IDENT) ? L_INIDENT : L_BIOXE, level);
+    if (W.iox_bdap && (W.cpu_kind == CPU_IOX_READ || W.cpu_kind == CPU_IOX_WRITE))
+        pull(L_BDAP, SRC_CPU, level == 0);
+}
+
 static void cpu_step(int step, uint32_t id)
 {
-    const int strobe = (W.cpu_kind == CPU_IDENT) ? L_INIDENT : L_BIOXE;
-
     if (step != CS_BEGIN && id != (uint32_t)W.cpu_id)
         return;
 
@@ -582,6 +613,12 @@ static void cpu_step(int step, uint32_t id)
         W.cpu_drives = true;
         W.cpu_bd = (~W.cpu_addr) & 0xFFFFFFu;
         resolve_bd();
+        if (cpu_mem())
+        {
+            set_line(L_BMEM, 0);
+            if (W.cpu_kind == CPU_MEM_WRITE)
+                pull(L_BINPUT, SRC_CPU, true);
+        }
         at(W.now + W.d_cpu_asetup, EV_CPU_IO, CS_BAPR, (uint32_t)W.cpu_id);
         break;
 
@@ -594,7 +631,7 @@ static void cpu_step(int step, uint32_t id)
         break;
 
     case CS_AFTER_ADDR:
-        if (W.cpu_kind == CPU_IDENT)
+        if (W.cpu_kind == CPU_IDENT || W.cpu_kind == CPU_MEM_READ)
             W.cpu_drives = false;
         else
             W.cpu_bd = ((~(uint32_t)W.cpu_wdata) & 0xFFFFu) | 0xFF0000u;    /* the A register */
@@ -603,6 +640,15 @@ static void cpu_step(int step, uint32_t id)
 
     case CS_BAPR_END:
         pull(L_BAPR, SRC_CPU, false);
+        if (cpu_mem())
+        {
+            const ps_t due = W.cpu_t_start + (W.mem_master ? NS(76) : NS(150));
+
+            if (W.mem_master)
+                pull(L_BINPUT, SRC_CPU, false);
+            at(due > W.now + NS(10) ? due : W.now + NS(10), EV_CPU_IO, CS_STROBE, id);
+            break;
+        }
         if (W.cpu_kind == CPU_IDENT && W.d_ident_gap > 0)
             at(W.now + W.d_ident_gap, EV_CPU_IO, CS_STROBE, id);        /* a slow bus */
         else if (W.cpu_kind == CPU_IDENT)
@@ -614,7 +660,11 @@ static void cpu_step(int step, uint32_t id)
     case CS_STROBE:
         W.cpu_wait = true;
         W.cpu_t_strobe = W.now;
-        set_line(strobe, 0);
+        cpu_strobe(0);
+        if (cpu_mem() && W.bmem_short)
+            at(W.now + NS(20), EV_LINE, L_BMEM, 1u);
+        if (W.cpu_kind == CPU_MEM_READ && W.cpu_other_answers)
+            at(W.now + W.d_other - NS(60), EV_MEM_BD, 1, 0xFF0000u | (~(uint32_t)W.other_code & 0xFFFFu));
         if (W.cpu_kind != CPU_IDENT && W.cpu_other_answers)
             at(W.now + W.d_other, EV_PULL, PULL_ARG(L_BDRY, SRC_MEM), 1u);
         break;
@@ -629,8 +679,9 @@ static void cpu_step(int step, uint32_t id)
         break;
 
     case CS_TAKE:
-        if (W.cpu_kind != CPU_IOX_WRITE)
+        if (W.cpu_kind != CPU_IOX_WRITE && W.cpu_kind != CPU_MEM_WRITE)
         {
+            W.cpu_got_high = (uint8_t)((~W.bd >> 16) & 0xFFu);
             W.cpu_got = (uint16_t)((~W.bd) & 0xFFFFu);
             if (!W.bd_ours && !W.mem_drives)
                 violation("the CPU took BD with no card driving it");
@@ -642,7 +693,15 @@ static void cpu_step(int step, uint32_t id)
     case CS_END:
         W.cpu_wait = false;
         W.cpu_t_strobe_end = W.now;
-        set_line(strobe, 1);
+        cpu_strobe(1);
+        if (cpu_mem())
+        {
+            pull(L_BINPUT, SRC_CPU, false);
+            if (W.line[L_BMEM].v == 0)
+                set_line(L_BMEM, 1);
+            if (W.cpu_other_answers)
+                at(W.now + NS(40), EV_MEM_BD, 0, 0xFFFFFFu);
+        }
         if (W.cpu_kind == CPU_IDENT)
         {
             W.cpu_ending = true;
@@ -682,6 +741,8 @@ static void cpu_on_line(int id, int level)
     {
         W.cpu_got_bdry = true;
         W.cpu_t_bdry = W.now;
+        if (cpu_mem() && !W.bmem_short)
+            set_line(L_BMEM, 1);
         W.m_answer_setup = W.now - W.bd_t;
         at(W.now + W.d_cpu_take, EV_CPU_IO, CS_TAKE, (uint32_t)W.cpu_id);
         at(W.now + W.d_cpu_end,  EV_CPU_IO, CS_END,  (uint32_t)W.cpu_id);
@@ -902,7 +963,10 @@ static void dispatch(const event *e)
             const bool iox_read = W.line[L_BIOXE].v == 0 && W.line[L_BINACK].v == 0;
             const bool ident    = W.line[L_INIDENT].v == 0 && !W.u14i_on;
 
-            if (!granted && !iox_read && !ident)
+            const bool mem_read = W.cpu_kind == CPU_MEM_READ && W.line[L_BDAP].v == 0 &&
+                                  !W.cpu_other_answers;
+
+            if (!granted && !iox_read && !ident && !mem_read)
                 violation("BD drivers on without a grant, a BINACK or a search stopped at us");
         }
         resolve_bd();
@@ -925,6 +989,8 @@ static void dispatch(const event *e)
             W.strobe_edge |= NDB_EDGE_BIOXE;
         if (e->a == L_INIDENT && e->b == 1u)
             W.strobe_edge |= NDB_EDGE_INIDENT;
+        if (e->a == L_BDAP && e->b == 1u)
+            W.strobe_edge |= NDB_EDGE_BDAP;
         if (e->a == L_BAPR)
             at(W.now + W.d_xor, EV_LATCHCLK, 0, (uint32_t)(W.in_pad[L_BAPR].v ^ W.capture.v));
         if (e->a == L_BAPR && e->b == 1u)
@@ -1302,6 +1368,7 @@ static void pio_setup(unsigned sync_stages, unsigned irq_latency)
     m->in_base  = NDB_PIN_DBUS_BASE;
     m->set_base = NDB_PIN_OE_IN_0;    m->set_count = 3u;
     m->status_irq = true;             m->status_n = 7u;
+    m->autopush = true;               m->pull_thresh = 16u;
     m->in_shift_right = true;
 
     m = pio_sim_get_sm(&S, BLK_GRANT, k_sm_index[NDB_SM_GRANT]);
@@ -1321,6 +1388,7 @@ static void pio_setup(unsigned sync_stages, unsigned irq_latency)
     m->out_base = NDB_PIN_OE_DAISY_IDENT;  m->out_count = 1u;
     m->set_base = NDB_PIN_OE_DAISY_IDENT;  m->set_count = 1u;
     m->jmp_pin  = NDB_PIN_BAPR_IN;
+    m->in_base  = NDB_PIN_BAPR_IN;    m->rx_put = true;
     m->in_shift_right = true;
 
     m = pio_sim_get_sm(&S, BLK_CYCLE, k_sm_index[NDB_SM_CYCLE]);
@@ -1477,6 +1545,12 @@ static unsigned ll_strobe_edges(void *ctx)
     return seen;
 }
 
+static uint32_t ll_bapr_lines(void *ctx)
+{
+    (void)ctx;
+    return S.blk[k_sm_block[NDB_SM_ICHAIN]].sm[k_sm_index[NDB_SM_ICHAIN]].putget[0];
+}
+
 /* No interrupt can come in the middle of C code here; the calls are counted, so
  * a test can see that the disc side takes the lock. */
 static unsigned g_lock_calls;
@@ -1510,6 +1584,7 @@ static const nd_bus_pio_ll g_ll = {
     .release_bus = ll_release_bus,
     .mcl_latched = ll_mcl_latched,
     .strobe_edges = ll_strobe_edges,
+    .bapr_lines   = ll_bapr_lines,
     .lock          = ll_lock,
     .unlock        = ll_unlock
 };
@@ -1519,6 +1594,8 @@ static const nd_bus_pio_ll g_ll = {
  * on levels 10-13; several requests may wait on one level. */
 #define DEV_READ_ADDR   01560u
 #define DEV_WRITE_ADDR  01561u
+#define MEM_START       04000000u           /* our RAM: 1M words up, a few of them */
+#define MEM_WORDS       64u
 #define IDENT_CODE(level)  ((uint16_t)(0100u + (level)))
 
 static struct
@@ -1528,6 +1605,8 @@ static struct
     uint32_t w_addr;
     uint16_t w_data;
     int      pending[4];                    /* requests waiting on level 10+n */
+    uint32_t mem[MEM_WORDS];                /* our RAM: 22 bits a word */
+    int      mem_reads, mem_writes;
 } D;
 
 static bool dev_claims(void *ctx, uint32_t address)
@@ -1574,7 +1653,40 @@ static uint16_t dev_int_bits(void *ctx)
     return bits;
 }
 
+static bool dev_mem_claims(void *ctx, uint32_t address)
+{
+    (void)ctx;
+    return address >= MEM_START && address < MEM_START + MEM_WORDS;
+}
+
+static uint32_t dev_mem_read(void *ctx, uint32_t address)
+{
+    (void)ctx;
+    D.mem_reads++;
+    return D.mem[address - MEM_START];
+}
+
+static void dev_mem_write(void *ctx, uint32_t address, uint16_t data)
+{
+    (void)ctx;
+    D.mem_writes++;
+    D.mem[address - MEM_START] = data;
+}
+
 static const nd_bus_slave_dev g_dev = {
+    .claims   = dev_claims,
+    .read     = dev_read,
+    .write    = dev_write,
+    .ident    = dev_ident,
+    .ctx      = NULL,
+    .int_bits = dev_int_bits,
+    .mem_claims = dev_mem_claims,
+    .mem_read   = dev_mem_read,
+    .mem_write  = dev_mem_write
+};
+
+/* The same card without memory: BDAP~ then does not interrupt. */
+static const nd_bus_slave_dev g_dev_no_mem = {
     .claims   = dev_claims,
     .read     = dev_read,
     .write    = dev_write,
@@ -1582,6 +1694,7 @@ static const nd_bus_slave_dev g_dev = {
     .ctx      = NULL,
     .int_bits = dev_int_bits
 };
+static const nd_bus_slave_dev *g_dev_now = &g_dev;
 
 static void irq_raise(unsigned level)
 {
@@ -1612,7 +1725,7 @@ static void poll_driver(void)
 
     for (level = 10u; level <= 13u; level++)
         nd_bus_pio_set_int((uint16_t)level, ((bits >> level) & 1u) != 0u);
-    nd_bus_pio_poll(&g_dev);
+    nd_bus_pio_poll(g_dev_now);
 
     /* as nd_busloop.c: a master clear resets the devices in the same pass */
     if (nd_bus_pio_take_master_clear())
@@ -1631,7 +1744,10 @@ static unsigned g_irq_wait    = 0u;
 
 static bool irq_line(void)
 {
-    return W.strobe_edge != 0u || W.mcl_edge ||
+    const unsigned edges = NDB_EDGE_BIOXE | NDB_EDGE_INIDENT |
+                           ((g_dev_now->mem_claims != NULL) ? NDB_EDGE_BDAP : 0u);
+
+    return (W.strobe_edge & edges) != 0u || W.mcl_edge ||
            S.blk[k_sm_block[NDB_SM_DBUS]].sm[k_sm_index[NDB_SM_DBUS]].rx_n > 0u ||
            S.blk[k_sm_block[NDB_SM_CYCLE]].sm[k_sm_index[NDB_SM_CYCLE]].rx_n > 0u ||
            ll_flag(NULL, NDB_FLAG_SCRIPT_DONE);
@@ -1789,6 +1905,7 @@ static void world_reset(corner c, uint32_t seed, unsigned sync_stages, unsigned 
     W.d_cpu_tail   = pick(D_CPU_TAIL);
     W.d_cpu_ident  = pick(D_CPU_IDENT);
     W.d_other      = NS(150);
+    W.iox_bdap     = (seed & 1u) != 0u;
     W.d_other_ident = NS(120);
 
     for (i = 0; i < L_COUNT; i++)
@@ -2710,6 +2827,145 @@ static void test_slave(unsigned period, slave_tally *t)
     CHECK_EQ(bad, 0, "slave: IOX read/write, foreign cycles, interrupts, IDENT, with and without a DMA word waiting");
 }
 
+/* ---- our own RAM on the bus ------------------------------------------------ *
+ * Reads and writes by the CPU and by another DMA card, with BMEM~ let go early
+ * or late, mixed with register cycles, a search, our own DMA and cycles to
+ * other cards' memory. */
+typedef struct { ps_t read, write, setup; } mem_tally;
+
+static bool mem_cycle(int kind, uint32_t addr, uint16_t data, bool other, ps_t gap)
+{
+    cpu_request(kind, addr, data, other, gap);
+    return cpu_finish(6000u) && !W.cpu_timed_out;
+}
+
+static bool mem_scenario(corner c, uint32_t seed, mem_tally *t)
+{
+    static const uint32_t foreign[] = { 0u, MEM_START - 1u, MEM_START + MEM_WORDS, 1u,
+                                        MEM_START & 0xFFFFu, 0x500000u, 0xFFFFFFu };
+    nd_bus_pio_stats st;
+    word_result r;
+    unsigned i;
+    int reads = 0, writes = 0;
+    bool ok = true;
+
+    world_reset(c, seed, 2u + (seed & 1u), 1u + ((seed >> 1) & 1u), (ps_t)(seed * 131u % (uint32_t)T_CLK));
+    D.read_value = (uint16_t)(0x4321u + seed);
+
+    for (i = 0u; i < 24u; i++)
+    {
+        const uint32_t addr = MEM_START + ((seed * 7u + i * 5u) % MEM_WORDS);
+        const uint16_t data = (uint16_t)(0x9E37u * (i + 1u) + seed);
+        const ps_t     gap  = (i & 1u) ? NS(20) : NS(76) + (ps_t)((seed * 37u + i * 53u) % 400u) * 1000;
+
+        W.mem_master = ((i >> 1) & 1u) != 0u;
+        W.bmem_short = ((i >> 2) & 1u) != 0u;
+        NEED(mem_cycle(CPU_MEM_WRITE, addr, data, false, gap), "RAM write: not answered inside 8 us");
+        NEED(W.loki_bdry_falls == 1 && W.loki_binput_falls == 0, "RAM write: not exactly one BDRY");
+        NEED(D.mem_writes == ++writes && D.mem[addr - MEM_START] == data, "RAM write: the word is not in the RAM");
+        if (W.cpu_t_bdry - W.cpu_t_start > t->write) t->write = W.cpu_t_bdry - W.cpu_t_start;
+
+        D.mem[addr - MEM_START] |= (uint32_t)(i & 077u) << 16;     /* BD16-21 */
+        NEED(mem_cycle(CPU_MEM_READ, addr, 0u, false, gap), "RAM read: not answered inside 8 us");
+        NEED(W.loki_bdry_falls == 1 && W.loki_binput_falls == 0, "RAM read: not exactly one BDRY");
+        NEED(D.mem_reads == ++reads && W.cpu_got == data && W.cpu_got_high == (i & 077u), "RAM read: wrong word");
+        if (W.cpu_t_bdry - W.cpu_t_start > t->read) t->read = W.cpu_t_bdry - W.cpu_t_start;
+        if (W.m_answer_setup < t->setup) t->setup = W.m_answer_setup;
+
+        /* another card's memory, quick or slow: hands off, whatever came before
+         * it. A slow one is still running when we have its address. */
+        W.d_other = (i & 2u) ? NS(150) : NS(4000);
+        NEED(mem_cycle((i & 1u) ? CPU_MEM_READ : CPU_MEM_WRITE, foreign[i % 7u], 0x1111u, true, gap) &&
+             ((i & 1u) == 0u || W.cpu_got == W.other_code),
+             "foreign memory: the cycle did not complete");
+        NEED(W.loki_bdry_falls == 0 && W.loki_binput_falls == 0 && D.mem_reads == reads && D.mem_writes == writes,
+             "foreign memory: LOKI touched the bus or its RAM");
+        W.d_other = NS(150);
+        if ((i % 3u) == 0u)             /* several of them at full speed, ours right after */
+        {
+            NEED(mem_cycle(CPU_MEM_READ, 0100u, 0u, true, NS(20)) &&
+                 mem_cycle(CPU_MEM_WRITE, 0101u, 5u, true, NS(20)) &&
+                 mem_cycle(CPU_MEM_READ, 0102u, 0u, true, NS(20)), "foreign memory: a row of cycles");
+        }
+        if ((i % 4u) == 1u)
+            NEED(cpu_cycle(CPU_IOX_READ, DEV_READ_ADDR, 0u, false) && W.cpu_got == D.read_value,
+                 "a register read between memory cycles: wrong");
+        if ((i % 4u) == 2u)
+        {
+            /* an address that is ours in memory, on an IOX: not ours */
+            W.d_other = NS(4000);
+            NEED(cpu_cycle(CPU_IOX_WRITE, MEM_START & 0xFFFFFFu, 0x2222u, true) && W.loki_bdry_falls == 0 &&
+                 D.mem_writes == writes, "an IOX to a RAM address was taken for a memory cycle");
+            W.d_other = NS(150);
+        }
+        if ((i % 8u) == 3u)
+        {
+            irq_raise(12u);
+            NEED(wait_mask(0x04u), "interrupt between memory cycles: BINT12 did not go low");
+            NEED(mem_cycle(CPU_MEM_READ, addr, 0u, false, NS(20)) && W.cpu_got == data, "RAM read with a line low: wrong");
+            reads++;
+            NEED(cpu_cycle(CPU_IDENT, k_level_code[2], 0u, false) && W.cpu_got == IDENT_CODE(12u),
+                 "IDENT between memory cycles: not answered");
+        }
+        if ((i % 4u) == 3u)
+        {
+            /* our own DMA word waits for its grant while the CPU uses our RAM */
+            const bool wr = (i & 4u) != 0u;
+
+            W.mem_word = (uint16_t)(0x6000u + i);
+            dma_begin(0123456u + i, wr, (uint16_t)(0x3300u + i));
+            NEED(wait_breq(), "DMA + RAM read: BREQ did not go out");
+            NEED(mem_cycle(CPU_MEM_READ, addr, 0u, false, 0) && W.cpu_got == data, "DMA + RAM read: the read is wrong");
+            reads++;
+            r = dma_finish(20000u);
+            NEED(r.done && !r.berror && W.mem_addr == 0123456u + i && W.mem_write == wr &&
+                 (wr ? (W.mem_data == 0x3300u + i) : (r.rdata == W.mem_word)), "DMA + RAM read: the DMA word is wrong");
+        }
+    }
+
+    run_cycles(6u * g_poll_period + 100u);
+    nd_bus_pio_get_stats(&st);
+    NEED(all_idle(), "something of ours is left on the bus");
+    NEED(W.violations == 0, "a rule was broken");
+    NEED(S.error == NULL, "the simulator stopped");
+    NEED(no_recovery(), "the driver had to restart the engine");
+    NEED(st.mem_reads == (uint32_t)reads && st.mem_writes == (uint32_t)writes, "the driver's counts are wrong");
+    return ok;
+}
+
+static void test_memory(void)
+{
+    static const unsigned periods[]   = { 8u, 30u, 300u };
+    static const unsigned latencies[] = { 1u, 20u, IRQ_LATENCY, 150u, 300u };
+    unsigned p, l;
+    uint32_t seed;
+
+    for (l = 0u; l < sizeof latencies / sizeof latencies[0]; l++)
+    {
+        mem_tally t = { 0, 0, NS(1000000) };
+        int bad = 0;
+
+        for (p = 0u; p < sizeof periods / sizeof periods[0]; p++)
+            for (seed = 1u; seed <= 12u; seed++)
+            {
+                const corner c = (seed == 1u) ? CORNER_MIN : (seed == 2u) ? CORNER_TYP :
+                                 (seed == 3u) ? CORNER_MAX : CORNER_RANDOM;
+
+                g_poll_period = periods[p];
+                g_irq_latency = latencies[l];
+                if (!mem_scenario(c, seed, &t))
+                    bad++;
+            }
+        printf("  own RAM, interrupt after %4.2f us: BAPR low -> BDRY low, worst read %.0f ns, write %.0f ns; "
+               "data on BD %.0f ns before BDRY\n", (double)latencies[l] * (double)T_CLK / 1.0e6,
+               (double)t.read / 1000.0, (double)t.write / 1000.0, (double)t.setup / 1000.0);
+        CHECK_EQ(bad, 0, "own RAM: reads and writes by the CPU and a DMA card, among every other kind of cycle");
+        CHECK(t.read < BUS_TIMEOUT && t.write < BUS_TIMEOUT, "own RAM: every answer inside the 8 us of the bus timer");
+        CHECK(t.setup >= NS(80), "own RAM: read data on BD at least 80 ns before BDRY");
+    }
+    g_irq_latency = IRQ_LATENCY;
+}
+
 /* ---- a cycle for another card that ends just before our grant ------------- *
  * The driver sees BIOXE~ low and has the latches read. That command may come
  * long after the cycle - even while our own DMA cycle starts, which needs
@@ -3395,6 +3651,14 @@ int main(void)
         CHECK(st[i].max_release < NS(150), "slave: BDRY let go within 150 ns of BIOXE / BINIDENT going high");
     }
 
+    {
+        slave_tally none;
+
+        g_dev_now = &g_dev_no_mem;
+        test_slave(30u, &none);         /* the card without memory */
+        g_dev_now = &g_dev;
+    }
+    test_memory();
     test_interlock();
     test_ident_race();
     test_ident_slow_bus();

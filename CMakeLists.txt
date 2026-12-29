@@ -244,11 +244,12 @@ endif()
 
 # Memory card: the NDDeviceCore nd_memcard core (ND ECC, ECCR at IOX 100115)
 # with its words in PSRAM (1M words = 2 MB of ND memory; 16 data + 6 check
-# bits per word, kept as 3 bytes = 3 MB of PSRAM). Default OFF. The core and
-# its storage are built and registered; the bus side that answers real memory
-# cycles (BMEM~, BDAP~, BDRY~) is NOT written yet - nd_bus_slave still ignores
-# memory cycles. Console `memcard` runs the self-test on the board.
-option(NDM_ENABLE_MEMCARD "ND memory card core with 2 MB of ND memory in PSRAM (bus side not done)" OFF)
+# bits per word, kept as 3 bytes = 3 MB of PSRAM). Built in by default; the
+# card is there only if the configuration says so (`config memory <start>
+# <size>`, off by default). Memory cycles on the real bus are answered by the
+# PIO backend (NDM_BUS_PIO), simulated only; the polled gpio backend ignores
+# them. Console `memcard` runs the self-test on the board.
+option(NDM_ENABLE_MEMCARD "ND memory card with up to 2 MB of ND memory in PSRAM (requires BUSSIM)" ON)
 if(NDM_ENABLE_MEMCARD AND NOT NDM_ENABLE_BUSSIM)
     message(FATAL_ERROR "NDM_ENABLE_MEMCARD=ON requires NDM_ENABLE_BUSSIM=ON (the device registry lives there)")
 endif()
