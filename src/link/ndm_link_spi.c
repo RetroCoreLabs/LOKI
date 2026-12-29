@@ -20,8 +20,8 @@
 ** meanwhile instead of spinning ~410 us per 512-byte frame at 10 MHz.    **
 **                                                                        **
 ** STUB - what is NOT here yet:                                            **
-**   - media, terminal, HDLC and file messages (handed to the rx handler; **
-**     none is installed yet, so requests get ERROR "unknown type")       **
+**   - media messages (handed to the rx handler; none is installed yet,   **
+**     so requests get ERROR "unknown type")                              **
 **   - hardware CRC (DMA sniffer) - software CRC until both ends work     **
 **                                                                        **
 ** Ronny Hansen                                                           **
@@ -82,6 +82,12 @@ static TaskHandle_t      s_task;
 static ndm_link_rx_handler s_rx_handler;
 static ndm_char_link       s_char;     /* character ports; under s_lock */
 static ndm_fw_tx           s_fw;       /* new firmware for the ESP; under s_lock */
+#if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
+#define LINK_HDLC 1                    /* the HDLC controllers are built in (nd_devices.c) */
+static ndm_link_hdlc       s_hdlc;     /* HDLC frames; under s_lock */
+#else
+#define LINK_HDLC 0
+#endif
 static ndm_net_cli         s_net;      /* the ESP's Wi-Fi settings; under s_lock */
 
 static uint8_t s_tx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
@@ -249,6 +255,9 @@ static void refill_and_set_req(void)
                 ndm_char_fill(&s_char, &s_out);
                 ndm_fw_tx_fill(&s_fw, &s_out);
                 ndm_net_cli_fill(&s_net, &s_out);
+#if LINK_HDLC
+                ndm_link_hdlc_fill(&s_hdlc, &s_out);
+#endif
                 ndm_file_fat_fill(&s_out);  /* last: takes the room that is left */
             }
             if (s_out.len > 0u && ndm_link_arq_queue(&s_arq, s_out.buf, s_out.len))
@@ -345,6 +354,17 @@ static void dispatch(const uint8_t *payload, uint16_t len)
                     xSemaphoreGive(s_lock);
                 }
             }
+#if LINK_HDLC
+            else if ((m.type & 0xF0u) == 0x50u)
+            {
+                /* HDLC_*: frames, credit, line up or down (ndm_link_hdlc.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    (void)ndm_link_hdlc_handle(&s_hdlc, &m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
+#endif
             else if ((m.type & 0xF0u) == 0x90u)
             {
                 /* FW_*: the ESP asks for a piece of its new firmware, or
@@ -439,6 +459,9 @@ static void exchange(void)
         {
             ndm_char_peer_reset(&s_char);   /* its sessions are gone */
             ndm_fw_tx_peer_reset(&s_fw);
+#if LINK_HDLC
+            ndm_link_hdlc_peer_reset(&s_hdlc);
+#endif
             ndm_net_cli_peer_reset(&s_net);
             ndm_file_fat_peer_reset();
             ndm_link_payload_clear(&s_out);
@@ -466,6 +489,12 @@ static bool wait_rdy_low(void)
         tight_loop_contents();
     }
     return true;
+}
+
+static void link_wake(void)
+{
+    if (s_task != NULL)
+        xTaskNotifyGive(s_task);
 }
 
 static void link_task(void *arg)
@@ -551,6 +580,10 @@ void ndm_link_start(void)
     ndm_char_ports_init(&s_char);
     ndm_fw_tx_init(&s_fw);
     ndm_net_cli_init(&s_net);
+#if LINK_HDLC
+    ndm_link_hdlc_init(&s_hdlc);
+    nd_hdlc_backend_set_hook(link_wake);
+#endif
 #if NDM_ENABLE_BUSSIM
     nd_terminal_backend_set_console_hook(link_console_hook);
 #endif
@@ -620,13 +653,19 @@ void ndm_link_get_status(ndm_link_status *out)
     out->up = s_up;
 }
 
-/* ---- new firmware for the ESP: the console task's side of s_fw ------------ */
-
-static void link_wake(void)
+#if LINK_HDLC
+void ndm_link_hdlc_get(uint8_t ch, ndm_link_hdlc_ch *out)
 {
-    if (s_task != NULL)
-        xTaskNotifyGive(s_task);
+    memset(out, 0, sizeof(*out));
+    if (ch >= NDM_HDLC_CHANNELS || s_lock == NULL ||
+        xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    *out = s_hdlc.ch[ch];
+    xSemaphoreGive(s_lock);
 }
+#endif
+
+/* ---- new firmware for the ESP: the console task's side of s_fw ------------ */
 
 bool ndm_link_fw_begin(uint32_t size, uint32_t crc)
 {

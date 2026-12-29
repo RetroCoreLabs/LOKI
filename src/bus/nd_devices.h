@@ -42,6 +42,10 @@ int nd_devices_term_tw(uint8_t line);
  *  0 when the line is not in use. */
 uint16_t nd_devices_term_iox(uint8_t line);
 
+/** The HDLC controller of a channel (0 = the first one configured), to look at,
+ *  or NULL. */
+const struct nd_hdlc *nd_devices_hdlc(uint8_t ch);
+
 /**
  * The memory card instance (NDM_ENABLE_MEMCARD), or NULL when the card is not
  * built. Used by the `memcard` console command and, later, the bus side.
@@ -62,32 +66,31 @@ bool nd_devices_claims(uint32_t address);
  *  (nd_bus_slave) - or the gpio backend - onto the device layer. */
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 
-/** One piece of a round: a bus write that was taken and answered but not yet
- *  carried out, else one device's tick, or one step of one byte, DMA or
- *  storage backend. The bus loop calls it once per look at the bus.
+/** One piece of a round: one device's tick, or one step of one byte, DMA or
+ *  storage backend. The disc side: the bus is answered meanwhile.
  *  @return true when the round is complete. */
 bool nd_devices_tick_step(void);
 
 /** A whole round: every device one tick (and their byte/DMA backends). Non-blocking. */
 void nd_devices_tick(void);
 
-/** BMCL~ (master clear): drop every queued DMA, storage and character request
- *  without its completion, then reset every device to its power-on state
- *  (vt->reset). Call on core 1 right after the bus backend reported the
- *  master clear (it has already released the bus and dropped its DMA word),
- *  before the next nd_devices_tick(). The firmware keeps running. See
- *  nd_master_clear.h. */
+/** Core 0 has answered a storage request: take it in the next tick_step. May be
+ *  called from an interrupt on core 1. */
+void nd_devices_storage_ready(void);
+
+/** BMCL~ (master clear), see nd_master_clear.h. nd_devices_master_clear(): every
+ *  device to its power-on state, waiting characters dropped; for a backend that
+ *  polls, on core 1 right after it reported the clear. The PIO backend resets the
+ *  devices itself, in its interrupt; the bus task then only calls
+ *  nd_devices_after_clear(). The firmware keeps running. */
 void nd_devices_master_clear(void);
+void nd_devices_after_clear(void);
 
 /** Aggregated interrupt state: bit N set = level N asserted across all devices. */
 uint16_t nd_devices_int_bits(void);
 
 /** Sub-stage code of nd_devices_tick() (hang locator). See nd_devices.c. */
 uint32_t nd_devices_tick_stage(void);
-
-/** From here on a stage is a bus write being carried out: this plus the IOX
- *  address of the register (at most 24 bits, so it cannot run over). */
-#define ND_DEV_STAGE_WRITE 0x10000000u
 
 /** Corruption guard: 0 if device/DMA invariants intact, else a latched code
  *  (1000+i dev ptr, 2000+i vt ptr, 3000 dma hal, 4000 sentinel). */

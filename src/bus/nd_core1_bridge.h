@@ -35,6 +35,10 @@ extern "C" {
 /** Create the cross-core queues. Call on core 0 BEFORE launching core 1. */
 void nd_core1_bridge_init(void);
 
+/** How each core tells the other: wake_core0 after core 1 has put a storage
+ *  request in, ring_core1 after core 0 has answered one. Either may be NULL. */
+void nd_core1_bridge_signals(void (*wake_core0)(void), void (*ring_core1)(void));
+
 #if NDM_ENABLE_FAT
 #include "nd_storage.h"   /* nd_storage_dev */
 /** The storage backend the device registry hands to nd_storage_queue_init.

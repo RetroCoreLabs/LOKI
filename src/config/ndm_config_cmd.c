@@ -331,7 +331,7 @@ static void usage(void)
 {
     say("config                          show the saved configuration\r\n"
         "config running                  show what this boot runs with\r\n"
-        "config device add <kind> <tw>   kinds: terminal lineprinter tape floppy smd winchester\r\n"
+        "config device add <kind> <tw>   kinds: terminal lineprinter tape floppy smd winchester hdlc\r\n"
         "config device remove <kind> <tw>\r\n");
     say("config memory <start> <size>    words, octal (0-prefixed), 16K-word steps\r\n"
         "config memory off\r\n"

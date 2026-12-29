@@ -123,11 +123,15 @@ typedef struct nd_bus_pio_ll
  *  mask written), a script ended, our DMA cycle ended. Core 1 only. */
 void nd_bus_pio_event(void);
 
-/** Around everything the bus task does with the devices. A write is taken
- *  meanwhile; a read or an IDENT waits and is carried out by work_end. Keep
- *  each piece short: that wait is part of the ND-100's 8 us. */
-void nd_bus_pio_work_begin(void);
-void nd_bus_pio_work_end(void);
+/** The lock/unlock of a device core's nd_bus_hal: keep the interrupt out for a
+ *  few stores of the disc side. The bus never waits longer than that for it:
+ *  nd_bus_pio_event() reads, writes and identifies the devices itself, in the
+ *  middle of whatever the disc side is doing. */
+uint32_t nd_bus_pio_dev_lock(void *ctx);
+void nd_bus_pio_dev_unlock(void *ctx, uint32_t was);
+
+/** Answer nothing any more (the corruption guard has tripped). */
+void nd_bus_pio_stop(void);
 
 /** Bind to a PIO and put everything into its idle state. The state machines
  *  must already be loaded, configured and running (the ll owner does that). */
@@ -148,11 +152,11 @@ const nd_bus_hal *nd_bus_pio_dma_hal(void);
 /** Master clear (BMCL~, nd_master_clear.h). The poll looks at BMCL~ first
  *  of all, and on a new one: every state machine restarted, everything of
  *  ours off the bus, interrupt mask 0, both chains open, the DMA word in
- *  flight DROPPED (not re-queued, not completed - the caller resets the
- *  DMA engine: nd_devices_master_clear). While BMCL~ stays asserted the
- *  poll drives nothing and starts nothing.
- *  take: true once per master clear (then the caller must run
- *  nd_devices_master_clear() before the devices are ticked again).
+ *  flight DROPPED (not re-queued, not completed), and the devices put to
+ *  their power-on state (nd_bus_slave_dev.master_clear), all in the
+ *  interrupt. While BMCL~ stays asserted nothing is driven or started.
+ *  take: true once per master clear (then the caller runs
+ *  nd_devices_after_clear()).
  *  held: BMCL~ is still asserted - do not tick the devices. */
 bool nd_bus_pio_take_master_clear(void);
 bool nd_bus_pio_master_clear_held(void);

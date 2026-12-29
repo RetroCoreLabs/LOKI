@@ -52,7 +52,7 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (33 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (39 tests, all `TB_RESULT: PASS`)
 
 The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 
@@ -67,7 +67,8 @@ The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
 | `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs; master clear in our DMA cycle, as a 60 ns pulse between two passes, and held (§7.7). How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
-| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, no DMA word until the abandoned read has let go of the buffer, the same command again ends with the right data) and in the middle of its DMA words | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, the same command again ends with the right data) and in the middle of its DMA words; register accesses while the disc side is busy for 1 ms; two floppy controllers, the SMD, eight terminals and the printer at work at once | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_link_hdlc` | the RP2350 end of the HDLC messages against the ESP32's real route: two channels both ways with slow readers, a stopped controller, too long and bad frames, line and ESP lost in the middle of a frame | `ndm_link_hdlc.c`, `nd_hdlc_backend.c`, `ndm_hdlc_route.c` |
 | `host_master_clear` | master clear's queue helpers against the genuine NDDeviceCore DMA, storage and character queues (every request dropped as done + error with no callback, a started storage op reported, a character request in flight polled to its end, the same requests submitted again and completed), and the core 1 → core 0 event (one report per clear, none lost, none twice) | `nd_master_clear.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
 | `host_bus_arbiter_integration` | the arbiter composed with the REAL slave + master | `nd_bus_arbiter.c`, `nd_bus_slave.c`, `nd_bus_master.c` |
@@ -317,8 +318,10 @@ change of a bus line goes through it) and run that one case.
 A test that passes proves little until it has been seen to fail on a known fault. So 23 copies of
 the code were made, each with one fault put in on purpose, and the test was run on each. All 23
 made it fail (last run against commit `1b5ce86`, before the driver was moved by interrupts). On
-2026-12-29 each of the five interrupt causes was taken away in turn, and so were the wait of a read for
-device work and the write queue's order: each made a test fail. Nothing in the repo is broken: the copies were
+2026-12-29 each of the five interrupt causes was taken away in turn: each made a test fail. The same day,
+after the split in bus side and disc side, seven more faults: DMA words not started by the interrupt, no
+device reset in the interrupt, interrupt lines not asked for, reads to the wrong controller, terminals on
+one line, a dropped DMA word that never ends, no lock in the disc side: each made `host_pio_devices` fail. Nothing in the repo is broken: the copies were
 thrown away.
 
 | # | Where | Fault put in | Check that fails |
@@ -380,9 +383,8 @@ to do nothing, and it was taken out.
   that, about 2.3 µs is the log of the simulated bus, which the real bus does not have. The end of a
   disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
   the bytes around one word at a time, as the words pass. The longest single
-  piece of device work, which a status read can have to wait for (`docs/PIO-BUS-ENGINE.md`, open point 2),
-  has its own line in `buspass` since 2026-12-29: 3.2 µs with a floppy, 2.4 µs for SMD reads and writes,
-  3.7 µs for a seek, 4.8 µs for the first seek after another image was attached. The Winchester code has the same
+  piece of disc work has its own line in `buspass` since 2026-12-29: at most 4.8 µs with a floppy and 3.5 µs
+  with the SMD. The bus does not wait for it. The Winchester code has the same
   changes but is not measured: tested on the PC only.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.

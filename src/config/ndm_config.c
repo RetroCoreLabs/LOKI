@@ -12,29 +12,32 @@
 #include "ndm_config.h"
 
 /* ---- kinds: what each NDDeviceCore init accepts ------------------------ *
- * max_tw and the IOX bases are read from the cores' thumbwheel switches:
+ * min_tw, max_tw and the IOX bases are read from the cores' thumbwheel switches:
  *   terminal    nd_terminal.c    TERM_DEFS[]  (52 rows; 0 and 1 are the same)
  *   lineprinter nd_lineprinter.c LP_DEFS[]    (0430, 0434)
  *   tape400     nd_tape400.c     0400, 0404
  *   floppy      nd_floppy_dma.c  01560, 01570; drive select 2 bits = 4 units
  *   smd         nd_smd.c         01540, 01550, 0540, 0550; ND_SMD_MAX_UNITS 4
  *   winchester  nd_winchester.c  0500, 0510; ND_WD_MAX_UNITS 2
- * test/host/test_config.c checks max_tw against the real init functions. */
+ *   hdlc        nd_hdlc.c        thumbwheels 1..5: 01640, 01660, .. 01740
+ * test/host/test_config.c checks both limits against the real init functions. */
 typedef struct
 {
     const char *name;
+    uint8_t     min_tw;
     uint8_t     max_tw;
     uint8_t     units;
 } kind_desc;
 
 static const kind_desc KIND[NDM_KIND_COUNT] = {
-    { NULL,          0u,  0u },
-    { "terminal",    51u, 0u },
-    { "lineprinter", 1u,  0u },
-    { "tape",        1u,  0u },
-    { "floppy",      1u,  4u },
-    { "smd",         3u,  4u },
-    { "winchester",  1u,  2u },
+    { NULL,          0u, 0u,  0u },
+    { "terminal",    0u, 51u, 0u },
+    { "lineprinter", 0u, 1u,  0u },
+    { "tape",        0u, 1u,  0u },
+    { "floppy",      0u, 1u,  4u },
+    { "smd",         0u, 3u,  4u },
+    { "winchester",  0u, 1u,  2u },
+    { "hdlc",        1u, 5u,  0u },
 };
 
 static const uint16_t TERM_BASE[52] = {
@@ -47,6 +50,11 @@ static const uint16_t TERM_BASE[52] = {
 const char *ndm_kind_name(ndm_kind k)
 {
     return ((unsigned)k < NDM_KIND_COUNT) ? KIND[k].name : NULL;
+}
+
+uint8_t ndm_kind_min_tw(ndm_kind k)
+{
+    return ((unsigned)k < NDM_KIND_COUNT) ? KIND[k].min_tw : 0u;
 }
 
 uint8_t ndm_kind_max_tw(ndm_kind k)
@@ -66,8 +74,9 @@ uint16_t ndm_kind_iox(ndm_kind k, uint8_t tw)
     static const uint16_t FL[2] = { 01560, 01570 };
     static const uint16_t SM[4] = { 01540, 01550, 0540, 0550 };
     static const uint16_t WD[2] = { 0500, 0510 };
+    static const uint16_t HD[6] = { 0, 01640, 01660, 01700, 01720, 01740 };
 
-    if (tw > ndm_kind_max_tw(k))
+    if (tw < ndm_kind_min_tw(k) || tw > ndm_kind_max_tw(k))
         return 0u;
     switch (k)
     {
@@ -77,6 +86,7 @@ uint16_t ndm_kind_iox(ndm_kind k, uint8_t tw)
     case NDM_KIND_FLOPPY:      return FL[tw];
     case NDM_KIND_SMD:         return SM[tw];
     case NDM_KIND_WINCHESTER:  return WD[tw];
+    case NDM_KIND_HDLC:        return HD[tw];
     default:                   return 0u;
     }
 }
@@ -127,7 +137,7 @@ const char *ndm_config_add_device(ndm_config *c, ndm_kind k, uint8_t tw)
 
     if (ndm_kind_name(k) == NULL)
         return "unknown device kind";
-    if (tw > ndm_kind_max_tw(k))
+    if (tw < ndm_kind_min_tw(k) || tw > ndm_kind_max_tw(k))
         return "thumbwheel out of range for this device";
     for (i = 0u; i < c->dev_count; i++)
         if (c->dev[i].kind == (uint8_t)k && same_address(k, c->dev[i].tw, tw))

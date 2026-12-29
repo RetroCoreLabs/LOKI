@@ -54,7 +54,7 @@ image smd 0 0 SMD0.IMG
 
 - `device <kind> <thumbwheel>`. Kinds and thumbwheels: `terminal` 0-51 (0 and
   1 are the same address), `lineprinter` 0-1, `tape` 0-1, `floppy` 0-1,
-  `smd` 0-3, `winchester` 0-1. The ranges are the device cores' own address
+  `smd` 0-3, `winchester` 0-1, `hdlc` 1-5 (counted from 1). The ranges are the device cores' own address
   tables.
 - `memory <start> <size>` or `memory off`. Start and size in words, multiples
   of 16K words, at most 16M words.
@@ -90,6 +90,7 @@ is made:
 | line printer | one |
 | floppy | two controllers |
 | SMD | one controller, with its 4 drive units (one controller is 8.5 KB of RAM, units cost almost nothing) |
+| HDLC | two controllers; the first `device hdlc` is channel 0 on the ESP32, the second channel 1 (its `HDLC 0` and `HDLC 1` settings) |
 | tape reader, winchester | no core wired yet: left out |
 | memory card | only with `NDM_ENABLE_MEMCARD`, at most the PSRAM size (1M words) |
 

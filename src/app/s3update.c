@@ -15,6 +15,9 @@
 #include "s3update.h"
 #include "ndm_link_spi.h"
 #include "ndm_fw_update.h"
+#if NDM_ENABLE_BUSSIM
+#include "nd_devices.h"
+#endif
 #if NDM_ENABLE_FAT
 #include "ff.h"
 #include "ndm_fs.h"
@@ -274,6 +277,31 @@ static void update_sd(const char *path)
 #endif
 }
 
+#if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
+/* One line per HDLC controller: its route on the S3 and the frames each way. */
+static void show_hdlc(void)
+{
+    static const char *const ROUTE[] = { "off", "listens", "dials out" };
+    uint8_t ch;
+
+    for (ch = 0u; ch < NDM_HDLC_CHANNELS; ch++)
+    {
+        const nd_hdlc   *h = nd_devices_hdlc(ch);
+        ndm_link_hdlc_ch c;
+
+        if (h == NULL)
+            continue;
+        ndm_link_hdlc_get(ch, &c);
+        printf("HDLC %u    IOX %05lo   %s (%s)   frames out %lu   in %lu   lost %lu\r\n",
+               (unsigned)ch, (unsigned long)h->base.start_address,
+               c.up ? "connected" : "not connected", ROUTE[(c.route < 3u) ? c.route : 0u],
+               (unsigned long)c.stats.to_esp, (unsigned long)c.stats.from_esp,
+               (unsigned long)(c.stats.dropped_down + c.stats.too_long + c.stats.aborted +
+                               c.stats.overrun));
+    }
+}
+#endif
+
 static void show(void)
 {
     bool            answers = s3_answers();
@@ -307,6 +335,9 @@ static void show(void)
            (unsigned long)st.tx_dropped);
     printf("RESETS    S3 sessions seen %lu   asked for here %lu\r\n",
            (unsigned long)st.proto.peer_resets, (unsigned long)st.esp_resets);
+#if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
+    show_hdlc();
+#endif
 }
 
 /* `link reset` pulses ESP_RESET_n: a new S3 session counted afterwards

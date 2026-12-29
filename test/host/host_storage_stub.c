@@ -61,9 +61,18 @@ static uint8_t    g_floppy_image[HOST_IMAGE_BYTES];
 static bool       g_floppy_loaded = false;
 static nd_storage_dev g_sdev[NDM_CTRL_COUNT];
 
+/* A test with every disc controller at work: unit 0 of the second floppy and of
+ * the SMD controller are there too, with the same first bytes on them. */
+bool host_storage_all_units = false;
+#define HOST_SMD_BYTES 37877760u        /* 5 heads, 18 sectors, 411 cylinders */
+
 static bool unit_attached(const host_store *s, uint8_t unit)
 {
-    return s->ctrl == (uint8_t)NDM_CTRL_FLOPPY && unit == 0u;
+    if (unit != 0u)
+        return false;
+    return s->ctrl == (uint8_t)NDM_CTRL_FLOPPY ||
+           (host_storage_all_units && (s->ctrl == (uint8_t)NDM_CTRL_FLOPPY_TW1 ||
+                                       s->ctrl == (uint8_t)NDM_CTRL_SMD));
 }
 
 static bool any_orphan(void);
@@ -93,6 +102,10 @@ static bool do_op(const host_store *s, const nd_storage_request *req)
     return true;
 }
 
+/* Called when an op is about to be reported as done: a test keeps the disc side
+ * busy there, for as long as it likes, and looks at the bus meanwhile. */
+void (*host_storage_done_hook)(uint8_t ctrl) = NULL;
+
 static bool hs_poll(void *ctx, nd_storage_request *req)
 {
     host_store *s = (host_store *)ctx;
@@ -100,6 +113,8 @@ static bool hs_poll(void *ctx, nd_storage_request *req)
         return false;
     if (--s->latency > 0)
         return false;
+    if (host_storage_done_hook != NULL)
+        host_storage_done_hook(s->ctrl);
     s->pending = false;
 
     if (!do_op(s, req))
@@ -170,7 +185,7 @@ static bool hs_info(void *ctx, uint8_t unit, uint64_t *sz, bool *ro, bool *att)
     const bool here = unit_attached(s, unit);
     if (host_storage_info_hook != NULL)
         host_storage_info_hook(s->ctrl);
-    if (sz)  *sz  = here ? HOST_IMAGE_BYTES : 0u;
+    if (sz)  *sz  = !here ? 0u : (s->ctrl == (uint8_t)NDM_CTRL_SMD) ? HOST_SMD_BYTES : HOST_IMAGE_BYTES;
     if (ro)  *ro  = false;
     if (att) *att = here;
     return true;

@@ -16,8 +16,7 @@ and queues it. Three kinds of cycle:
 
 The 8 µs is the CPU's bus timer (ND-06.016.01; 19.5–32.6 µs on the ND-120). The IOX and IDENT
 figures count 0.5 µs from an interrupt's cause to the end of the C step it starts: **assumed, not
-measured**. An IOX read or an IDENT that comes while the bus task is working on a device waits for
-the end of that piece of work on top (see "The interrupts"). The pace of the bus loop in
+measured**. Disc work adds nothing to them: no cycle waits for it (see "The interrupts"). The pace of the bus loop in
 `src/bus/nd_busloop.c` does not matter to any of them (changed 2026-12-29; before, C looked at the
 bus once a pass of that loop).
 
@@ -101,7 +100,7 @@ called by the cycle itself, BIOXE~ low, and the CPU waits there until it is answ
 | 3 | C, interrupt: address there | BIOXE~ was low at both bytes, is low now and has not fallen again since step 1: the address is this cycle's. Asks which device it is for (`nd_bus_slave`, as the polled backend does) | |
 | 4a | read | C reads the device, queues the word for `ndb_load` and the read script: **BINPUT~ low → wait for BINACK~ → word into U7–U9 → BD drivers on → 120 ns → BDRY~ low → wait for BIOXE~ high → BINPUT~ and BDRY~ released → BD drivers off** | `SL_IOX_ANSWER` |
 | 4b | write | C has `ndb_dbus` clock U1–U3 again (CAPTURE strobe) and read them: the data word | `SL_IOX_DATA` |
-| | C, interrupt: data there | Puts the word into the write queue of `nd_devices.c` and queues the write script: **BDRY~ low → wait for BIOXE~ high → BDRY~ released** | `SL_IOX_ANSWER` |
+| | C, interrupt: data there | Gives the word to the device and queues the write script: **BDRY~ low → wait for BIOXE~ high → BDRY~ released** | `SL_IOX_ANSWER` |
 | 5 | script | Its last instruction raises a flag, and that interrupts. C starts nothing new before it | `SL_IDLE` |
 
 A cycle for another card: step 3 finds no device for the address, nothing is driven, and C is done
@@ -123,15 +122,26 @@ interrupt is the end of a step of a PIO state machine or of the CPU:
 All on core 1, all on priority 0. That is above everything FreeRTOS can hold back
 (`configMAX_SYSCALL_INTERRUPT_PRIORITY`), so the handler calls nothing of FreeRTOS.
 
-**The bus task shares the devices with the interrupt.** It works on them in short pieces, between
-`nd_bus_pio_work_begin()` and `nd_bus_pio_work_end()`; a device's registers may be half changed there.
+**A device has two sides** (NDDeviceCore, `nd_bus_hal.h`):
 
-- **A write does not wait.** The word goes into a queue of eight and the answer goes out; the bus
-  task hands it to the device later.
-- **A read or an IDENT waits** until the piece of work is over, then all queued writes are carried
-  out, then the device is asked. A program that starts a command and reads the status sees the
-  command started. This wait is part of the 8 µs: with 5 µs of work (an SMD command being started)
-  the read is answered after at most 6.5 µs (`test_slow_write`).
+- **Bus side, in the interrupt:** register reads and writes, IDENT, the DMA words and master clear. It
+  never waits. A write that starts a command only notes it.
+- **Disc side, in the bus task:** `nd_devices_tick_step()` and the completions. It carries the commands
+  out, and only this side asks for SD card accesses, DMA and characters.
+
+The interrupt can come at any point of the disc side's work. Where that side changes something a register
+access can change too, it holds the interrupt back for a few stores (`nd_bus_pio_dev_lock()` /
+`_unlock()`); never for a piece of work.
+
+**One DMA engine for all controllers.** A controller queues one request at a time, with its own buffer.
+The interrupt that ends a word starts the next one (`dma_word`), so a transfer goes on while the disc side
+is busy. The end of the request is told to the controller by the disc side. Words for LOKI's own memory
+do not go over the bus (`nd_dma_local`, NDDeviceCore).
+
+**The SD card** is core 0's. Each core tells the other with an interrupt (`src/bus/nd_busloop.c`: two
+alarms of TIMER1 that never run, forced by the other core): a request wakes the service task at once, and
+"done" makes the disc side go on at its next step. Core 1 calls nothing of FreeRTOS for it: a task
+notification from there took up to 53 µs on the board (2026-12-29).
 
 **The bus task still calls `nd_bus_pio_poll()` every pass**, for what no interrupt tells: a command, a
 script or a DMA cycle that did *not* end in time, a new wish for the interrupt lines, the bus having
@@ -181,8 +191,8 @@ three interrupts and at most 0.9 µs besides, so three interrupts inside 8 µs m
 each. With 4 µs each the CPU gives up on every cycle (`test_cpu_gives_up`).
 
 What can make it slower: code on core 1 that switches interrupts off (the driver's own calls and the
-debug log do, for a few instructions; FreeRTOS cannot hold this priority back), and for a read or an
-IDENT the piece of device work in progress.
+debug log do, and the disc side where it changes a device's registers, for a few instructions each; FreeRTOS
+cannot hold this priority back).
 
 The read data and the ident code are on BD at least 122 ns before BDRY~ (the 3207: about 100 ns),
 and BDRY~ is let go at most 107 ns after BIOXE~ or BINIDENT~ goes high. Both are PIO-timed and do
@@ -301,26 +311,24 @@ Behind the 74LVC14 a falling BMCL~ is a rising edge at the pin. So a pulse that 
 between two passes is still seen, and one long assertion is cleared once, not once per pass. An
 edge seen while BMCL~ is held means it went away and came back: a new master clear.
 
-**What is cleared, in this order** (PIO back end: 1 in the interrupt, 2 to 4 in the next pass of the
-bus task; until 2 is done no cycle reaches a device):
+**What is cleared, in this order** (PIO back end: 1 and 2 in the interrupt, 3 and 4 in the next pass of
+the bus task):
 
 1. **The bus side** (`nd_bus_pio.c` / `nd_bus_gpio.c`). Everything of ours off the bus: strobes
    released, BD drivers off, BREQ~ released, mask 0 written to U16 (all BINT lines released), both
    daisy chains open (pass through). PIO back end: the whole engine reset (below). Polled back end:
    slave, arbiter, both chain gates and the DMA master back to their start. The DMA word in flight
    is **dropped**: not completed, not queued again (an ordinary engine reset would queue it again).
-2. **The devices** (`nd_devices_master_clear()`, called by the bus loop when the back end reports the
-   clear). Every request queued in the DMA engine, the two storage queues and the two character
-   queues is dropped **without** its completion callback: the devices are about to be reset, and a
-   late callback into a reset device would restart the command that was just cleared. Then every
+2. **The devices** (`nd_devices_master_clear()`; PIO back end: `master_clear` in the interrupt). Every
    device's own `reset()` (NDDeviceCore's "master clear, power-on state"), which also drops its
-   interrupt. Nothing is re-created, so the corruption guard's pointers do not change.
-3. **The storage op on core 0.** A sector read or write that core 0 is doing (FatFs on the SD card)
-   cannot be called back: it is reading or writing the device's block buffer. It is abandoned
-   (`nd_core1_bridge_storage_abandon()`): its reply is thrown away when it comes, and until then no
-   new storage op starts and **no DMA word moves**. A new command after the clear would otherwise
-   DMA into the very buffer the abandoned read is still filling, and the next disk write would carry
-   the old sector. The wait is one SD access, a few ms; IOX is answered all the time.
+   interrupt. It may come at any point of a command: the registers go back at once, and the command that
+   was running is marked as called off.
+3. **What the called-off command had queued** ends by itself. Its DMA request moves no more words
+   (`nd_dma_submit_guarded()`), and a sector access core 0 is doing cannot be called back, so it runs to
+   its end into the controller's own buffer; its end starts nothing more. A new command to that controller
+   waits for it inside the controller, which shows busy: one SD access, a few ms. The other controllers and
+   every register access go on. The character queues are emptied by the bus task
+   (`nd_devices_after_clear()`).
 4. **Core 0 is told.** The bus loop counts the clear (`nd_mcl_post()`); the core-0 service task prints
    `[BUS] master clear (BMCL) #n` on the console and calls every registered listener
    (`nd_mcl_listen()`). The ESP32 link registers one when it exists and sends
@@ -361,12 +369,11 @@ uncommitted work in it); not run on hardware.
    passes; none prints the driver's counters yet, and the first step needs one.
 2. **The time an interrupt takes on the board is not measured**: from BIOXE~ falling to the end of the
    C step. It must stay under 2.3 µs; the simulation assumes 0.5 µs.
-   The longest piece of device work comes on top for a read or an IDENT. Measured on the first rev1
-   board, 2026-12-29 (console `buspass`, line LONGEST WORK): at most 3.7 µs in ordinary use, 4.8 µs for
-   a seek that is the first command after another disc image was attached. A read or write of a disc is
-   started in steps for this reason (NDDeviceCore, `nd_smd.c`); seeks are not, because ND's test
-   program looks at the drive's status straight after them. Simulated with 5 µs of work: a status read
-   is answered after at most 6.5 µs.
+   The device's own part of a register access is measured on the first rev1 board, 2026-12-29 (console
+   `buspass`, line LONGEST REGISTER ACCESS): at most 2.0 µs for the floppy and 2.8 µs for the SMD, in the
+   build without real bus pins. **That alone is more than the 0.5 µs assumed**, so an access to such a
+   register takes longer than the figures above; how much of it is the first run from flash is not
+   measured.
 3. **BMEM~ to INGRANT~: at least 40–50 ns needed, real value not known.** The chain is blocked about
    40 ns after the last look at BMEM~. If the machine's grant reaches our slot sooner than that after
    BMEM~ falls, a grant for a card behind LOKI can be cut short at the moment LOKI blocks. It cannot

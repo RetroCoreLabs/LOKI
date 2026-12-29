@@ -391,6 +391,17 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
   controller; the ESP grants as its TCP queue has room. No frame is sent without credit.
 - **Configuration**: route, port and host per channel are ESP settings, set on the ESP's console or
   from LOKI's USB console through `HDLC_CONFIG`. One channel per emulated HDLC controller.
+- **The RP2350 end** (host-tested against the real route: `host_link_hdlc`; not run on a board):
+  `src/link/ndm_link_hdlc.c` turns the messages into whole frames, `src/bus/nd_hdlc_backend.c`
+  holds two frames each way per controller between core 0 and core 1. Credit is the free places
+  there. The controller empties them only while the ND has its receiver running, so a stopped ND
+  holds the TCP sender back and nothing is lost. While the line is down, what the controller sent
+  before it saw that is dropped. A frame over 1022 bytes is more than the controller takes: dropped
+  and counted. `link` shows each controller's state and counters.
+- **Channel** n is the n-th `device hdlc` of LOKI's configuration, counted from 0. The firmware has
+  room for two; the ESP has routes 0 to 3.
+- The controller waits 500 rounds of the device loop before it looks at the next received frame, as
+  nd100x does. What that means in frames per second on the board is not measured.
 - Master clear resets the emulated controller; LAPB (in SINTRAN and at the far end) re-establishes
   the link by itself. The TCP connection stays.
 
@@ -444,7 +455,7 @@ the release list and the download over HTTPS.
 
 - Home: **inside the LOKI repository** (decided). libxmsg is a submodule at `lib/libxmsg`; the ESP
   uses only libhdlc's RFC 1662 coder and libxmsg's user store and login dialogue from it, no XMSG.
-- Portable parts already written and tested on the PC (plain C11, no ESP-IDF):
+- Portable parts written and tested on the PC (plain C11, no ESP-IDF):
 
   | File | What it does | Host test |
   |---|---|---|
@@ -473,8 +484,7 @@ the release list and the download over HTTPS.
   - **Nothing of it has run on a board yet.** NOT VERIFIED: the SPI slave timing against the
     RP2350, Wi-Fi, the socket write behaviour when a client stalls, the login time on the S3.
   - Not done yet: `HDLC_CONFIG` from LOKI's console (routes are set on the ESP's console only), SSH,
-    the one-TCP-port-per-line option, the RP2350 side of the HDLC messages (NDDeviceCore has no
-    HDLC controller yet).
+    the one-TCP-port-per-line option.
 - **S3 board settings used for the size builds below** (XMSGGW was built only as a size reference;
   the LOKI firmware does not use its code) (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
 
@@ -533,7 +543,6 @@ the release list and the download over HTTPS.
 - Highest reliable SPI clock on the real board.
 - The RetroCore ND-100 emulator's TCP framing: confirm it is exactly HDLCGW's (flags, escape, FCS).
 - Whether the ESP should only connect out when the ND side has enabled the emulated controller.
-- Mapping of terminal lines and HDLC channels to the emulated controllers in the device layer.
 - CRC in hardware (RP2350 DMA sniffer, `esp_rom_crc32_le`) once both ends work in software.
 - Whether the RP2350 should reset a silent ESP automatically, and after how long.
 - During `link update` the RP2350 counted 9 handshake timeouts (no frame lost or damaged). Cause not

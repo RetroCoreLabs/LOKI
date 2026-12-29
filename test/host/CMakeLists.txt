@@ -167,6 +167,18 @@ ndm_host_test(host_hdlc_route test_hdlc_route.c
 target_include_directories(host_hdlc_route PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
+# 2c4b. The RP2350 end of the same messages (ndm_link_hdlc) with the frame rings
+#       to the controllers (nd_hdlc_backend), against the ESP32's real route.
+ndm_host_test(host_link_hdlc test_link_hdlc.c
+    ${SRC_BUS}/nd_hdlc_backend.c
+    ${REPO_ROOT}/src/link/ndm_link_hdlc.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_link_hdlc PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
 # 2c5. Terminal server of the ESP32 (login, menu, CONNECT, Ctrl-], flow control
 #      both ways) against the real RP2350 port side over the real frame layer.
 set(LIBXMSG_AUTH ${REPO_ROOT}/lib/libxmsg/src/libxmsg/auth)
@@ -318,6 +330,7 @@ add_executable(host_dispatch_fat
     ${SRC_BUS}/nd_master_clear.c
     ${SRC_BUS}/nd_terminal_backend.c
     ${SRC_BUS}/nd_ndmem.c
+    ${SRC_BUS}/nd_hdlc_backend.c
     host_stubs.c
     host_storage_stub.c
 )
@@ -412,6 +425,7 @@ if(NDM_PIOASM)
         ${SRC_BUS}/nd_master_clear.c
         ${SRC_BUS}/nd_terminal_backend.c
         ${SRC_BUS}/nd_ndmem.c
+        ${SRC_BUS}/nd_hdlc_backend.c
         host_stubs.c
         host_storage_stub.c
         ${NDM_PIO_GEN}/nd_bus_engine.pio.h)
@@ -425,6 +439,7 @@ if(NDM_PIOASM)
         NDM_ENABLE_DEBUG=0
         NDM_DMA_VIA_PINS=1
         NDM_BUS_PIO=1
+        NDM_ENABLE_MEMCARD=1
     )
 else()
     message(FATAL_ERROR "pioasm not found: host_pio_bus and host_pio_devices (the tests that run the "

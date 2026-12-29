@@ -51,6 +51,7 @@ typedef enum
     NDM_KIND_FLOPPY,
     NDM_KIND_SMD,
     NDM_KIND_WINCHESTER,
+    NDM_KIND_HDLC,
     NDM_KIND_COUNT
 } ndm_kind;
 
@@ -92,7 +93,9 @@ typedef struct ndm_config
 /** Name as written in the text ("terminal", "floppy", ...), or NULL. */
 const char *ndm_kind_name(ndm_kind k);
 
-/** Highest thumbwheel the device core accepts for this kind. */
+/** Lowest and highest thumbwheel the device core accepts for this kind.
+ *  (The HDLC card counts from 1.) */
+uint8_t ndm_kind_min_tw(ndm_kind k);
 uint8_t ndm_kind_max_tw(ndm_kind k);
 
 /** Disc units per controller (0 = not a disc). */

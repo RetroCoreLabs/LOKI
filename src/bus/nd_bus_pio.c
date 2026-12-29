@@ -156,10 +156,6 @@ static struct
     bool     edge_iox;          /* BIOXE~ fell: a cycle C has not looked at    */
     bool     edge_ident;        /* BINIDENT~ fell                              */
 
-    /* the devices belong to the bus task just now (nd_bus_pio_work_begin) */
-    volatile bool work;
-    bool     dev_wait;          /* a cycle waits for the end of that work      */
-
     /* interrupt lines */
     uint8_t  int_want;          /* what the devices want                       */
     uint8_t  int_bus;           /* what is in U16 = on the bus                 */
@@ -211,17 +207,6 @@ static void unlock(uint32_t was)
 {
     if (g.ll->unlock != NULL)
         g.ll->unlock(g.ll->ctx, was);
-}
-
-/* May no device be asked now? While the bus task works on them their registers
- * may be half changed; after a master clear they are still to be cleared. The
- * cycle then waits, and nd_bus_pio_work_end() goes on with it. */
-static bool devices_taken(void)
-{
-    if (!g.work && !g.mcl_taken)
-        return false;
-    g.dev_wait = true;
-    return true;
 }
 
 /* One command for ndb_dbus: the word first, then the token for ndb_cgate. */
@@ -333,7 +318,6 @@ static void engine_reset(void)
     g.cmd_busy   = false;
     g.got_addr   = g.got_data = false;
     g.edge_iox   = g.edge_ident = false;
-    g.dev_wait   = false;
     g.dma_queued = false;
     g.int_bus    = 0u;
     mask_write(0u);
@@ -365,6 +349,8 @@ static void master_clear(void)
     g.int_want        = 0u;
     g.mcl_taken       = true;
     g.stats.master_clears++;
+    if (g.dev != NULL && g.dev->master_clear != NULL)
+        g.dev->master_clear(g.dev->ctx);
 }
 
 /* Look at BMCL~: the level now, and the pad's edge latch for a pulse that
@@ -442,9 +428,7 @@ static bool pio_dma_start(void *ctx, uint32_t address, bool is_write, uint16_t w
 
     (void)ctx;
     was = lock();
-    /* After a master clear the device that asks is itself about to be cleared:
-     * its word must not reach the bus. */
-    if (g.dma_busy || g.mcl_taken)
+    if (g.dma_busy)
     {
         unlock(was);
         return false;
@@ -494,7 +478,9 @@ static const nd_bus_hal g_dma_hal = {
     .dma_start = pio_dma_start,
     .dma_poll  = pio_dma_poll,
     .dma_busy  = pio_dma_busy,
-    .ticks     = pio_dma_ticks
+    .ticks     = pio_dma_ticks,
+    .lock      = nd_bus_pio_dev_lock,
+    .unlock    = nd_bus_pio_dev_unlock
 };
 
 const nd_bus_hal *nd_bus_pio_dma_hal(void)
@@ -641,6 +627,14 @@ static void gate_levels(nd_ident_gate_in *in, uint32_t raw)
     in->bd_out_n         = raw;
     in->want_mask        = g.int_want;
     in->chain_is_blocked = g.chain_blocked;
+}
+
+/* The lines as the devices want them now. Asked wherever a register access may
+ * have changed it, and in every poll for what the disc side raised. */
+static void int_wishes(void)
+{
+    if (g.dev != NULL && g.dev->int_bits != NULL)
+        g.int_want = nd_intmap_sum(g.dev->int_bits(g.dev->ctx));
 }
 
 /* The slave machine with every line released: whatever cycle it was in is
@@ -799,16 +793,12 @@ static void slave_step(bool bioxe, bool binident)
         }
         else if (g.slave.phase == ND_BUS_SLAVE_READ)
         {
-            if (devices_taken())
-            {
-                g.got_addr = true;                      /* the same step again, later */
-                break;
-            }
             slave_levels(&in, raw);
             in.bioxe_n = false;                         /* the data phase: BINPUT~ */
             nd_bus_slave_step(&g.slave, &in, &out);
             in.binack_n = false;                        /* the device is read      */
             nd_bus_slave_step(&g.slave, &in, &out);
+            int_wishes();                               /* reading may drop an interrupt */
             queue_answer(out.bd_in_n & 0xFFFFFFu);
             run_script(k_script_read, sizeof k_script_read / sizeof k_script_read[0]);
             g.stats.iox_answered++;
@@ -832,19 +822,11 @@ static void slave_step(bool bioxe, bool binident)
             iox_leave();
             break;
         }
-        /* The device layer only takes the word (write_take in nd_devices.c), so
-         * a write need not wait for the devices - except when its queue is
-         * full, or when a master clear would throw the word away. */
-        if (g.mcl_taken || (g.dev->write_room != NULL && !g.dev->write_room(g.dev->ctx)))
-        {
-            g.dev_wait = true;
-            g.got_data = true;                          /* the same step again, later */
-            break;
-        }
         raw = RX_BD16(g.rx_word) | 0xFF0000u;
         slave_levels(&in, raw);
         in.bioxe_n = false;                             /* the device is written */
         nd_bus_slave_step(&g.slave, &in, &out);
+        int_wishes();
         run_script(k_script_write, sizeof k_script_write / sizeof k_script_write[0]);
         g.stats.iox_answered++;
         g.sl = SL_IOX_ANSWER;
@@ -869,11 +851,6 @@ static void slave_step(bool bioxe, bool binident)
             g.stats.stale_cycles++;
             g.edge_ident = true;                        /* if BINIDENT~ is low, once more */
             g.sl = SL_IDLE;
-            break;
-        }
-        if (devices_taken())
-        {
-            g.got_addr = true;                          /* the same step again, later */
             break;
         }
         raw = RX_BD16(g.rx_word) | 0xFF0000u;
@@ -1018,28 +995,36 @@ void nd_bus_pio_event(void)
     }
     take_results();
     dma_service();
-    slave_look();
+    slave_look();                       /* the CPU first: a cycle to us, our interrupt lines */
+
+    /* Our DMA word is done: take it and start the next, whatever the disc side
+     * is doing. After the look above, so an interrupt line that has to change
+     * gets its turn between two words (mask_service). */
+    if (g.dma_busy && g.dma_acked && g.dev->dma_word != NULL)
+        g.dev->dma_word(g.dev->ctx);
 }
 
 /* ---- the bus task's side ----------------------------------------------------------- */
 
-void nd_bus_pio_work_begin(void)
-{
-    g.work = true;                      /* one store: the interrupt sees it or not */
-}
-
-void nd_bus_pio_work_end(void)
+void nd_bus_pio_stop(void)
 {
     const uint32_t was = lock();
 
-    g.work = false;
-    if (g.dev_wait)
-    {
-        g.dev_wait = false;
-        if (g.dev != NULL && !g.mcl_held)
-            slave_look();
-    }
+    g.dev = NULL;                       /* nd_bus_pio_event() then does nothing */
     unlock(was);
+}
+
+uint32_t nd_bus_pio_dev_lock(void *ctx)
+{
+    (void)ctx;
+    return (g.ll != NULL) ? lock() : 0u;
+}
+
+void nd_bus_pio_dev_unlock(void *ctx, uint32_t was)
+{
+    (void)ctx;
+    if (g.ll != NULL)
+        unlock(was);
 }
 
 /* What no interrupt tells: something that did NOT happen in time, a new wish
@@ -1064,6 +1049,7 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
         unlock(was);
         return;
     }
+    int_wishes();
     cmd_watch();
     dma_watch();
     if (g.dma_busy && !g.dma_queued)

@@ -28,6 +28,7 @@
 #include "nd_floppy_dma.h"
 #include "nd_smd.h"
 #include "nd_winchester.h"
+#include "nd_hdlc.h"
 
 /* Try the real core: does init accept this thumbwheel, and at which base? */
 static int no_byte(void *ctx) { (void)ctx; return -1; }
@@ -36,6 +37,7 @@ static bool core_init(ndm_kind k, uint8_t tw, uint16_t *base)
 {
     static nd_terminal t;  static nd_lineprinter lp;  static nd_tape400 tp;
     static nd_floppy_dma f; static nd_smd s;          static nd_winchester w;
+    static nd_hdlc h;
     /* Dummy objects: the cores only refuse NULL pointers; nothing is run. */
     static nd_bus_hal hal; static nd_char_queue cq; static nd_storage st;
     static nd_dma_engine dma; static nd_storage_queue sq;
@@ -52,6 +54,7 @@ static bool core_init(ndm_kind k, uint8_t tw, uint16_t *base)
     case NDM_KIND_FLOPPY:      ok = nd_floppy_dma_init(&f, tw, &hal, NULL, &dma, &sq); d = &f.base; break;
     case NDM_KIND_SMD:         ok = nd_smd_init(&s, tw, &hal, NULL, &dma, &sq);    d = &s.base;  break;
     case NDM_KIND_WINCHESTER:  ok = nd_winchester_init(&w, tw, &hal, NULL, &dma, &sq); d = &w.base; break;
+    case NDM_KIND_HDLC:        ok = nd_hdlc_init(&h, tw, &hal, NULL, &dma, NULL, NULL); d = &h.base; break;
     default: break;
     }
     if (ok && base != NULL)
@@ -91,7 +94,14 @@ int main(void)
     {
         uint8_t max = ndm_kind_max_tw((ndm_kind)k), tw;
         uint16_t base = 0u;
-        for (tw = 0u; tw <= max; tw++)
+        for (tw = 0u; tw < ndm_kind_min_tw((ndm_kind)k); tw++)
+        {
+            CHECK(!core_init((ndm_kind)k, tw, NULL), "core refuses those below the lowest");
+            ndm_config_defaults(&c);
+            CHECK(ndm_config_add_device(&c, (ndm_kind)k, tw) != NULL, "and so does the configuration");
+            CHECK_EQ(ndm_kind_iox((ndm_kind)k, tw), 0u, "no address");
+        }
+        for (; tw <= max; tw++)
         {
             CHECK(core_init((ndm_kind)k, tw, &base), "core accepts every thumbwheel up to the limit");
             if (ndm_kind_iox((ndm_kind)k, tw) != 0u)

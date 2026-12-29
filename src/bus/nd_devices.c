@@ -19,7 +19,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hardware/sync.h"      /* __dmb - the write queue */
 #include "pico/time.h"          /* time_us_64 - the hal tick counter */
 
 #include "nd_device.h"
@@ -40,6 +39,8 @@
 #include "nd_storage.h"
 #include "nd_floppy_dma.h"
 #include "nd_smd.h"
+#include "nd_hdlc.h"
+#include "nd_hdlc_backend.h"     /* its frames, to and from the ESP32 link on core 0 */
 #include "nd_ndmem.h"
 #include "ndm_media.h"
 #if NDM_DMA_VIA_PINS
@@ -68,11 +69,13 @@
 #define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
 #define SMD_DEVCLASS     NDM_DEV_SMD
 #define TERM_DEVCLASS    NDM_DEV_TERMINAL
+#define HDLC_DEVCLASS    NDM_DEV_HDLC
 #else
 #define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
 #define FLOPPY_DEVCLASS  1u
 #define SMD_DEVCLASS     2u
 #define TERM_DEVCLASS    4u
+#define HDLC_DEVCLASS    7u
 #define MEMCARD_DEVCLASS 0u
 #endif
 
@@ -85,9 +88,11 @@
  * one is told so at boot (nd_devices_can_build) and that one is left out. */
 #define NDM_FLOPPY_MAX 2
 #define NDM_SMD_MAX    1
+#define NDM_HDLC_MAX   2         /* a machine has 0 to 2 (Ronny); NDM_HDLC_CHANNELS */
 
-/* Terminals + line printer + floppy controllers + SMD controllers + memory card. */
-#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + 1)
+/* Terminals + line printer + floppy controllers + SMD controllers + HDLC
+ * controllers + memory card. */
+#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + NDM_HDLC_MAX + 1)
 
 /* One registered device + how to tag its events. */
 typedef struct
@@ -104,8 +109,8 @@ static int       g_dev_count = 0;
  * Read via nd_devices_tick_stage() when the heartbeat freezes. Encoded:
  *   1000+i = ticking device i's vtable       1100 = paper char queue tick
  *   1200   = terminal char queue tick        1300 = DMA drain loop
- *   1400   = storage queue tick              1500 = a taken bus write
- *   1999   = tick returning              ND_DEV_STAGE_WRITE + register = that write */
+ *   1400   = storage queue tick              1500 = HDLC frames
+ *   1999   = tick returning */
 static volatile uint32_t g_dev_stage = 0;
 #define DEV_STAGE(n) (g_dev_stage = (uint32_t)(n))
 
@@ -225,6 +230,11 @@ static uint64_t hal_ticks(void *ctx)
  * DMA on this HAL; .trace NULL: tracing off). Designated so a new nd_bus_hal
  * field never silently leaves a positional slot uninitialised. */
 static const nd_bus_hal g_hal = {
+#if NDM_BUS_PIO
+    /* The bus side is an interrupt there and comes in the middle of a tick(). */
+    .lock   = nd_bus_pio_dev_lock,
+    .unlock = nd_bus_pio_dev_unlock,
+#endif
     .ticks = hal_ticks
 };
 
@@ -278,6 +288,22 @@ static nd_storage_queue g_smd_q[NDM_SMD_MAX];
 static nd_smd           g_smd[NDM_SMD_MAX];
 static int              g_smd_n;
 
+/* HDLC: channel n is the n-th one configured. Its receive and transmit lists
+ * and frames move over the one DMA engine like the discs' blocks. */
+_Static_assert(NDM_HDLC_MAX == NDM_HDLC_CHANNELS, "a frame ring for each HDLC controller");
+static nd_hdlc          g_hdlc[NDM_HDLC_MAX];
+static int              g_hdlc_n;
+
+const struct nd_hdlc *nd_devices_hdlc(uint8_t ch)
+{
+    return ((int)ch < g_hdlc_n) ? &g_hdlc[ch] : NULL;
+}
+#else
+const struct nd_hdlc *nd_devices_hdlc(uint8_t ch)
+{
+    (void)ch;
+    return NULL;
+}
 #endif /* NDM_ENABLE_FAT */
 
 /* ====================================================================== *
@@ -290,6 +316,28 @@ nd_memcard *nd_devices_memcard(void)
 {
     return &g_memcard;
 }
+
+#if NDM_ENABLE_FAT
+/* The card seen by the DMA engine: words of a transfer that lie in LOKI's own
+ * memory are read and written here and never go on the ND bus. A card cannot
+ * answer itself there: it is the bus master of that cycle. */
+static bool own_claims(void *ctx, uint32_t address)
+{
+    return nd_memcard_claims_mem((const nd_memcard *)ctx, address);
+}
+
+static uint16_t own_read(void *ctx, uint32_t address)
+{
+    return nd_memcard_mem_read((nd_memcard *)ctx, address).data;
+}
+
+static void own_write(void *ctx, uint32_t address, uint16_t data)
+{
+    nd_memcard_mem_write((nd_memcard *)ctx, address, data);
+}
+
+static const nd_dma_local g_own_memory = { own_claims, own_read, own_write, &g_memcard };
+#endif
 #else
 struct nd_memcard *nd_devices_memcard(void)
 {
@@ -418,7 +466,7 @@ static void add_dev(nd_device *dev, uint8_t type, uint8_t unit)
 const char *nd_devices_can_build(const ndm_config *c)
 {
     static char msg[160];
-    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u;
+    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u, hdlcs = 0u;
 
     msg[0] = '\0';
     for (i = 0u; i < c->dev_count; i++)
@@ -429,6 +477,7 @@ const char *nd_devices_can_build(const ndm_config *c)
         case NDM_KIND_LINEPRINTER: lps++;      break;
         case NDM_KIND_FLOPPY:      floppies++; break;
         case NDM_KIND_SMD:         smds++;     break;
+        case NDM_KIND_HDLC:        hdlcs++;    break;
         case NDM_KIND_TAPE400:
             snprintf(msg, sizeof(msg), "no tape reader in this firmware (left out)");
             break;
@@ -445,10 +494,12 @@ const char *nd_devices_can_build(const ndm_config *c)
     if (lps > 1u)
         snprintf(msg, sizeof(msg), "one line printer only (the second is left out)");
 #if NDM_ENABLE_FAT
-    if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX)
-        snprintf(msg, sizeof(msg), "room for %u floppy and %u SMD controllers "
-                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX);
+    if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX || hdlcs > NDM_HDLC_MAX)
+        snprintf(msg, sizeof(msg), "room for %u floppy, %u SMD and %u HDLC controllers "
+                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_HDLC_MAX);
 #else
+    if (hdlcs > 0u)
+        snprintf(msg, sizeof(msg), "no HDLC controllers in this firmware (no SD card support)");
     if (floppies + smds > 0u)
         snprintf(msg, sizeof(msg), "no disc controllers in this firmware (no SD card support)");
 #endif
@@ -476,6 +527,8 @@ void nd_devices_init(void)
 #if NDM_ENABLE_FAT
     g_floppy_n = 0;
     g_smd_n    = 0;
+    g_hdlc_n   = 0;
+    nd_hdlc_backend_init();
 #endif
 #if NDM_ENABLE_MEMCARD
     g_memcard_used = false;
@@ -583,6 +636,18 @@ void nd_devices_init(void)
             }
             break;
         }
+
+        case NDM_KIND_HDLC:
+            if (g_hdlc_n >= NDM_HDLC_MAX)
+                break;
+            if (nd_hdlc_init(&g_hdlc[g_hdlc_n], tw, &g_hal, NULL, &g_dma_engine,
+                             nd_hdlc_backend_send, nd_hdlc_backend_ctx((uint8_t)g_hdlc_n)))
+            {
+                add_dev(nd_hdlc_device(&g_hdlc[g_hdlc_n]), HDLC_DEVCLASS, tw);
+                nd_hdlc_backend_use((uint8_t)g_hdlc_n);
+                g_hdlc_n++;
+            }
+            break;
 #endif
 
         default:
@@ -604,6 +669,9 @@ void nd_devices_init(void)
                         (uint16_t)(cfg->mem_size / ND_MEMCARD_UNIT_WORDS));
         add_dev(&g_memcard.base, MEMCARD_DEVCLASS, 0u);
         g_memcard_used = true;
+#if NDM_ENABLE_FAT
+        nd_dma_engine_set_local(&g_dma_engine, &g_own_memory);
+#endif
     }
 #endif
 
@@ -651,83 +719,19 @@ void *nd_devices_watch_vt_addr(void)  { return (void *)&g_devs[0].dev->vt; }
 void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
 #endif
 
-/* A WRITE IS TAKEN FIRST AND CARRIED OUT AFTER (Ronny, 2026-12-28). The ND-100
- * waits at most 8 us for the answer to a bus cycle. For a write the answer only
- * says that the word is taken, and what it starts may take long: up to 5 us for
- * the write that starts an SMD command. So the bus side leaves the word here and
- * answers; a later nd_devices_tick_step() - the same pass of the bus loop -
- * hands it to the device.
+/* BUS SIDE AND DISC SIDE (Ronny, 2026-12-29: "we cannot hang a register read or
+ * write or interrupt because a disk io is going on").
  *
- * NOTHING MAY OVERTAKE IT: a read, an IDENT, the interrupt state and the next
- * write carry out the waiting write before anything else. A program that starts
- * a command and then reads the status must see the command started.
+ * Bus side: claims, read, write, ident, int_bits, dma_word and master_clear
+ * below. With the PIO engine they run in its interrupt, at any point of what the
+ * bus task is doing, and wait for nothing. A register write is carried out in it:
+ * the cores only note what a command asks for (nd_bus_hal.h, lock).
  *
- * Several places, because with the PIO engine the word comes in an interrupt
- * (nds_write) while the bus task may still be busy with the one before. The
- * interrupt only adds, the task takes out; the interrupt takes out too, but
- * only when the task is not at work on the devices (nd_bus_pio_work_begin).
+ * Disc side: nd_devices_tick_step(), in the bus task. Only this side touches the
+ * storage and character queues and submits DMA.
  *
- * Core 1 only, like everything here that a bus cycle reaches. */
-#define WRITE_PLACES 8u             /* a power of two */
-
-static struct
-{
-    struct
-    {
-        nd_device *dev;
-        uint32_t   address;
-        uint16_t   data;
-    } w[WRITE_PLACES];
-    volatile uint32_t in, out;      /* free-running; in == out: nothing waits */
-} g_writes;
-
-/* Carry out the oldest waiting write. @return true if there was one. */
-static bool write_finish(void)
-{
-    const uint32_t out = g_writes.out;
-    const unsigned n   = out % WRITE_PLACES;
-    nd_device *d;
-    uint32_t   address;
-    uint16_t   data;
-
-    if (out == g_writes.in)
-        return false;
-    __dmb();
-    d       = g_writes.w[n].dev;
-    address = g_writes.w[n].address;
-    data    = g_writes.w[n].data;
-    __dmb();
-    g_writes.out = out + 1u;        /* the place is free before the long work */
-    DEV_STAGE(ND_DEV_STAGE_WRITE + address);
-    d->vt->write(d, address, data);
-    return true;
-}
-
-/* All of them, in the order they came. */
-static void writes_finish(void)
-{
-    while (write_finish())
-        ;
-}
-
-static bool write_room(void)
-{
-    return g_writes.in - g_writes.out < WRITE_PLACES;
-}
-
-static void write_take(nd_device *d, uint32_t address, uint16_t data)
-{
-    unsigned n;
-
-    if (!write_room())              /* not from the interrupt: it asks first */
-        writes_finish();
-    n = g_writes.in % WRITE_PLACES;
-    g_writes.w[n].dev     = d;
-    g_writes.w[n].address = address;
-    g_writes.w[n].data    = data;
-    __dmb();                        /* the word before the count */
-    g_writes.in = g_writes.in + 1u;
-}
+ * Between 2026-12-28 and 29 a write waited in a queue here for the bus task, and
+ * a read waited for the task's piece of work to end. */
 
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
 {
@@ -736,7 +740,6 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
     memset(r, 0, sizeof *r);
     if (c == NULL)
         return;
-    writes_finish();
 
     for (i = 0; i < g_dev_count; i++)
     {
@@ -758,7 +761,7 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
         case BUS_IOX_WRITE:
             if (nd_device_claims(d, c->address))
             {
-                write_take(d, c->address, c->wdata);
+                d->vt->write(d, c->address, c->wdata);
                 r->dev_type = g_devs[i].dev_type;
                 r->dev_unit = g_devs[i].unit;
                 return;
@@ -813,7 +816,6 @@ static uint16_t nds_read(void *ctx, uint32_t address)
 {
     int i;
     (void)ctx;
-    writes_finish();
     for (i = 0; i < g_dev_count; i++)
         if (nd_device_claims(g_devs[i].dev, address))
             return g_devs[i].dev->vt->read(g_devs[i].dev, address);
@@ -827,7 +829,7 @@ static void nds_write(void *ctx, uint32_t address, uint16_t data)
     for (i = 0; i < g_dev_count; i++)
         if (nd_device_claims(g_devs[i].dev, address))
         {
-            write_take(g_devs[i].dev, address, data);
+            g_devs[i].dev->vt->write(g_devs[i].dev, address, data);
             return;
         }
 }
@@ -836,7 +838,6 @@ static uint16_t nds_ident(void *ctx, uint16_t level)
 {
     int i;
     (void)ctx;
-    writes_finish();
     for (i = 0; i < g_dev_count; i++)   /* first (nearest) answerer wins */
     {
         uint16_t code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
@@ -855,14 +856,28 @@ static uint16_t nds_int_bits(void *ctx)
     return nd_devices_int_bits();
 }
 
-static bool nds_write_room(void *ctx)
+static void nds_dma_word(void *ctx)
 {
     (void)ctx;
-    return write_room();
+#if NDM_ENABLE_FAT
+    (void)nd_dma_engine_word(&g_dma_engine);
+#endif
+}
+
+/* Every device to its power-on state. A disc command under way ends by itself on
+ * the disc side, moves no more words and shows nowhere (the cores' reset). */
+static void nds_master_clear(void *ctx)
+{
+    int i;
+
+    (void)ctx;
+    for (i = 0; i < g_dev_count; i++)
+        g_devs[i].dev->vt->reset(g_devs[i].dev);
 }
 
 static const nd_bus_slave_dev g_slave_dev = {
-    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits, nds_write_room
+    nds_claims, nds_read, nds_write, nds_ident, NULL, nds_int_bits, nds_dma_word,
+    nds_master_clear
 };
 
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void)
@@ -878,7 +893,8 @@ enum
     STEP_FLOPPY = STEP_TERM + NDM_TERM_LINES,
                                                 /* one controller's storage     */
     STEP_SMD = STEP_FLOPPY + NDM_FLOPPY_MAX,
-    STEP_COUNT = STEP_SMD + NDM_SMD_MAX
+    STEP_HDLC = STEP_SMD + NDM_SMD_MAX,         /* one channel's frames, carrier */
+    STEP_COUNT = STEP_HDLC + NDM_HDLC_MAX
 };
 
 #if NDM_ENABLE_FAT
@@ -888,10 +904,9 @@ static bool dma_step(void)
 {
     if (nd_dma_engine_idle(&g_dma_engine))
         return false;
-    /* After a master clear core 0 may still be working on an abandoned
-     * storage op, in or out of a device's block buffer. No DMA word moves
-     * until it has let go: a new command's DMA would fill that same buffer
-     * (nd_devices_master_clear). Usually one SD access, a few ms. */
+    /* Only an abandoned storage op (nd_core1_bridge_storage_abandon) holds the
+     * DMA back. A master clear abandons none any more: each core waits for its
+     * own op, so its buffer is not used twice. */
     if (!nd_core1_bridge_storage_settled())
         return false;
     DEV_STAGE(1300);
@@ -906,6 +921,14 @@ static bool dma_step(void)
 }
 #endif
 
+/* Core 0 has finished an SD access (set in the interrupt it rings on core 1). */
+static volatile bool g_storage_ready;
+
+void nd_devices_storage_ready(void)
+{
+    g_storage_ready = true;
+}
+
 /* ONE piece of the round, so that the bus loop looks at the bus after every
  * piece. The ND-100 waits 8 us for an answer, and that takes two or three looks:
  * with the whole round between two looks (13 us measured on the rev1 board,
@@ -914,12 +937,20 @@ bool nd_devices_tick_step(void)
 {
     int i;
 
-    /* A write the bus side has taken: that is the piece of this pass. */
-    DEV_STAGE(1500);
-    if (write_finish())
-        return false;
-
 #if NDM_ENABLE_FAT
+    /* Core 0 has answered: the command goes on now, not when the round comes to
+     * its queue. */
+    if (g_storage_ready)
+    {
+        g_storage_ready = false;        /* before the look: a later answer rings again */
+        DEV_STAGE(1400);
+        for (i = 0; i < g_floppy_n; i++)
+            nd_storage_queue_tick(&g_floppy_q[i]);
+        for (i = 0; i < g_smd_n; i++)
+            nd_storage_queue_tick(&g_smd_q[i]);
+        return false;
+    }
+
     /* Every pass, not once a round: a word a round would be slow. */
     if (dma_step())
         return false;
@@ -953,8 +984,15 @@ bool nd_devices_tick_step(void)
             nd_char_queue_tick(&g_term_q[i - STEP_TERM]);
     }
 #if NDM_ENABLE_FAT
+    else if (i >= STEP_HDLC)
+    {
+        DEV_STAGE(1500);
+        if (i - STEP_HDLC < g_hdlc_n)
+            nd_hdlc_backend_tick((uint8_t)(i - STEP_HDLC), &g_hdlc[i - STEP_HDLC]);
+    }
     /* STORAGE is ASYNC across cores (the bridge marshals to core 0), so it does
-     * NOT complete same-tick - advance it ONE step a round. The floppy phase
+     * NOT complete same-tick - advance it ONE step a round (an answer from core 0
+     * is taken at once, above). The floppy phase
      * machine (FETCH_CB -> STORAGE_READ -> DMA_TO_MEM -> WRITEBACK) chains via
      * completion callbacks. Held like the DMA after a master clear. */
     else if (nd_core1_bridge_storage_settled())
@@ -985,43 +1023,30 @@ void nd_devices_tick(void)
         ;
 }
 
-/* BMCL~: see nd_master_clear.h. The bus backend has already taken
- * everything of ours off the bus and dropped its DMA word; this does the
- * rest, in this order:
- *   1. drop every queued request (DMA, storage, characters) without its
- *      completion callback - a late callback into a reset device would
- *      restart the command that was just cleared;
- *   2. abandon the storage op core 0 may be working on (it cannot be
- *      called back); nd_devices_tick() holds DMA until it is done;
- *   3. every device's own master clear (vt->reset: power-on state, its
- *      interrupt released).
+/* BMCL~: see nd_master_clear.h. Two halves:
+ *   1. nds_master_clear(), bus side: every device's own master clear. With the
+ *      PIO engine that is in the interrupt, at any point of the disc side's work;
+ *      requests in the queues stay there and end by themselves, unseen, so no
+ *      buffer is ever free while core 0 or a DMA word still uses it.
+ *   2. nd_devices_after_clear(), disc side: characters nobody takes. A byte held
+ *      back for a network client that has not caught up can wait for ever.
  * Nothing is re-created and no pointer changes, so the corruption guard's
  * invariants (device and vtable pointers, the DMA engine's hal) still hold. */
-void nd_devices_master_clear(void)
+void nd_devices_after_clear(void)
 {
     int i;
 
-    g_writes.out = g_writes.in;     /* the devices they were for are cleared below */
-
-#if NDM_ENABLE_FAT
-    nd_mcl_abort_dma(&g_dma_engine);
-    for (i = 0; i < g_floppy_n; i++)
-        (void)nd_mcl_abort_storage(&g_floppy_q[i]);
-    for (i = 0; i < g_smd_n; i++)
-        (void)nd_mcl_abort_storage(&g_smd_q[i]);
-    nd_core1_bridge_storage_abandon();
-#endif
     nd_mcl_abort_char(&g_paper_q);
     for (i = 0; i < NDM_TERM_LINES; i++)
         if (g_term_tw[i] >= 0)
             nd_mcl_abort_char(&g_term_q[i]);
+}
 
-    for (i = 0; i < g_dev_count; i++)
-    {
-        nd_device *d = g_devs[i].dev;
-
-        d->vt->reset(d);
-    }
+/* Both halves, for a backend that polls. */
+void nd_devices_master_clear(void)
+{
+    nds_master_clear(NULL);
+    nd_devices_after_clear();
 }
 
 uint16_t nd_devices_int_bits(void)
@@ -1029,7 +1054,6 @@ uint16_t nd_devices_int_bits(void)
     uint16_t bits = 0;
     int i;
 
-    writes_finish();           /* it may raise or drop an interrupt */
     for (i = 0; i < g_dev_count; i++)
         bits |= g_devs[i].dev->interrupt_bits;
     return bits;

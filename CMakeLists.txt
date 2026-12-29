@@ -358,6 +358,7 @@ if(NDM_ENABLE_BUSSIM)
         src/bus/nd_core1_bridge.c        # Phase D: core-1<->core-0 storage+char bridge
         src/bus/nd_terminal_backend.c    # console-multiplexed terminal rx/tx bridge
         src/bus/nd_devices.c
+        src/bus/nd_hdlc_backend.c        # HDLC frames between core 1 and the link (host-tested)
         src/bus/nd_master_clear.c        # BMCL~: drop queued work, reset devices, tell core 0
         src/bus/nd_busloop.c
         src/bus/nd_intmap.c              # interrupt_bits -> logger sum/level (host-tested)
@@ -458,6 +459,7 @@ if(NDM_ENABLE_LINK)
     target_sources(ndmodule_core PRIVATE
         src/link/ndm_link_proto.c        # portable frames/messages/go-back-N (host-tested)
         src/link/ndm_link_char.c         # CHAR_* ports: terminals, printer, tape (host-tested)
+        src/link/ndm_link_hdlc.c         # HDLC_* messages: frames under credit (host-tested)
         src/link/ndm_char_ports.c        # the port table: terminal lines + LOKI console
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
         src/link/ndm_fw_update.c         # new firmware for the ESP32 (host-tested)

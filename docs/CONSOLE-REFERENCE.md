@@ -53,10 +53,10 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `build` | ✓ | build number, modules, compile time |
 | `task` | ✓ | list FreeRTOS tasks (core 0) |
 | `debug` | ✓ | enter bus debug mode (§6.5) |
-| `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. LONGEST WORK is the longest single piece of device work and where it was (a register write, or a stage number of `nd_devices.c`): a read from the ND-100 can have to wait for it, and the ND-100 waits 8 µs |
+| `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. LONGEST WORK is the longest single piece of disc work and where it was (a stage number of `nd_devices.c`); the bus does not wait for it. LONGEST REGISTER ACCESS (build without real bus pins) is a controller's own part of answering the ND-100, which waits 8 µs. SD READY INTERRUPTS counts the disc accesses core 0 has reported done since start |
 | `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
-| `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |
+| `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link and of each HDLC line, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |
 | `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget` | | the ESP32-S3's network: state, list of networks, join one (asks for the password without showing it; stored only once joined), forget it (built with `NDM_ENABLE_LINK`) |
 | `ping <address or name>` | | the ESP32-S3 pings it four times over the Wi-Fi; prints each answer time; ESC stops (built with `NDM_ENABLE_LINK`) |
 | `hwtest <test>` | ✓ | bench test of a new LOKI board: `pins`, `watch`, `bench`, `loop`, `ctl`, `all`, `bd`, `assert`, `int`, `daisy`, `esp` — bench only, see [BRINGUP-REV1.md](BRINGUP-REV1.md) (not built with a real-pins bus back end) |

@@ -62,6 +62,17 @@ static bridge_char g_char_out_buf[ND_BRIDGE_CHAR_DEPTH];
 static nd_spsc     g_char_out;
 static bool        g_inited = false;
 
+/* Who tells the other core (nd_core1_bridge_signals). NULL: nobody, each side
+ * finds the other's work at its next look. */
+static void (*g_wake_core0)(void) = NULL;
+static void (*g_ring_core1)(void) = NULL;
+
+void nd_core1_bridge_signals(void (*wake_core0)(void), void (*ring_core1)(void))
+{
+    g_wake_core0 = wake_core0;
+    g_ring_core1 = ring_core1;
+}
+
 #if NDM_ENABLE_FAT
 /* One request slot per media slot (= per disc controller), so a controller
  * with an op in flight never stops another from starting one. The request
@@ -159,6 +170,8 @@ static bool stor_start(void *ctx, nd_storage_request *req)
     s->pending = g_next_id;
     if (++g_next_id == 0u)
         g_next_id = 1u;
+    if (g_wake_core0 != NULL)
+        g_wake_core0();
     return true;
 }
 
@@ -377,6 +390,9 @@ void nd_core1_bridge_service(void)
                 g_slot[sm.ctrl].rsp_ok = ok ? 1u : 0u;
                 __dmb();
                 g_slot[sm.ctrl].rsp_id = sm.id;
+                __dmb();                /* the answer before the ring */
+                if (g_ring_core1 != NULL)
+                    g_ring_core1();
             }
         }
     }

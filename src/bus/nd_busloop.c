@@ -33,6 +33,8 @@
 
 #include "pico/stdlib.h"          /* tight_loop_contents() */
 #include "hardware/clocks.h"
+#include "hardware/irq.h"
+#include "hardware/timer.h"
 #include "hardware/structs/m33.h" /* this core's clock counter */
 
 #include "nd_bus_transport.h"
@@ -51,17 +53,17 @@
 #if NDM_BUS_PIO
 #define nd_real_bus_init()            nd_bus_pio_hw_init()
 #define nd_real_bus_start(dev)        nd_bus_pio_hw_start(dev)   /* interrupts on */
-#define nd_real_bus_work_begin()      nd_bus_pio_work_begin()
-#define nd_real_bus_work_end()        nd_bus_pio_work_end()
+#define nd_real_bus_stop()            nd_bus_pio_stop()
 #define nd_real_bus_poll(dev)         nd_bus_pio_poll(dev)
-#define nd_real_bus_set_int(lvl, on)  nd_bus_pio_set_int((lvl), (on))
+#define nd_real_bus_set_int(lvl, on)  ((void)(on))   /* it asks the devices itself */
+#define nd_real_bus_clear_devices()   nd_devices_after_clear()   /* the rest: its interrupt did */
 #define nd_real_bus_take_mcl()        nd_bus_pio_take_master_clear()
 #define nd_real_bus_mcl_held()        nd_bus_pio_master_clear_held()
 #elif NDM_ENABLE_BUSGPIO
 #define nd_real_bus_init()            nd_bus_gpio_init()
 #define nd_real_bus_start(dev)        ((void)0)      /* no interrupts: it polls */
-#define nd_real_bus_work_begin()      ((void)0)
-#define nd_real_bus_work_end()        ((void)0)
+#define nd_real_bus_stop()            ((void)0)
+#define nd_real_bus_clear_devices()   nd_devices_master_clear()
 #define nd_real_bus_poll(dev)         nd_bus_gpio_poll(dev)
 #define nd_real_bus_set_int(lvl, on)  nd_bus_gpio_set_int((lvl), (on))
 #define nd_real_bus_take_mcl()        nd_bus_gpio_take_master_clear()
@@ -70,6 +72,9 @@
 #include "nd_devices.h"
 #include "nd_intmap.h"             /* interrupt_bits -> logger sum/level (host-tested) */
 #include "nd_core1_bridge.h"
+#if NDM_ENABLE_FAT
+#include "nd_hdlc_backend.h"       /* HDLC frames for the ESP32 link (core 0) */
+#endif
 #include "nd_terminal_backend.h"   /* drain terminal TX -> console (core 0) */
 #include "nd_watchpoint.h"         /* task #4: arm this core's DWT watchpoint */
 #include "nd_master_clear.h"       /* BMCL~: devices reset, event to core 0 */
@@ -205,11 +210,19 @@ static volatile uint32_t g_pass_count;
 static volatile uint32_t g_pass_in[PASS_HIST + 1u];  /* up to 1, 2, 4, 8, 16 us, longer */
 static volatile bool     g_pass_restart = true;
 
-/* The longest single piece of device work, and where it was (the stage numbers
- * of nd_devices.c). With real pins this is what a read or an IDENT can have to
- * wait for (nd_bus_pio_work_begin), so it comes out of the ND-100's 8 us. */
+/* The longest single piece of the disc side's work, and where it was (the stage
+ * numbers of nd_devices.c). The bus does not wait for it with real pins
+ * (nd_bus_pio_event answers in the middle of it). */
 static volatile uint32_t g_work_max_clk;
 static volatile uint32_t g_work_max_stage;
+
+/* The longest register access of a test command: device lookup and the device's
+ * own read(), write() or ident(). With real pins that runs in the interrupt and
+ * is part of the ND-100's 8 us. */
+static volatile uint32_t g_access_max_clk;
+static volatile uint32_t g_access_max_addr;
+
+static volatile uint32_t g_sd_rings;    /* interrupts "the SD card is done" */
 
 /* Core 1, once per pass. DWT->CYCCNT is this core's own clock counter. */
 static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
@@ -223,6 +236,7 @@ static inline void pass_measure(uint32_t *last, uint32_t clk_per_us)
     {
         g_pass_max_clk = 0u;
         g_work_max_clk = 0u;
+        g_access_max_clk = 0u;
         g_pass_count   = 0u;
         for (i = 0u; i <= PASS_HIST; i++)
             g_pass_in[i] = 0u;
@@ -252,8 +266,26 @@ static inline void work_step(void)
     }
 }
 
+#if !ND_REAL_PINS
+/* Core 1: one register access, timed. */
+static inline void access_dispatch(const bus_cycle *c, bus_response *r)
+{
+    const uint32_t t0 = m33_hw->dwt_cyccnt;
+    uint32_t d;
+
+    nd_devices_dispatch(c, r);
+    d = m33_hw->dwt_cyccnt - t0;
+    if (d > g_access_max_clk)
+    {
+        g_access_max_clk  = d;
+        g_access_max_addr = c->address;
+    }
+}
+#endif
+
 void nd_busloop_pass_print(void)
 {
+    uint32_t access = g_access_max_clk;
     uint32_t work  = g_work_max_clk;
     uint32_t stage = g_work_max_stage;
     uint32_t mhz = clock_get_hz(clk_sys) / 1000000u;
@@ -272,11 +304,74 @@ void nd_busloop_pass_print(void)
            (unsigned long)over[3], (unsigned long)over[4]);
     printf("LONGEST WORK  %lu.%02lu us  ", (unsigned long)(work / mhz),
            (unsigned long)((work % mhz) * 100u / mhz));
-    if (stage >= ND_DEV_STAGE_WRITE)
-        printf("write to register %06lo\r\n", (unsigned long)(stage - ND_DEV_STAGE_WRITE));
-    else
-        printf("stage %lu\r\n", (unsigned long)stage);
+    printf("stage %lu\r\n", (unsigned long)stage);
+#if !ND_REAL_PINS
+    printf("LONGEST REGISTER ACCESS  %lu.%02lu us  register %06lo\r\n", (unsigned long)(access / mhz),
+           (unsigned long)((access % mhz) * 100u / mhz), (unsigned long)g_access_max_addr);
+#else
+    (void)access;
+#endif
+    printf("SD READY INTERRUPTS  %lu\r\n", (unsigned long)g_sd_rings);
     g_pass_restart = true;
+}
+
+/* ---- the signals between the disc side (core 1) and the SD card (core 0) ------ *
+ * A real interrupt each way, so telling the other core is one register write.
+ * The RP2350's doorbells would be made for this, but they share one interrupt
+ * number per core and FreeRTOS keeps that for itself (port.c,
+ * prvDoorbellInterruptHandler). So two alarms of TIMER1 that never run: one core
+ * forces the interrupt, and only the other core has it enabled.
+ * To core 1: lowest priority, it only sets a flag, and the bus interrupts go
+ * before it.
+ * To core 0: its handler wakes the service task. Core 1 does not call FreeRTOS
+ * for it: that takes the kernel's lock, which core 0 may be holding. */
+static TaskHandle_t      g_svctask = NULL;
+static uint              g_sd_alarm;        /* to core 1 */
+static uint              g_req_alarm;       /* to core 0 */
+
+static void sd_ready_isr(void)
+{
+    hw_clear_bits(&timer1_hw->intf, 1u << g_sd_alarm);
+    g_sd_rings++;
+    nd_devices_storage_ready();
+}
+
+static void sd_ring_core1(void)         /* core 0 */
+{
+    hw_set_bits(&timer1_hw->intf, 1u << g_sd_alarm);
+}
+
+static void sd_wake_core0(void)         /* core 1 */
+{
+    hw_set_bits(&timer1_hw->intf, 1u << g_req_alarm);
+}
+
+static void sd_request_isr(void)        /* core 0 */
+{
+    BaseType_t woken = pdFALSE;
+
+    hw_clear_bits(&timer1_hw->intf, 1u << g_req_alarm);
+    if (g_svctask != NULL)
+        vTaskNotifyGiveFromISR(g_svctask, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static void sd_request_start(void)      /* core 0: the enable is per core */
+{
+    const uint irq = timer_hardware_alarm_get_irq_num(timer1_hw, g_req_alarm);
+
+    irq_set_exclusive_handler(irq, sd_request_isr);
+    irq_set_priority(irq, PICO_LOWEST_IRQ_PRIORITY);
+    irq_set_enabled(irq, true);
+}
+
+static void sd_ready_start(void)        /* core 1: the enable is per core */
+{
+    const uint irq = timer_hardware_alarm_get_irq_num(timer1_hw, g_sd_alarm);
+
+    irq_set_exclusive_handler(irq, sd_ready_isr);
+    irq_set_priority(irq, PICO_LOWEST_IRQ_PRIORITY);
+    irq_set_enabled(irq, true);
 }
 
 /* --- core 1: the bus loop, now a FreeRTOS task (never returns) ---------- */
@@ -304,6 +399,7 @@ static void busloop_task(void *pv)
      * core-1 task does. */
     nd_wp_arm_write(0u, nd_devices_watch_vt_addr());
     nd_wp_arm_write(1u, nd_devices_watch_dev_addr());
+    sd_ready_start();
 
     m33_hw->demcr   |= M33_DEMCR_TRCENA_BITS;
     m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
@@ -331,7 +427,7 @@ static void busloop_task(void *pv)
         {
             C1_STAGE(99);            /* corruption detected - parked, not hung */
 #if ND_REAL_PINS
-            nd_real_bus_work_begin();    /* and no interrupt touches a device either */
+            nd_real_bus_stop();          /* and no interrupt touches a device either */
 #endif
             g_core1_hb++;
             tight_loop_contents();
@@ -355,19 +451,14 @@ static void busloop_task(void *pv)
         nd_real_bus_poll(slave_dev);
         g_core1_sampled++;
 
-        /* From here to the end of the pass the devices are ours: a read or an
-         * IDENT that comes meanwhile waits for work_end, a write is taken. */
-        nd_real_bus_work_begin();
-
-        /* MASTER CLEAR (BMCL~, nd_master_clear.h). The poll has already
-         * taken everything of ours off the bus and dropped its DMA word. Now
-         * the devices: queued work dropped, every device to its power-on
-         * state - in this pass, before they are ticked again. The firmware
-         * itself keeps running (USB console, ESP32 link); core 0 is told. */
+        /* MASTER CLEAR (BMCL~, nd_master_clear.h). Everything of ours is off the
+         * bus already and the DMA word dropped; with the PIO engine its interrupt
+         * has put the devices to their power-on state too. The firmware itself
+         * keeps running (USB console, ESP32 link); core 0 is told. */
         if (nd_real_bus_take_mcl())
         {
             C1_STAGE(22);
-            nd_devices_master_clear();
+            nd_real_bus_clear_devices();
             nd_mcl_post();
         }
         /* While BMCL~ is held the cards stay cleared: no device tick, no
@@ -378,7 +469,6 @@ static void busloop_task(void *pv)
 
             for (level = 10u; level <= 13u; level++)
                 nd_real_bus_set_int(level, false);
-            nd_real_bus_work_end();
             prev_bits = 0u;
             C1_STAGE(50);
             g_core1_hb++;
@@ -395,7 +485,7 @@ static void busloop_task(void *pv)
         {
             g_core1_sampled++;
             C1_STAGE(20);
-            nd_devices_dispatch(&c, &r);
+            access_dispatch(&c, &r);
             C1_STAGE(21);
             t->drive(t->ctx, &c, &r);
             GUARD_AT(25);            /* corruption during inject drain? */
@@ -425,7 +515,6 @@ static void busloop_task(void *pv)
             for (level = 10u; level <= 13u; level++)
                 nd_real_bus_set_int(level, ((bits >> level) & 1u) != 0u);
         }
-        nd_real_bus_work_end();
 #endif
         if (bits != prev_bits)
         {
@@ -451,13 +540,18 @@ static void busloop_task(void *pv)
 static void busloop_service_task(void *pv)
 {
     (void)pv;
+    sd_request_start();
 
     for (;;)
     {
         nd_core1_bridge_service();      /* SD I/O for core-1 storage + char printf */
         nd_terminal_backend_service();  /* terminal TX -> connected console line */
+#if NDM_ENABLE_FAT
+        nd_hdlc_backend_service();      /* a frame or room for one: wake the link */
+#endif
         nd_mcl_service();               /* BMCL~ seen by core 1: console + listeners */
-        vTaskDelay(pdMS_TO_TICKS(1));
+        /* A disc command wakes it at once; the characters every 1 ms. */
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1));
     }
 }
 
@@ -468,6 +562,9 @@ void nd_busloop_start(void)
      * vTaskStartScheduler() runs. */
     nd_bus_virtual_init();
     nd_core1_bridge_init();
+    g_sd_alarm  = (uint)timer_hardware_alarm_claim_unused(timer1_hw, true);
+    g_req_alarm = (uint)timer_hardware_alarm_claim_unused(timer1_hw, true);
+    nd_core1_bridge_signals(sd_wake_core0, sd_ring_core1);
     nd_devices_init();
 #if ND_REAL_PINS
     nd_real_bus_init();   /* every ND-bus GPIO to its SAFE state before driving */
@@ -483,5 +580,5 @@ void nd_busloop_start(void)
     /* The bridge service: PINNED to core 0 (does FatFs/SD + printf). */
     xTaskCreateAffinitySet(busloop_service_task, "bussvc",
                            ND_BUSSVC_STACK / sizeof(StackType_t),
-                           NULL, ND_BUSSVC_PRIO, CORE0_MASK, NULL);
+                           NULL, ND_BUSSVC_PRIO, CORE0_MASK, &g_svctask);
 }

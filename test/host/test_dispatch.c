@@ -223,6 +223,12 @@ static void test_smd_room(void)
     ndm_config_defaults(&cfg);
     why = nd_devices_can_build(&cfg);
     CHECK(why == NULL, "the factory set fits");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_HDLC, 1u) == NULL &&
+          ndm_config_add_device(&cfg, NDM_KIND_HDLC, 2u) == NULL, "two HDLC added");
+    CHECK(nd_devices_can_build(&cfg) == NULL, "two HDLC fit");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_HDLC, 5u) == NULL, "a third");
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "HDLC") != NULL, "a third HDLC is reported");
     CHECK(ndm_config_add_device(&cfg, NDM_KIND_SMD, 1u) == NULL, "smd tw 1 added");
     why = nd_devices_can_build(&cfg);
     CHECK(why != NULL && strstr(why, "SMD") != NULL, "a second SMD is reported");
@@ -230,6 +236,8 @@ static void test_smd_room(void)
     nd_devices_init();
     CHECK(block_answers(01540), "the first SMD (tw 0, 01540) is built");
     CHECK(!block_answers(01550), "the second (tw 1, 01550) is left out");
+    CHECK(block_answers(01640) && block_answers(01660), "both HDLC are built");
+    CHECK(!block_answers(01740), "the third is left out");
 }
 #else
 /* Without SD card support there are no disc controllers at all, and the

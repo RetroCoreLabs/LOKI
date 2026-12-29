@@ -64,9 +64,9 @@ typedef struct nd_bus_slave_dev
     uint16_t (*read)(void *ctx, uint32_t address);
 
     /** IOX write to a claimed register (called at BIOXE for a write cycle).
-     *  The ND-100 gets its answer after this returns, and waits 8 us in all: take
-     *  the word here and do long work later (nd_devices.c, write_take). A later
-     *  read, IDENT or int_bits must see the write done. */
+     *  The ND-100 gets its answer after this returns, and waits 8 us in all: the
+     *  device takes the word and leaves long work to its tick() (nd_bus_hal.h,
+     *  lock). A later read, IDENT or int_bits must see the write done. */
     void (*write)(void *ctx, uint32_t address, uint16_t data);
 
     /** IDENT on a binary level (10..13). @return ident code, or 0 = nobody.
@@ -85,10 +85,15 @@ typedef struct nd_bus_slave_dev
      *  existing five-member initialisers leave it NULL. */
     uint16_t (*int_bits)(void *ctx);
 
-    /** OPTIONAL (may be NULL = always): is there room for one more write()?
-     *  Asked by the PIO backend, whose writes come in an interrupt while the
-     *  bus task may be busy with the ones before. */
-    bool (*write_room)(void *ctx);
+    /** OPTIONAL (may be NULL): our own DMA word is done. The PIO backend calls it
+     *  from its interrupt, so the next word follows whatever the disc side is
+     *  doing (nd_dma_engine_word). */
+    void (*dma_word)(void *ctx);
+
+    /** OPTIONAL (may be NULL): BMCL~, everything of ours is off the bus: put the
+     *  devices to their power-on state NOW, from the interrupt - the next bus
+     *  cycle may come before the bus task runs again. */
+    void (*master_clear)(void *ctx);
 } nd_bus_slave_dev;
 
 /** Raw bus inputs sampled this step (all active low; see convention above). */

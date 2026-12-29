@@ -26,6 +26,9 @@
 #include "ndm_link_proto.h"
 #include "ndm_fw_update.h"
 #include "ndm_net_ctl.h"
+#if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
+#include "ndm_link_hdlc.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,6 +99,11 @@ bool ndm_link_net_forget(void);
 bool ndm_link_net_ping(const char *host);
 void ndm_link_net_cancel(void);
 void ndm_link_net_get(ndm_net_cli *out);
+
+#if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
+/** One HDLC channel's state and counters. */
+void ndm_link_hdlc_get(uint8_t ch, ndm_link_hdlc_ch *out);
+#endif
 
 #ifdef __cplusplus
 }

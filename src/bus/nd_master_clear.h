@@ -17,11 +17,13 @@
 **      interrupt mask 0, both daisy chains open (pass through) - its      **
 **      state machines back to idle, a DMA word in flight dropped. While   **
 **      BMCL~ stays asserted nothing is driven and nothing is started.     **
-**   2. the device layer (nd_devices_master_clear): every queued DMA,     **
-**      storage and character request dropped WITHOUT its completion      **
-**      callback (the devices are about to be reset; a late callback into  **
-**      a reset device would restart a dead command), then every device's  **
-**      vt->reset() - the NDDeviceCore "master clear, power-on state".     **
+**   2. the devices: every device's vt->reset() - the NDDeviceCore        **
+**      "master clear, power-on state" - with the PIO engine in its        **
+**      interrupt. A command that was running is called off: its DMA       **
+**      moves no more words, and a disc access core 0 is doing runs to     **
+**      its end and starts nothing more. The character queues are emptied  **
+**      by the bus task (nd_devices_after_clear). nd_mcl_abort_dma and     **
+**      _storage below are not used for it any more.                       **
 **   3. an event to core 0: printed on the console and handed to every    **
 **      listener (the ESP32 link: MSG_BUS_MASTER_CLEAR, so its clients     **
 **      can drop or re-sync their sessions).                               **

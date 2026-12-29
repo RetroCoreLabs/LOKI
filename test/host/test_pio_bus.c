@@ -487,6 +487,9 @@ static void bcu_begin_round(bool foreign)
  * NULL = the single-word model above (W.mem_word / W.mem_data), as before. */
 #define TEST_RAM_WORDS 65536u
 static uint16_t *g_ram = NULL;
+/* Words moved at or above this address, counted apart (which controller's). */
+static uint32_t  g_ram_mark = 0xFFFFFFFFu;
+static unsigned  g_ram_above;
 
 static void mem_on_bapr_fall(void)
 {
@@ -513,6 +516,8 @@ static void mem_on_bdap_fall(void)
     if (W.mem_dead)
         return;
     W.mem_cycles++;
+    if (W.mem_addr >= g_ram_mark)
+        g_ram_above++;
     if (W.mem_write)
     {
         W.m_data_setup = W.now - W.bd_t;
@@ -1472,6 +1477,24 @@ static unsigned ll_strobe_edges(void *ctx)
     return seen;
 }
 
+/* No interrupt can come in the middle of C code here; the calls are counted, so
+ * a test can see that the disc side takes the lock. */
+static unsigned g_lock_calls;
+static int      g_lock_held;
+
+static uint32_t ll_lock(void *ctx)
+{
+    (void)ctx;
+    g_lock_calls++;
+    return (uint32_t)g_lock_held++;
+}
+
+static void ll_unlock(void *ctx, uint32_t was)
+{
+    (void)ctx;
+    g_lock_held = (int)was;
+}
+
 static const nd_bus_pio_ll g_ll = {
     .ctx         = NULL,
     .tx_put      = ll_tx_put,
@@ -1486,7 +1509,9 @@ static const nd_bus_pio_ll g_ll = {
     .chain_open_now = ll_chain_open_now,
     .release_bus = ll_release_bus,
     .mcl_latched = ll_mcl_latched,
-    .strobe_edges = ll_strobe_edges     /* no lock: a call into the driver takes no time here */
+    .strobe_edges = ll_strobe_edges,
+    .lock          = ll_lock,
+    .unlock        = ll_unlock
 };
 
 /* ---- the devices behind the driver --------------------------------------- *

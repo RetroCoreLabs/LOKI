@@ -39,43 +39,52 @@
 #include "test_pio_bus.c"
 
 #include "nd_devices.h"
+#include "nd_terminal_backend.h"
+#include "ndm_config.h"
 #include "nd_master_clear.h"
 #include "ndm_media.h"
+#include "nd_dma.h"
+#include "nd_memcard.h"
+#include "nd_memcard_psram.h"
+#include "nd_hdlc_backend.h"
 #include "fixture_floppy_head.h"
 
 /* host_storage_stub.c */
 void host_storage_set_latency(int polls);
 bool host_storage_busy(void);
 extern void (*host_storage_info_hook)(uint8_t ctrl);
+extern void (*host_storage_done_hook)(uint8_t ctrl);
+
+/* A long piece of disc work in the bus task, when a test asks for one. */
+static bool     g_slow_armed;
+static unsigned g_slow_cycles;
+static int      g_slow_count;
+
+static void slow_piece(void)
+{
+    if (!g_slow_armed)
+        return;
+    g_slow_armed = false;                      /* once */
+    g_slow_count++;
+    slow_work(g_slow_cycles);
+}
 
 /* ---- the firmware's bus-loop pass ------------------------------------- */
 static void firmware_pass(void)
 {
-    uint16_t bits;
-    uint16_t level;
-
     nd_bus_pio_poll(nd_devices_bus_slave_dev());
-    nd_bus_pio_work_begin();
 
     /* master clear, as nd_busloop.c */
     if (nd_bus_pio_take_master_clear())
     {
-        nd_devices_master_clear();
+        nd_devices_after_clear();       /* the devices: in the interrupt */
         nd_mcl_post();
     }
     if (nd_bus_pio_master_clear_held())
-    {
-        for (level = 10u; level <= 13u; level++)
-            nd_bus_pio_set_int(level, false);
-        nd_bus_pio_work_end();
         return;
-    }
 
+    slow_piece();
     (void)nd_devices_tick_step();       /* one piece, as nd_busloop.c */
-    bits = nd_devices_int_bits();
-    for (level = 10u; level <= 13u; level++)
-        nd_bus_pio_set_int(level, ((bits >> level) & 1u) != 0u);
-    nd_bus_pio_work_end();
 }
 
 static uint16_t g_mem[TEST_RAM_WORDS];
@@ -419,7 +428,7 @@ static void test_devices_master_clear(void)
     CHECK(iox_write(00433u, 0001u), "BMCL: lineprinter interrupt enabled");
     CHECK(wait_mask(0x01u), "BMCL: BINT10 low before the clear");
 
-    host_storage_set_latency(3000);            /* the sector read takes ~600 us "on core 0" */
+    host_storage_set_latency(140);             /* polled once a round: ~600 us "on core 0" */
     floppy_go();
     for (n = 0u; n < 200000u && !host_storage_busy(); n++)
         tick();
@@ -516,26 +525,12 @@ static void test_devices_master_clear(void)
     expect_clean("master clear");
 }
 
-/* ---- 6. a write that takes the controller long -------------------------- *
- * The register write that starts an SMD command is up to 5 us of work on the
- * RP2350 (measured 2026-12-28; a pass is about 2 us). The ND-100 waits 8 us
- * for the answer to a write, and it may read the status right after: that
- * read has to be answered in time too, and must see the write done. */
-#define SLOW_GO_CYCLES 750u                    /* 5 us at 150 MHz */
+/* ---- 6. a write while the disc side is at a long piece of work ---------- *
+ * The write is carried out in the interrupt, in the middle of it. The ND-100
+ * waits 8 us for the answer, and it may read the status right after: that read
+ * has to be answered in time too, and must see the write done. */
+#define SLOW_CYCLES    750u                    /* 5 us at 150 MHz */
 #define REAL_PASS      300u                    /* 2 us            */
-
-static bool g_slow_armed;
-static unsigned g_slow_cycles = SLOW_GO_CYCLES;
-static int  g_slow_count;
-
-static void slow_go(uint8_t ctrl)
-{
-    if (ctrl != (uint8_t)NDM_CTRL_SMD || !g_slow_armed)
-        return;
-    g_slow_armed = false;                      /* once a command */
-    g_slow_count++;
-    slow_work(g_slow_cycles);
-}
 
 static void test_slow_write(void)
 {
@@ -546,7 +541,7 @@ static void test_slow_write(void)
     printf("test_slow_write\n");
     machine_reset();
     g_poll_period = REAL_PASS;
-    host_storage_info_hook = slow_go;
+    g_slow_cycles = SLOW_CYCLES;
     for (phase = 0u; phase < REAL_PASS; phase += 7u)
     {
         uint16_t st = 0u;
@@ -565,7 +560,6 @@ static void test_slow_write(void)
         KEEP_MAX(worst_rd, W.cpu_t_bdry - W.cpu_t_start);
         run_cycles(6u * REAL_PASS);
     }
-    host_storage_info_hook = NULL;
     snprintf(msg, sizeof msg, "slow write: answered inside 8 us every time (%u late, worst %.2f us)",
              late_writes, (double)worst_wr / 1e6);
     CHECK(late_writes == 0u, msg);
@@ -575,12 +569,12 @@ static void test_slow_write(void)
     CHECK(late_reads == 0u, msg);
     printf("  read after it %.2f us\n", (double)worst_rd / 1e6);
     CHECK(stale == 0u, "the read after a write sees the write done");
-    CHECK(g_slow_count > 0, "the slow write was really slow");
+    CHECK(g_slow_count > 0, "the disc side was really busy");
     expect_clean("slow write");
 }
 
 /* A long piece of device work and the CPU writing on meanwhile, more words
- * than the queue has places: none lost, none out of turn, each answered. */
+ * than eight (a queue once had eight places): none lost, none out of turn, each answered. */
 static void test_writes_during_work(void)
 {
     unsigned n, late = 0u;
@@ -591,7 +585,6 @@ static void test_writes_during_work(void)
     g_poll_period = REAL_PASS;
     CHECK(iox_write(01545u, 0020u), "device clear answered");
     run_cycles(4u * REAL_PASS);
-    host_storage_info_hook = slow_go;
     g_slow_cycles = 3600u;                     /* 24 us */
     g_slow_armed = true;
     CHECK(iox_write(01545u, 0004u), "the write that starts the long work");
@@ -602,9 +595,460 @@ static void test_writes_during_work(void)
     CHECK_EQ(late, 0u, "every write answered inside 8 us");
     CHECK(iox_read(01540u, &v), "the read after them answered");
     CHECK_EQ(v, 01014u, "the last write is the one that stands");
-    host_storage_info_hook = NULL;
-    g_slow_cycles = SLOW_GO_CYCLES;
     expect_clean("writes during work");
+}
+
+/* ---- 7. the bus never waits for the disc side --------------------------- *
+ * (Ronny, 2026-12-29) "we cannot hang a register read or write or interrupt
+ * because a disk io is going on". The disc side is kept busy for 1 ms, 125 times
+ * the ND-100's 8 us, and the CPU goes on with bus cycles all the time. Each has
+ * to be answered as fast as with nothing going on: there is no length of disc
+ * work that may show on the bus. */
+#define BUSY_CYCLES 150000u                    /* 1 ms at 150 MHz */
+
+static unsigned g_busy_runs, g_busy_reads, g_busy_late_rd, g_busy_late_wr, g_busy_late_id;
+static unsigned g_busy_wrong;
+static ps_t     g_busy_worst_rd, g_busy_worst_wr, g_busy_worst_id;
+
+static void busy_disc_side(uint8_t ctrl)
+{
+    const bool     was = g_polling;
+    const uint64_t end = S.cycle + BUSY_CYCLES;
+
+    if (ctrl != (uint8_t)NDM_CTRL_FLOPPY)
+        return;
+    host_storage_done_hook = NULL;             /* once */
+    g_busy_runs++;
+    g_polling = false;                         /* the bus task is in here, it does nothing else */
+    while (S.cycle < end)
+    {
+        uint16_t v = 0u;
+        bool     ours = false, ok = false;
+
+        if (!iox_read(01562u, &v))             /* the busy controller's own status */
+            g_busy_late_rd++;
+        else if ((v & 0014u) != 0004u)         /* active, not ready */
+            g_busy_wrong++;
+        KEEP_MAX(g_busy_worst_rd, W.cpu_t_bdry - W.cpu_t_start);
+        if (!iox_write(00433u, 0u))            /* another card */
+            g_busy_late_wr++;
+        KEEP_MAX(g_busy_worst_wr, W.cpu_t_bdry - W.cpu_t_start);
+        (void)ident(10u, &ours, &ok);          /* nothing pending: the card behind us answers */
+        if (!ok || ours)
+            g_busy_late_id++;
+        KEEP_MAX(g_busy_worst_id, W.cpu_t_bdry - W.cpu_t_start);
+        g_busy_reads++;
+    }
+    g_polling = was;
+}
+
+static void test_bus_never_waits_for_disc(void)
+{
+    char     msg[160];
+    uint16_t v = 0u;
+    int      guard;
+
+    printf("test_bus_never_waits_for_disc\n");
+    run_cycles(50000u);
+    machine_reset();
+    g_poll_period = 30u;
+    host_storage_done_hook = busy_disc_side;
+    floppy_go();
+    for (guard = 0; guard < 4000; guard++)
+    {
+        run_cycles(2000u);
+        if (g_busy_runs != 0u && iox_read(01562u, &v) && (v & 0010u) != 0u)
+            break;
+    }
+    host_storage_done_hook = NULL;
+    printf("  %u rounds in 1 ms; worst read %.2f, write %.2f, IDENT %.2f us\n", g_busy_reads,
+           (double)g_busy_worst_rd / 1e6, (double)g_busy_worst_wr / 1e6, (double)g_busy_worst_id / 1e6);
+    CHECK_EQ(g_busy_runs, 1u, "the disc side was busy once");
+    snprintf(msg, sizeof msg, "disc side busy for 1 ms: %u of %u reads not answered",
+             g_busy_late_rd, g_busy_reads);
+    CHECK(g_busy_late_rd == 0u, msg);
+    CHECK_EQ(g_busy_late_wr, 0u, "every write answered");
+    CHECK_EQ(g_busy_late_id, 0u, "every IDENT passed on");
+    CHECK_EQ(g_busy_wrong, 0u, "the status read meanwhile is right");
+    CHECK(g_busy_worst_rd < NS(3000), "a read takes no longer than with nothing going on");
+    CHECK_EQ(v, 0140010u, "the command itself runs to its end");
+    expect_clean("disc side busy");
+}
+
+/* ---- 8. every controller at work at once --------------------------------- *
+ * (Ronny, 2026-12-29) Two floppy controllers and the SMD each read 1024 words,
+ * eight terminals and the printer take characters meanwhile, and two HDLC
+ * controllers, joined by a line, send each other frames. All of these
+ * share the one DMA engine: a controller has one job in it at a time, with its
+ * own buffer, and is told when it is done. Each cycle has to reach the right
+ * controller by its address, whatever the others do. Each time a disc access is
+ * done the disc side is kept busy, and the DMA words of the others go on. */
+extern bool host_storage_all_units;
+void host_config_set(const ndm_config *c);
+
+#define ALL_TERMS 8u
+static unsigned g_all_late, g_all_wrong, g_all_busy, g_all_most_words, g_all_chars;
+
+static void all_status_round(void)
+{
+    unsigned t;
+    uint16_t v = 0u;
+
+    /* words only that controller can answer: floppies b14-15, SMD on cylinder */
+    if (!iox_read(01562u, &v))                 g_all_late++;
+    else if ((v & 0140000u) != 0140000u)       g_all_wrong++;
+    if (!iox_read(01572u, &v))                 g_all_late++;
+    else if ((v & 0140000u) != 0140000u)       g_all_wrong++;
+    if (!iox_read(01540u, &v))                 g_all_late++;
+    if (!iox_read(00432u, &v))                 g_all_late++;
+    for (t = 0u; t < ALL_TERMS; t++)
+        if (!iox_read(nd_devices_term_iox((uint8_t)t) + 6u, &v))
+            g_all_late++;
+}
+
+static void all_busy(uint8_t ctrl)
+{
+    const bool       was = g_polling;
+    nd_bus_pio_stats a, b;
+    uint64_t         end;
+    uint16_t         got;
+
+    (void)ctrl;
+    host_storage_done_hook = NULL;              /* not from inside itself */
+    g_all_busy++;
+    g_polling = false;
+    /* We may be inside a cycle of the test: there is one CPU, it ends that one
+     * first - with the disc side busy already - and keeps what it read. */
+    while (!W.cpu_done && S.error == NULL)
+        tick();
+    got = W.cpu_got;
+    end = S.cycle + 30000u;                     /* 200 us */
+    nd_bus_pio_get_stats(&a);
+    while (S.cycle < end)
+        all_status_round();
+    nd_bus_pio_get_stats(&b);
+    KEEP_MAX(g_all_most_words, b.dma_words - a.dma_words);
+    W.cpu_got = got;
+    g_polling = was;
+    host_storage_done_hook = all_busy;
+}
+
+static void floppy_read_block(uint32_t base, uint32_t cb, uint32_t to)
+{
+    g_mem[cb + 0u] = 007400u;
+    g_mem[cb + 1u] = 0u;
+    g_mem[cb + 2u] = 0u;
+    g_mem[cb + 3u] = (uint16_t)to;
+    g_mem[cb + 4u] = 0100000u;
+    g_mem[cb + 5u] = 02000u;
+    g_mem[cb + 6u] = 0u;
+    CHECK(iox_write(base + 5u, 0u) && iox_write(base + 7u, (uint16_t)cb) &&
+          iox_write(base + 3u, 000400u), "all: floppy GO answered");
+}
+
+static void smd_read_block(uint32_t to)
+{
+    static const uint16_t w[][2] = {            /* register, word: 1024 words from sector 0 */
+        { 5u, 0u }, { 1u, 0u }, { 1u, 0u }, { 7u, 0u }, { 7u, 02000u }, { 3u, 0u },
+        { 5u, 0100000u }, { 3u, 0u }, { 5u, 0u }, { 5u, 0004u }
+    };
+    unsigned i;
+    bool     ok = true;
+
+    for (i = 0u; i < sizeof w / sizeof w[0]; i++)
+        ok = iox_write(01540u + w[i][0], (i == 2u) ? (uint16_t)to : w[i][1]) && ok;
+    CHECK(ok, "all: SMD GO answered");
+}
+
+/* Two HDLC cards, thumbwheels 1 and 2, each with three frames to send and a
+ * receive list of its own. Card k's lists and buffers start at HDLC_MEM(k). */
+#define HDLC_FRAMES 3u
+#define HDLC_MEM(k) (020000u + (k) * 020000u)
+static const uint16_t HDLC_LEN[HDLC_FRAMES] = { 600u, 3u, 1022u };
+
+static uint8_t hdlc_byte(unsigned card, unsigned frame, unsigned i)
+{
+    return (uint8_t)(0x40u + card * 0x55u + frame * 29u + i * 3u + (i >> 8));
+}
+
+static bool hdlc_cmd(unsigned k, uint16_t cmd, uint32_t addr)
+{
+    const uint32_t io = 01640u + k * 020u;
+
+    return iox_write(io + 015u, (uint16_t)addr) && iox_write(io + 017u, (uint16_t)(cmd << 8));
+}
+
+static void hdlc_go(unsigned k)
+{
+    const uint32_t m = HDLC_MEM(k), io = 01640u + k * 020u;
+    unsigned       f, i;
+
+    g_mem[m + 5u] = 02000u;                     /* longest receive block; the rest 0 */
+    for (f = 0u; f < HDLC_FRAMES; f++)
+    {
+        const uint32_t buf = m + 01000u + f * 01000u;
+
+        g_mem[m + 0100u + 4u * f]      = 002003u;               /* to transmit, one whole frame */
+        g_mem[m + 0100u + 4u * f + 1u] = HDLC_LEN[f];
+        g_mem[m + 0100u + 4u * f + 3u] = (uint16_t)buf;
+        for (i = 0u; i < HDLC_LEN[f]; i++)
+            g_mem[buf + i / 2u] |= (uint16_t)(hdlc_byte(k, f, i) << ((i & 1u) ? 0 : 8));
+        g_mem[m + 0200u + 4u * f]      = 001000u;               /* empty receive block */
+        g_mem[m + 0200u + 4u * f + 3u] = (uint16_t)(m + 010000u + f * 01000u);
+    }
+    g_mem[m + 0200u + 4u * HDLC_FRAMES] = 003000u;              /* a ring: back to the first */
+    g_mem[m + 0200u + 4u * HDLC_FRAMES + 3u] = (uint16_t)(m + 0200u);
+    CHECK(hdlc_cmd(k, 1u, m) && iox_write(io + 011u, 000014u) && hdlc_cmd(k, 2u, m + 0200u) &&
+          iox_write(io + 013u, 000014u) && hdlc_cmd(k, 4u, m + 0100u), "all: HDLC started");
+}
+
+/* The line between the two cards: what the link on core 0 does with a frame. */
+static void hdlc_wire(void)
+{
+    uint8_t ch;
+
+    for (ch = 0u; ch < 2u; ch++)
+    {
+        const uint8_t from = ch, to = (uint8_t)(1u - ch);
+        uint16_t       len = 0u;
+        const uint8_t *f   = nd_hdlc_backend_tx_peek(from, &len);
+        uint8_t       *slot = nd_hdlc_backend_rx_slot(to);
+
+        if (f == NULL || slot == NULL)
+            continue;
+        memcpy(slot, f, len);
+        nd_hdlc_backend_rx_put(to, len, false);
+        nd_hdlc_backend_tx_done(from);
+    }
+}
+
+static bool hdlc_received(unsigned k)
+{
+    unsigned f;
+
+    for (f = 0u; f < HDLC_FRAMES; f++)
+        if (g_mem[HDLC_MEM(k) + 0200u + 4u * f] != 001403u)     /* full, a whole frame */
+            return false;
+    return true;
+}
+
+/* Bytes that are not what the other card sent. */
+static unsigned hdlc_bad(unsigned k)
+{
+    const uint32_t m = HDLC_MEM(k);
+    unsigned       f, i, bad = 0u;
+
+    for (f = 0u; f < HDLC_FRAMES; f++)
+    {
+        if (g_mem[m + 0200u + 4u * f + 1u] != HDLC_LEN[f])
+            bad++;
+        for (i = 0u; i < HDLC_LEN[f]; i++)
+            if ((uint8_t)(g_mem[m + 010000u + f * 01000u + i / 2u] >> ((i & 1u) ? 0 : 8)) !=
+                hdlc_byte(1u - k, f, i))
+                bad++;
+    }
+    return bad;
+}
+
+static unsigned bad_words(uint32_t at_word)
+{
+    unsigned i, bad = 0u;
+
+    for (i = 0u; i < 1024u; i++)
+        if (g_mem[at_word + i] != (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]))
+            bad++;
+    return bad;
+}
+
+static void test_all_controllers_at_once(void)
+{
+    static uint8_t   got[ALL_TERMS][64];
+    unsigned         got_n[ALL_TERMS] = { 0u };
+    ndm_config       cfg;
+    nd_bus_pio_stats st0, st;
+    unsigned         t, i, round, bad = 0u;
+    uint16_t         a = 0u, b = 0u, c = 0u;
+
+    printf("test_all_controllers_at_once\n");
+    run_cycles(50000u);
+    ndm_config_defaults(&cfg);
+    for (t = 5u; t <= ALL_TERMS; t++)
+        CHECK(ndm_config_add_device(&cfg, NDM_KIND_TERMINAL, (uint8_t)t) == NULL, "all: terminal added");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_FLOPPY, 1u) == NULL, "all: second floppy added");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_HDLC, 1u) == NULL &&
+          ndm_config_add_device(&cfg, NDM_KIND_HDLC, 2u) == NULL, "all: two HDLC added");
+    host_config_set(&cfg);
+    host_storage_all_units = true;
+    g_pass_hook = NULL;
+    nd_devices_init();
+    CHECK(nd_devices_can_build(&cfg) == NULL, "all: there is room for all of them");
+    machine_reset();
+    host_storage_set_latency(20);
+    nd_hdlc_backend_set_carrier(0u, true);
+    nd_hdlc_backend_set_carrier(1u, true);
+    run_cycles(60000u);                         /* the SMD looks at its packs */
+
+    nd_bus_pio_get_stats(&st0);
+    g_ram_mark  = HDLC_MEM(0u);
+    g_ram_above = 0u;
+    host_storage_done_hook = all_busy;
+    hdlc_go(0u);
+    hdlc_go(1u);
+    floppy_read_block(01560u, 0072u, 02000u);
+    floppy_read_block(01570u, 0120u, 06000u);
+    smd_read_block(012000u);
+    for (round = 0u; round < 4000u; round++)
+    {
+        all_status_round();
+        if (round < 26u)
+            for (t = 0u; t < ALL_TERMS; t++)
+            {
+                const uint32_t base = nd_devices_term_iox((uint8_t)t);
+                uint16_t       v    = 0u;
+
+                /* as a driver does: ready for transfer first */
+                for (i = 0u; i < 200u && (!iox_read(base + 6u, &v) || (v & 0010u) == 0u); i++)
+                    run_cycles(200u);
+                if (!iox_write(base + 5u, (uint16_t)(0101u + round + t)))
+                    g_all_late++;
+                g_all_chars++;
+            }
+        for (t = 0u; t < ALL_TERMS; t++)
+            got_n[t] += nd_terminal_backend_tx_get((uint8_t)t, &got[t][got_n[t]],
+                                                   (uint16_t)(sizeof got[t] - got_n[t]));
+        hdlc_wire();
+        run_cycles(2000u);
+        if (round > 30u && hdlc_received(0u) && hdlc_received(1u) && iox_read(01562u, &a) && iox_read(01572u, &b) && iox_read(01544u, &c) &&
+            (a & 0010u) != 0u && (b & 0010u) != 0u && (c & 0014u) == 0010u)
+            break;
+    }
+    host_storage_done_hook = NULL;
+    host_storage_set_latency(2);
+    nd_bus_pio_get_stats(&st);
+
+    CHECK_EQ(a, 0140010u, "all: first floppy ended, no error");
+    CHECK_EQ(b, 0140010u, "all: second floppy ended, no error");
+    CHECK((c & 0034u) == 0010u, "all: SMD ended, no error");
+    CHECK_EQ(bad_words(02000u), 0u, "all: first floppy's words, in its place");
+    CHECK_EQ(bad_words(06000u), 0u, "all: second floppy's words, in its place");
+    CHECK_EQ(bad_words(012000u), 0u, "all: SMD's words, in its place");
+    CHECK_EQ(hdlc_bad(0u), 0u, "all: first HDLC has what the second one sent");
+    CHECK_EQ(hdlc_bad(1u), 0u, "all: second HDLC has what the first one sent");
+    CHECK(g_ram_above > 2u * 2u * 812u, "all: HDLC words counted apart");
+    CHECK_EQ(st.dma_words - st0.dma_words - g_ram_above, 3u * 1024u + 2u * (12u + 6u), "all: every word once");
+    CHECK_EQ(g_all_late, 0u, "all: every cycle answered");
+    CHECK_EQ(g_all_wrong, 0u, "all: ... by the right controller");
+    for (t = 0u; t < ALL_TERMS; t++)
+        for (i = 0u; i < 26u; i++)
+            if (got_n[t] != 26u || (got[t][i] & 0177u) != ((0101u + i + t) & 0177u))
+                bad++;
+    CHECK_EQ(bad, 0u, "all: each terminal's characters on its own line, in order");
+    CHECK_EQ(g_all_busy, 3u, "all: the disc side was busy after each disc access");
+    /* An interrupt raised by the disc side, when a command ends, reaches its line
+     * and is found by the search. */
+    CHECK(wait_mask(0u), "all: no line low");
+    g_mem[0120u + 6u] = 0u;
+    CHECK(iox_write(01575u, 0u) && iox_write(01577u, 0120u) && iox_write(01573u, 000402u),
+          "all: second floppy GO with interrupt");
+    for (i = 0u; i < 400u && nd_devices_int_bits() == 0u; i++)
+        run_cycles(2000u);
+    CHECK(wait_mask(0x02u), "all: BINT11 low when the command has ended");
+    {
+        bool ours, ok;
+        CHECK(ident(11u, &ours, &ok) == 022u && ours && ok, "all: the search finds the second floppy");
+    }
+    CHECK(wait_mask(0u), "all: and the line is released");
+    /* The second HDLC, transmitter interrupt, level 12: an empty list ends at once. */
+    g_mem[HDLC_MEM(1u) + 0300u] = 0u;
+    CHECK(iox_write(01660u + 013u, 000034u) && hdlc_cmd(1u, 4u, HDLC_MEM(1u) + 0300u),
+          "all: HDLC with interrupt");
+    CHECK(wait_mask(0x04u), "all: BINT12 low");
+    {
+        bool ours, ok;
+        CHECK(ident(12u, &ours, &ok) == 0151u && ours && ok, "all: the search finds the second HDLC");
+    }
+    CHECK(wait_mask(0u), "all: and that line is released");
+
+    /* The disc side keeps the interrupt out where it changes registers. */
+    i = g_lock_calls;
+    nd_devices_tick();                          /* the rest of a round */
+    nd_devices_tick();                          /* and a whole one     */
+    CHECK(g_lock_calls - i >= 3u, "all: floppies and SMD take the lock in their tick");
+    CHECK_EQ(g_lock_held, 0, "all: and give it back");
+
+    /* The CPU leaves little of the bus free here; without the interrupt starting
+     * the next word it would be one at most. */
+    CHECK(g_all_most_words > 20u, "all: DMA words went on while the disc side was busy");
+    printf("  %u characters, up to %u DMA words during 200 us of busy disc side\n",
+           g_all_chars, g_all_most_words);
+    expect_clean("all controllers");
+}
+
+/* ---- 9. our own memory ---------------------------------------------------- *
+ * (Ronny, 2026-12-29) "we can't go via the ndbus for memory read write if its to
+ * ourselves". LOKI's memory card at 1M words, 16K words long; the floppy reads
+ * 1024 words that begin 100 words before its end: those go straight into it, the
+ * rest, past its end, over the bus. The words live in PSRAM on the board. */
+static uint32_t g_own[ND_MEMCARD_UNIT_WORDS];
+
+static uint32_t own_load(void *ctx, uint32_t i)
+{
+    (void)ctx;
+    return g_own[i];
+}
+
+static void own_store(void *ctx, uint32_t i, uint32_t w)
+{
+    (void)ctx;
+    g_own[i] = w;
+}
+
+static const nd_memcard_store g_own_store = { own_load, own_store, NULL, ND_MEMCARD_UNIT_WORDS };
+
+const nd_memcard_store *nd_memcard_psram_store(void)
+{
+    return &g_own_store;
+}
+
+static void test_own_memory(void)
+{
+    const uint32_t   start = 04000000u, to = start + ND_MEMCARD_UNIT_WORDS - 100u;
+    ndm_config       cfg;
+    nd_bus_pio_stats st0, st;
+    unsigned         i, bad = 0u;
+    uint16_t         v = 0u;
+
+    printf("test_own_memory\n");
+    run_cycles(50000u);
+    ndm_config_defaults(&cfg);
+    CHECK(ndm_config_set_memory(&cfg, true, start, ND_MEMCARD_UNIT_WORDS) == NULL, "own: memory set");
+    host_config_set(&cfg);
+    nd_devices_init();
+    machine_reset();
+    run_cycles(60000u);
+    nd_bus_pio_get_stats(&st0);
+    floppy_read_block(01560u, 0072u, to & 0177777u);
+    g_mem[0072u + 2u] = (uint16_t)(to >> 16);
+    for (i = 0u; i < 2000u && (v & 0010u) == 0u; i++)
+    {
+        run_cycles(2000u);
+        if (!iox_read(01562u, &v))
+            bad++;
+    }
+    nd_bus_pio_get_stats(&st);
+    CHECK_EQ(v, 0140010u, "own: floppy ended, no error");
+    for (i = 0u; i < 1024u; i++)
+    {
+        const uint16_t want = (uint16_t)((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]);
+        const uint16_t got  = (i < 100u)
+            ? nd_memcard_mem_read(nd_devices_memcard(), to + i).data
+            : g_mem[(to + i) % TEST_RAM_WORDS];
+        if (got != want)
+            bad++;
+    }
+    CHECK_EQ(bad, 0u, "own: every word in its place, every cycle answered");
+    CHECK_EQ(st.dma_words - st0.dma_words, 12u + 6u + 924u, "own: only the others went over the bus");
+    expect_clean("own memory");
 }
 
 int main(void)
@@ -619,6 +1063,9 @@ int main(void)
     test_devices_master_clear();
     test_slow_write();
     test_writes_during_work();
+    test_bus_never_waits_for_disc();
+    test_all_controllers_at_once();
+    test_own_memory();
 
     TD_DONE();
 }

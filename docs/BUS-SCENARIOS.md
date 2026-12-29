@@ -21,19 +21,41 @@ Primary sources (read for this doc):
 - `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)` — the wire-protocol reference the C ports cite.
 
 **Who calls the handshake.** The polled backend (`nd_bus_gpio.c`) calls it from the bus loop. The PIO
-engine (`nd_bus_pio.c`) calls it from interrupts, one step each, and the bus task works on the devices
-in between; a read or an IDENT waits for the end of a piece of that work, a write does not. The steps
-and the C states: `docs/PIO-BUS-ENGINE.md`, "An IOX cycle to us" and "The interrupts".
+engine (`nd_bus_pio.c`) calls it from interrupts, one step each. A register access, an IDENT, the next
+DMA word and a master clear are done inside that interrupt, whatever the bus task is doing: **nothing on
+the bus waits for disc work**. The bus task on the same core does the disc work, and core 0 the SD card.
+The steps and the C states: `docs/PIO-BUS-ENGINE.md`, "An IOX cycle to us" and "The interrupts".
 
 ```mermaid
 flowchart TD
     CAUSE["BIOXE, BINIDENT or BMCL fell<br/>address or data read<br/>answer or DMA cycle ended"] --> STEP["interrupt on core 1:<br/>one step of the C state machine"]
     STEP --> ASK{"device needed?"}
     ASK -->|"no"| QUEUE["queue the next PIO step"]
-    ASK -->|"write"| TAKE["word into the write queue"] --> QUEUE
-    ASK -->|"read or IDENT"| FREE{"bus task working<br/>on a device?"}
-    FREE -->|"no"| DO["queued writes first,<br/>then ask the device"] --> QUEUE
-    FREE -->|"yes"| WAIT["wait: the end of that work<br/>makes the same step again"] --> DO
+    ASK -->|"read, write or IDENT"| DO["the controller at that address<br/>does it now, in the interrupt"] --> QUEUE
+    STEP -->|"our DMA word ended"| WORD["store it, start the next word<br/>of the same request"]
+    STEP -->|"BMCL"| CLEAR["bus released,<br/>every controller cleared"]
+```
+
+A command that needs the disc, from the GO to the interrupt:
+
+```mermaid
+sequenceDiagram
+    participant ND as ND-100
+    participant BUS as Bus side (core 1, interrupt)
+    participant DISC as Disc side (core 1, bus task)
+    participant SD as SD card (core 0)
+    ND->>BUS: IOX write, GO
+    BUS-->>ND: answered, the command is noted
+    DISC->>DISC: next tick sees the GO
+    DISC->>SD: sector request, rings core 0
+    ND->>BUS: IOX read, status
+    BUS-->>ND: busy, answered at once
+    SD->>DISC: sector is in the buffer, rings core 1
+    DISC->>BUS: DMA request with the controller's own buffer
+    BUS->>ND: DMA words, one after the other
+    BUS->>DISC: all words moved
+    DISC->>BUS: status ready, interrupt wanted
+    BUS->>ND: BINT
 ```
 
 ---

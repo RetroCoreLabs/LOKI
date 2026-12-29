@@ -10,7 +10,8 @@
 ** this file only provides the storage and the console self-test.         **
 **                                                                        **
 ** NOT DONE: the bus side. nd_bus_slave ignores memory cycles (BMEM~), so **
-** no real ND memory cycle reaches the card yet.                          **
+** no real ND memory cycle reaches the card yet. LOKI's own controllers do **
+** reach it: the DMA engine moves their words straight to and from it.    **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
