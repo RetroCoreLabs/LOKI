@@ -147,6 +147,23 @@ A core-0 layer BELOW the `nd_storage_dev` seam, transparent to every device driv
   92 994 reads, 0 mismatch / 0 durability / 0 consistency fails, CRC `a0127939` ==
   `a0127939`, no crash.**
 
+### Checksums between LOKI and the SD card
+
+Every command and every 512-byte block carries a checksum (CRC-7 and CRC-16 of the SD standard), both ways.
+At start LOKI tells the card to check what it receives (CMD59) and finds out whether it does, with a command
+whose checksum is wrong on purpose. What was damaged on the way is refused by the side that receives it and
+sent again, three tries in all; then the read or write fails. A damaged block is never stored and never handed on.
+`dos` shows it:
+
+```
+CHECKSUM  both ways, 0 damaged on the way since start
+```
+
+A number that grows means a bad contact or a bad card. A card that does not know the command works as before;
+the line then says that writes are not checked. Code: `src/fs/sd_proto.c`, test `host_sd_proto`. On the rev1 board a
+firmware that spoiled the checksum of every 50th block had 1368 blocks refused in 32 MB, and the file was right.
+The cost: writing 16 MB goes about 4 % slower (457 against 477 KB/s).
+
 ## 3.5 Test & validation strategy
 
 Tests must **enforce** simultaneous contention, not merely allow it. Three layers:

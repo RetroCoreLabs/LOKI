@@ -13,9 +13,10 @@
 ** on-device code (sd_spi.c passing the real transport) and the host test   **
 ** (passing a fake) run the IDENTICAL protocol bytes.                       **
 **                                                                        **
-** Behaviour is byte-identical to the old in-line sd_spi.c: same command    **
-** order, same hard-coded CRCs (CMD0=0x95, CMD8=0x87), same retry counts    **
-** and 1 s ACMD41/CMD1 windows, same SDHC-vs-byte addressing.               **
+** Same command order, retry counts, 1 s ACMD41/CMD1 windows and SDHC-vs-   **
+** byte addressing as the old in-line sd_spi.c. New since then: every       **
+** command and block carries its CRC, the card is told to check them        **
+** (CMD59), and what was damaged on the way is sent again.                  **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -77,8 +78,12 @@ bool sd_proto_read_blocks(const sd_transport *t, sd_type_t type,
 bool sd_proto_write_blocks(const sd_transport *t, sd_type_t type,
                            const uint8_t *src, uint32_t sector, uint32_t count);
 
-/** Blocks read so far whose CRC did not match (each one failed its read). */
+/** Commands and blocks damaged on the way so far, to or from the card. Each was
+ *  tried again; three times in a row fails the read or write. */
 uint32_t sd_proto_crc_errors(void);
+
+/** Does this card check what we send? Found out at init. */
+bool sd_proto_card_checks(void);
 
 /** Flush: assert CS, wait for non-busy, release. */
 bool sd_proto_sync(const sd_transport *t);

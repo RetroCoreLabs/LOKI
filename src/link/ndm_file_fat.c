@@ -328,13 +328,8 @@ static uint8_t f_rename_op(void *c, const char *from, const char *to)
     rc = may_change(from);
     if (rc == 0u)
         rc = may_change(to);
-    if (rc == 0u && !ndm_file_path_same(to, from))
-    {
-        uint32_t at = ndm_place_of(from);
-
-        if (ndm_place_of(to) != at && ndm_place_inside(to, at))
-            rc = NDM_LINK_ERR_BAD_DATA;         /* a folder into itself: FatFs would do it */
-    }
+    if (rc == 0u && !ndm_file_path_same(to, from) && ndm_into_itself(from, to))
+        rc = NDM_LINK_ERR_BAD_DATA;             /* FatFs would do it */
     if (rc == 0u)
         rc = code_of(f_rename(from, to));
     ndm_media_unlock();

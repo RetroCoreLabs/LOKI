@@ -71,7 +71,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `mkdir <path>` | | make a directory |
 | `mktape <file.tap> <MB>` | | make an empty tape for the SCSI tape drive, 1-500 MB |
 | `copy <src> <dst>` | | copy a file |
-| `rename <old> <new>` | | rename (not an image in a drive: eject it first) |
+| `rename <old> <new>` | | rename, or move to another folder (not an image in a drive: eject it first; not a folder into itself) |
 | `delete <file\|dir>` | | delete (dir must be empty; not an image in a drive: eject it first) |
 | `del` / `erase` / `rm` | | hidden aliases for `delete` |
 | `type <file>` | | print a text file |

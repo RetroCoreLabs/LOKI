@@ -85,6 +85,56 @@ static const char *from_top(const char *path)
     return full;
 }
 
+/* "/a/./b/../c" -> "/a/c", in place; "\\" counts as "/", as in FatFs. */
+static void tidy(char *path)
+{
+    const char *in  = path;
+    char       *out = path;
+    size_t      n;
+
+    while (*in != '\0')
+    {
+        while (*in == '/' || *in == '\\')
+            in++;
+        n = strcspn(in, "/\\");
+        if (n == 2u && in[0] == '.' && in[1] == '.')
+        {
+            while (out > path && *--out != '/')
+                ;
+        }
+        else if (n > 0u && !(n == 1u && in[0] == '.'))
+        {
+            *out++ = '/';
+            memmove(out, in, n);
+            out += n;
+        }
+        in += n;
+    }
+    if (out == path)
+        *out++ = '/';
+    *out = '\0';
+}
+
+bool ndm_into_itself(const char *from, const char *to)
+{
+    static char whole[PATH_ROOM];
+    uint32_t    at;
+    bool        yes = false;
+
+    ndm_media_lock();
+    at = ndm_place_of(from);
+    if (at != 0u && ndm_place_of(to) != at)         /* the same: only other capitals */
+    {
+        if (to[0] == '0' && to[1] == ':')           /* the card's own name in FatFs */
+            to += 2;
+        snprintf(whole, sizeof(whole), "%s", from_top(to));
+        tidy(whole);
+        yes = ndm_place_inside(whole, at);
+    }
+    ndm_media_unlock();
+    return yes;
+}
+
 bool ndm_image_in_use(const char *path, bool surely, bool *writable, char *where, size_t wn)
 {
     static char full[PATH_ROOM];

@@ -27,6 +27,11 @@ uint32_t ndm_place_of(const char *path);
 /** Is `path` the thing kept at `at`, or inside it? `path` from the top ("/"). */
 bool ndm_place_inside(const char *path, uint32_t at);
 
+/** Would renaming `from` to `to` move a folder into itself? FatFs does it when
+ *  asked, and the folder and all in it can then not be reached any more. Both
+ *  may be relative to the current folder, with "." and "..". */
+bool ndm_into_itself(const char *from, const char *to);
+
 /** Is an attached image this file, or inside this folder?
  *  @param surely   also find it under its other names; that reads the card, so
  *                  leave it out for every line of a long list

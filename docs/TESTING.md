@@ -78,7 +78,7 @@ The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 | `host_config_cmd` | the configuration logic the firmware runs: boot order (flash, else the SD card, else the factory set and the old `/ndm.cfg`), every `config` command, the flash read-back, the unsaved and restart warnings, floppy swaps, against a fake flash sector, SD card, media layer and console | `ndm_config_cmd.c` (the board half, `ndm_config_fw.c`, is the table in `ndm_config_port.h`) |
 | `host_media_parse` | the `/ndm.cfg` line parser | `ndm_media_parse.c` |
 | `host_sd_csd` | SD CSD v1/v2 capacity bit-math | `sd_csd.c` |
-| `host_sd_proto` | SD-over-SPI init FSM vs a scripted fake card | `sd_proto.c`, `sd_csd.c` |
+| `host_sd_proto` | SD-over-SPI init FSM vs a scripted fake card; checksums both ways: a damaged command or block is refused, sent again, and never stored | `sd_proto.c`, `sd_csd.c` |
 | `host_intmap` | interrupt_bits → 4-bit sum + lowest level | `nd_intmap.c` |
 | `host_dbg_fmt` | the bus-debug event BODY decode (octal, packed fields, IO_OP) | `ndm_dbg_fmt.c` |
 | `host_blockcache` | the PSRAM cache: LRU, hit/miss, write-through, per-unit keying, eviction, range-span, invalidate | `ndm_blockcache.c` |

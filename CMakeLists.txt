@@ -592,6 +592,8 @@ endif()
 # doubles it. -g stays, so it can still be stepped, only less line by line.
 file(GLOB NDM_BUS_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/bus/nd_*.c)
 set_property(SOURCE ${NDM_BUS_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -O2)
+# The checksum of every SD card sector is worked out here, byte by byte.
+set_property(SOURCE src/fs/sd_proto.c APPEND PROPERTY COMPILE_OPTIONS -O2)
 target_compile_options(nddevicecore PRIVATE -O2)
 
 pico_add_extra_outputs(ndmodule)

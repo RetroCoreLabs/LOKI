@@ -123,6 +123,38 @@ static int count(const char *path, const char *want)
     return n;
 }
 
+/* As the console asks: from the current folder, and by every way to write it. */
+static void test_into_itself(bool fat)
+{
+    CHECK_EQ(ndm_fs_mount(), FR_OK, "mounted");
+    CHECK(f_mkdir("/longfolder") == FR_OK && f_mkdir("/longfolder/b") == FR_OK && f_mkdir("/other") == FR_OK,
+          "folders");
+    CHECK(ndm_into_itself("/longfolder", "/longfolder/x"), "straight into itself");
+    CHECK(ndm_into_itself("/longfolder", "/LONGFOLDER/b/x"), "deeper, other capitals");
+    CHECK(ndm_into_itself("longfolder", "longfolder/b/x"), "from the top folder");
+    CHECK(ndm_into_itself("/longfolder", "0:/longfolder/x"), "with the card's name");
+    CHECK(ndm_into_itself("/longfolder", "\\longfolder\\x"), "the other slash");
+    CHECK(!ndm_into_itself("/longfolder", "/LongFolder"), "only other capitals");
+    CHECK(!ndm_into_itself("/longfolder", "/longfolder2"), "a name that starts the same");
+    CHECK(!ndm_into_itself("/longfolder", "/other/longfolder"), "into another one");
+    CHECK(!ndm_into_itself("/longfolder/b", "/longfolder/c"), "beside itself");
+    CHECK(!ndm_into_itself("/README", "/other/README"), "a file");
+    if (fat)                                    /* exFAT has no ".." and no short names */
+    {
+        CHECK(ndm_into_itself("/longfolder", "/LONGFO~1/x"), "by its short name");
+        CHECK(ndm_into_itself("/longfolder", "/other/../longfolder/b/x"), "the long way round");
+        CHECK(!ndm_into_itself("/longfolder", "/longfolder/../new"), "in and out again is not in");
+        CHECK_EQ(f_chdir("/longfolder/b"), FR_OK, "stand in it");
+        CHECK(ndm_into_itself("/longfolder", "x"), "to where we stand");
+        CHECK(ndm_into_itself("..", "./x"), "both short");
+        CHECK(!ndm_into_itself("/longfolder", "../../new"), "out of it");
+        CHECK_EQ(f_chdir("/"), FR_OK, "back");
+    }
+    CHECK(f_unlink("/longfolder/b") == FR_OK && f_unlink("/longfolder") == FR_OK && f_unlink("/other") == FR_OK,
+          "gone again");
+    ndm_fs_unmount();
+}
+
 static void test_card(BYTE type)
 {
     static uint8_t work[4096];
@@ -187,6 +219,7 @@ static void test_card(BYTE type)
         CHECK_EQ(f_chdir("/"), FR_OK, "back");
         ndm_fs_unmount();
     }
+    test_into_itself(fat);
     if (fat)
     {
         CHECK_EQ(put("/floppy/ALONGN~1.IMG", "bad", true), NDM_LINK_ERR_IN_USE, "by its short name");

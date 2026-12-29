@@ -139,6 +139,9 @@ static void report_card(void)
     printf("CARD      %s\r\n", sd_type_name());
     printf("BUS       SPI 1-bit @ %lu kHz\r\n",
            (unsigned long)(sd_get_clk_hz() / 1000));
+    printf("CHECKSUM  %s, %lu damaged on the way since start\r\n",
+           sd_proto_card_checks() ? "both ways" : "reading only: this card does not check writes",
+           (unsigned long)sd_proto_crc_errors());
 
     if (sd_sector_count() != 0)
     {
@@ -524,6 +527,12 @@ static void dos_rename(const char *args)
     if (refuse_in_use("rename", from))
     {
         ndm_media_unlock();
+        return;
+    }
+    if (ndm_into_itself(from, to))
+    {
+        ndm_media_unlock();
+        printf("rename: '%s' is inside '%s': a folder cannot be moved into itself\r\n", to, from);
         return;
     }
     fr = f_rename(from, to);

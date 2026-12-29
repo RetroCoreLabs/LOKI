@@ -44,6 +44,42 @@ static uint32_t     g_last_arg;   /* its arg (for LBA-addressing checks)       *
 static uint8_t      g_block[512]; /* data the fake returns for a block read     */
 static uint32_t     g_ticks;      /* monotonically increasing ms counter        */
 
+/* What the card does with checksums and with blocks written to it. */
+static bool         g_knows_crc;  /* it has CMD59                               */
+static bool         g_ignores_crc;/* it says yes to CMD59 and does nothing      */
+static bool         g_crc_on;     /* told to check                              */
+static uint8_t      g_frame[6];   /* the command as it arrived                  */
+static uint8_t      g_store[64][512];                /* its sectors 0..63        */
+static uint8_t      g_wbuf[512];  /* the block coming in                        */
+static uint16_t     g_wcrc;
+static int          g_wcrc_left;  /* CRC bytes of it still to come              */
+static bool         g_multi;      /* in CMD25: until the stop token or CMD12    */
+static bool         g_refused;    /* refused a block: deaf until CMD12          */
+static uint32_t     g_waddr;
+static int          g_stops, g_blocks_in;            /* CMD12 / blocks seen      */
+static int          g_hurt_data;  /* damage a bit in so many blocks to the card */
+static int          g_hurt_cmd17; /* ... and in so many CMD17/24                */
+static bool         g_write_error;/* the card cannot store it: not our wire     */
+static bool         g_wrong_frame;/* a command arrived with a wrong CRC, checked
+                                   * here whether or not the card would          */
+
+static uint8_t card_crc7(const uint8_t *p, int n)     /* bit by bit from the top */
+{
+    unsigned reg = 0u;
+    int      i, k;
+
+    for (i = 0; i < n; i++)
+        for (k = 7; k >= 0; k--)
+        {
+            const unsigned in = ((unsigned)p[i] >> k) & 1u, top = (reg >> 6) & 1u;
+
+            reg = (reg << 1) & 0x7Fu;
+            if (in != top)
+                reg ^= 0x09u;
+        }
+    return (uint8_t)((reg << 1) | 1u);
+}
+
 static void rpush(uint8_t b) { g_ring[g_rtail & 4095u] = b; g_rtail++; }
 static uint8_t rpop(void)
 {
@@ -54,16 +90,21 @@ static uint8_t rpop(void)
 /* A command frame just completed: queue the card's response bytes. */
 /* The card's CRC-16, bit by bit: not the table the code under test uses. */
 static bool g_flip_bit;     /* damage one data bit on the way to the host */
+static int  g_flip_times;   /* ... in so many blocks only                  */
 static void rpush_block(const uint8_t *p, int n)
 {
     uint16_t crc = 0;
     int i, k;
+    const bool hurt = g_flip_bit || g_flip_times > 0;
+
+    if (g_flip_times > 0)
+        g_flip_times--;
     for (i = 0; i < n; i++)
     {
         crc ^= (uint16_t)(p[i] << 8);
         for (k = 0; k < 8; k++)
             crc = (uint16_t)((crc & 0x8000u) ? ((unsigned)crc << 1) ^ 0x1021u : (unsigned)crc << 1);
-        rpush((uint8_t)(p[i] ^ ((g_flip_bit && i == n / 2) ? 0x08u : 0u)));
+        rpush((uint8_t)(p[i] ^ ((hurt && i == n / 2) ? 0x08u : 0u)));
     }
     rpush((uint8_t)(crc >> 8));
     rpush((uint8_t)crc);
@@ -71,11 +112,39 @@ static void rpush_block(const uint8_t *p, int n)
 
 static void complete_command(uint8_t cmd, uint32_t arg)
 {
+    const bool good = card_crc7(g_frame, 5) == g_frame[5];
+
+    if (g_refused && cmd != 12u)
+        return;                                 /* it waits for CMD12 */
+    if (!good)
+    {
+        g_wrong_frame = true;
+        if (g_crc_on && !g_ignores_crc)
+        {
+            rpush(0x08);                        /* CRC error, not carried out */
+            return;
+        }
+    }
     g_last_cmd = cmd;
     g_last_arg = arg;
 
     switch (cmd)
     {
+    case 59:
+        g_crc_on = g_knows_crc && (arg & 1u) != 0u;
+        rpush(g_knows_crc ? 0x00u : 0x04u);
+        break;
+    case 12:
+        g_stops++;
+        g_multi = g_refused = false;
+        g_rhead = g_rtail;                      /* stops what it was sending */
+        rpush(0xFFu); rpush(0x00);              /* a stuff byte, then R1 */
+        break;
+    case 24: case 25:
+        g_waddr = (g_prof == PROF_SDHC) ? arg : arg / 512u;
+        g_multi = cmd == 25u;
+        rpush(0x00);
+        break;
     case 0:  rpush(g_card_present ? 0x01u : 0xFFu); break;  /* CMD0 -> idle / no card */
     case 8:  /* CMD8: v2 echoes 0x1AA; v1/MMC reject as illegal command */
         if (g_prof == PROF_SDHC || g_prof == PROF_SD2)
@@ -127,20 +196,71 @@ static void complete_command(uint8_t cmd, uint32_t arg)
     }
 }
 
+/* A whole block and its CRC are there: take it or not. */
+static void block_arrived(void)
+{
+    uint16_t crc = 0;
+    int      i, k;
+
+    for (i = 0; i < 512; i++)
+        for (crc ^= (uint16_t)(g_wbuf[i] << 8), k = 0; k < 8; k++)
+            crc = (uint16_t)((crc & 0x8000u) ? ((unsigned)crc << 1) ^ 0x1021u : (unsigned)crc << 1);
+    g_blocks_in++;
+    if (g_refused)
+        return;                                 /* deaf: no answer */
+    if (g_crc_on && !g_ignores_crc && crc != g_wcrc)
+    {
+        rpush(0xEB);                            /* CRC error */
+        g_refused = g_multi;
+        return;
+    }
+    if (g_write_error)
+    {
+        rpush(0xED);                            /* write error */
+        g_refused = g_multi;
+        return;
+    }
+    memcpy(g_store[g_waddr % 64u], g_wbuf, 512);
+    g_waddr++;
+    rpush(0xE5);
+    rpush(0x00); rpush(0x00);                   /* busy a while */
+}
+
 static uint8_t fk_xchg(void *ctx, uint8_t out)
 {
     (void)ctx;
+    if (g_wcrc_left > 0)                        /* the two after a block */
+    {
+        g_wcrc = (uint16_t)((g_wcrc << 8) | out);
+        if (--g_wcrc_left == 0)
+            block_arrived();
+        return 0xFFu;
+    }
     if (g_arg_left > 0)
     {
+        g_frame[6 - g_arg_left] = out;
         if (g_arg_left >= 2)                    /* the 4 arg bytes (not the CRC) */
             g_cmd_arg = (g_cmd_arg << 8) | out;
         if (--g_arg_left == 0)
             complete_command(g_cmd, g_cmd_arg);
         return 0xFFu;
     }
+    if (out == 0xFDu)                           /* the stop token */
+    {
+        CHECK(g_multi && !g_refused, "the stop token only ends a write that goes well");
+        g_multi = false;
+        return 0xFFu;
+    }
     if ((out & 0xC0u) == 0x40u)                 /* command index 0b01cccccc      */
     {
         g_cmd     = out & 0x3Fu;
+        g_frame[0] = out;
+        if (g_hurt_cmd17 > 0 && (g_cmd == 17u || g_cmd == 24u))
+        {
+            g_hurt_cmd17--;
+            g_frame[0] ^= 0x01u;                /* it hears CMD16 or CMD25 */
+            g_cmd ^= 0x01u;
+        }
         g_cmd_arg = 0;
         g_arg_left = 5;                          /* 4 arg + 1 CRC                 */
         return 0xFFu;
@@ -157,10 +277,15 @@ static void fk_read(void *ctx, uint8_t *dst, uint32_t n)
 
 static void fk_write(void *ctx, const uint8_t *src, uint32_t n)
 {
-    (void)ctx; (void)src; (void)n;              /* card sinks the written block   */
-    /* write_data() next clocks 2 dummy CRC bytes then reads the DATA RESPONSE.
-     * Queue two fillers + an accepted token (xxx0_0101 -> &0x1F == 0x05). */
-    rpush(0x00); rpush(0x00); rpush(0xE5);
+    (void)ctx;
+    CHECK_EQ(n, 512u, "a whole block");
+    memcpy(g_wbuf, src, 512);
+    if (g_hurt_data > 0)
+    {
+        g_hurt_data--;
+        g_wbuf[300] ^= 0x10u;
+    }
+    g_wcrc_left = 2;
 }
 
 static void fk_cs(void *ctx, bool select)
@@ -186,7 +311,91 @@ static void reset_card(card_profile p)
     g_cmd = g_cmd_arg = 0;
     g_last_cmd = 0; g_last_arg = 0;
     g_ticks = 0;
+    g_knows_crc   = true;
+    g_ignores_crc = g_crc_on = g_multi = g_refused = g_write_error = false;
+    g_wcrc_left   = g_hurt_data = g_hurt_cmd17 = g_flip_times = g_stops = g_blocks_in = 0;
     for (i = 0; i < 512; i++) g_block[i] = (uint8_t)(i * 7u + 3u);   /* a pattern */
+}
+
+/* Checksums both ways: the card is told to check, damage is sent again. */
+static void test_checks(void)
+{
+    static uint8_t out[4 * 512], in[4 * 512];
+    sd_type_t type;
+    uint32_t  sectors, before;
+    unsigned  k;
+
+    for (k = 0u; k < sizeof out; k++)
+        out[k] = (uint8_t)(k * 13u + (k >> 9));
+
+    for (k = 0u; k < 4u; k++)
+    {
+        reset_card((card_profile)k);
+        CHECK(sd_proto_init(&FAKE, &type, &sectors) && g_crc_on && sd_proto_card_checks(),
+              "every kind of card is told to check, and found to do it");
+        CHECK_EQ(sectors, FAKE_SECTORS, "finding out leaves nothing behind on the wire");
+    }
+    reset_card(PROF_SDHC);
+    g_knows_crc = false;
+    CHECK(sd_proto_init(&FAKE, &type, &sectors) && !sd_proto_card_checks(), "a card without CMD59 still works");
+    CHECK(sd_proto_write_blocks(&FAKE, type, out, 3u, 2u) && memcmp(g_store[3], out, 1024) == 0, "and is written");
+    reset_card(PROF_SDHC);
+    g_ignores_crc = true;
+    CHECK(sd_proto_init(&FAKE, &type, &sectors) && !sd_proto_card_checks(), "one that only says yes is seen through");
+    CHECK_EQ(sectors, FAKE_SECTORS, "its answer is read to the end");
+
+    reset_card(PROF_SDHC);
+    CHECK(sd_proto_init(&FAKE, &type, &sectors), "init");
+    g_wrong_frame = false;
+    CHECK(sd_proto_write_blocks(&FAKE, type, out, 8u, 4u) && memcmp(g_store[8], out, 2048) == 0, "4 blocks arrive");
+    CHECK(sd_proto_write_blocks(&FAKE, type, out + 512, 20u, 1u) && memcmp(g_store[20], out + 512, 512) == 0,
+          "1 block arrives");
+    CHECK(sd_proto_read_blocks(&FAKE, type, in, 5u, 1u) && sd_proto_read_blocks(&FAKE, type, in, 5u, 2u), "reads");
+    CHECK(!g_wrong_frame, "every command had the right CRC");
+
+    /* damaged on the way out */
+    memset(g_store, 0, sizeof g_store);
+    before      = sd_proto_crc_errors();
+    g_hurt_data = 1;
+    CHECK(sd_proto_write_blocks(&FAKE, type, out, 20u, 1u) && memcmp(g_store[20], out, 512) == 0,
+          "1 block, damaged once: sent again, and right");
+    g_hurt_data = 2;
+    g_stops     = 0;
+    CHECK(sd_proto_write_blocks(&FAKE, type, out, 8u, 4u) && memcmp(g_store[8], out, 2048) == 0,
+          "4 blocks, damaged twice: right at the third try");
+    CHECK_EQ(g_stops, 2, "each stopped with CMD12");
+    CHECK_EQ(sd_proto_crc_errors() - before, 3u, "counted");
+    memset(g_store, 0, sizeof g_store);
+    g_hurt_data = 3;
+    g_blocks_in = 0;
+    CHECK(!sd_proto_write_blocks(&FAKE, type, out, 20u, 1u), "damaged every time: the write fails");
+    CHECK_EQ(g_blocks_in, 3, "after three tries");
+    CHECK_EQ(g_store[20][300], 0, "and nothing damaged is stored");
+    g_hurt_data = 3;
+    CHECK(!sd_proto_write_blocks(&FAKE, type, out, 8u, 4u), "4 blocks the same");
+    CHECK(!g_refused && !g_multi && sd_proto_write_blocks(&FAKE, type, out, 8u, 4u) &&
+          memcmp(g_store[8], out, 2048) == 0, "the card is not left waiting: the next write works");
+
+    /* the card cannot store it: another try would not help */
+    g_write_error = true;
+    g_blocks_in   = 0;
+    before        = sd_proto_crc_errors();
+    CHECK(!sd_proto_write_blocks(&FAKE, type, out, 8u, 4u), "a write error fails");
+    CHECK_EQ(g_blocks_in, 1, "at once");
+    CHECK(!g_refused && sd_proto_crc_errors() == before, "stopped, and not counted as damage");
+    g_write_error = false;
+
+    /* a damaged command: it hears another one, and must not carry it out */
+    before       = sd_proto_crc_errors();
+    g_hurt_cmd17 = 1;
+    CHECK(sd_proto_read_blocks(&FAKE, type, in, 5u, 1u) && memcmp(in, g_block, 512) == 0, "a damaged read command");
+    g_hurt_cmd17 = 1;
+    CHECK(sd_proto_write_blocks(&FAKE, type, out, 21u, 1u) && memcmp(g_store[21], out, 512) == 0,
+          "a damaged write command");
+    g_flip_times = 3;                           /* both blocks, then the first */
+    CHECK(sd_proto_read_blocks(&FAKE, type, in, 5u, 2u) && memcmp(in + 512, g_block, 512) == 0,
+          "damaged on the way in, twice: read again");
+    CHECK_EQ(sd_proto_crc_errors() - before, 4u, "all counted");
 }
 
 int main(void)
@@ -281,7 +490,7 @@ int main(void)
         CHECK(!sd_proto_read_blocks(&FAKE, SD_TYPE_SDHC, buf, 5u, 1u), "damaged bit: single read fails");
         CHECK(!sd_proto_read_blocks(&FAKE, SD_TYPE_SDHC, two, 5u, 2u), "damaged bit: 2-block read fails");
         g_flip_bit = false;
-        CHECK_EQ(sd_proto_crc_errors() - before, 2u, "damaged bit: both counted");
+        CHECK_EQ(sd_proto_crc_errors() - before, 6u, "damaged bit: three tries each, all counted");
     }
 
     /* --- multi-block write: ACMD23 pre-erase + CMD25 + STOP token ------ */
@@ -295,5 +504,6 @@ int main(void)
         CHECK_EQ(g_last_cmd, 25u, "multi write: WRITE_MULTIPLE_BLOCK (CMD25) issued");
     }
 
+    test_checks();
     TD_DONE();
 }
