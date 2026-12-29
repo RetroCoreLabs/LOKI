@@ -915,9 +915,13 @@ cd <your nd100x checkout>   # https://github.com/RetroCoreLabs/nd100x
 ### LOKI's disc controllers in nd100x, under ND's own programs
 
 nd100x builds a second emulator, `nd100x_loki_discs`, when it is told where NDDeviceCore is
-(`-DND100X_NDDEVICECORE_DIR=<path>`). It is nd100x with its SMD and floppy controllers taken out and this
+(`-DND100X_NDDEVICECORE_DIR=<path>`). It is nd100x with its SMD, floppy, Winchester and SCSI controllers taken out and this
 card's put in (`tests/loki_discs.c`), so ND's test programs and SINTRAN run on the same code as the board.
 Run the same commands in `nd100x` and compare the screens; work on copies of the images.
+
+- Winchester: `--boot=wd --wd0=<image>`. SCSI: `--boot=scsi --scsi0=hdd:<image>`; discs only, a tape is refused.
+- The emulator puts the first blocks of an SMD or Winchester disc in memory itself, and for SCSI the start program of
+  ND's card, so the ND-100's own load command is not tested here.
 
 | Setting (environment) | Meaning |
 |---|---|
@@ -934,7 +938,9 @@ Programs on the TPE floppy 210523I01-XX-01D (`--boot=floppy`):
 - `LOAD DISC-TEMA`: the SMD controller, see nd100x `docs/DISC-TEMA-TESTING.md`.
 
 State on 2026-12-29: the floppy test runs without an error message; DISC-TEMA READ, COMPARE and FUNCTION
-give the same screens as nd100x's own controller; SINTRAN III K boots and lists its files. This shows the
+give the same screens as nd100x's own controller; SINTRAN III K boots and lists its files. SINTRAN III M boots from a
+Winchester disc and SINTRAN III K from a SCSI disc; files of 336 to 735 KB written there, read again after a restart
+and copied once more are equal to the originals, also with `LOKI_DISC_WAIT=5000 LOKI_DISC_PAUSE=263750`. This shows the
 controllers' behaviour, not the board's timing nor the bus pins.
 
 ### SINTRAN / RetroCore machines

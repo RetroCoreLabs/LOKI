@@ -107,6 +107,11 @@ config restart
 That is SCSI controller 0, with a disc at SCSI ID 0 and a tape at SCSI ID 4. A name that ends in `.tap` gives a tape drive, any other name a disc.
 Another image of the same
 sort goes in without a restart. An ID that had no drive, or changing a disc for a tape, needs save and restart.
+
+**Starting the ND-100 from a SCSI disc:** on ND's SCSI card a small processor hands the ND-100 the program that reads
+the first blocks. LOKI does not have that part, so the ND-100's load command cannot start from a disc on LOKI's SCSI
+controller. A running SINTRAN uses the discs and the tape.
+
 More in [STORAGE-AND-MEDIA.md](STORAGE-AND-MEDIA.md).
 
 ### Use a Winchester disc in place of the SMD disc
