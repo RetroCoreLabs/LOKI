@@ -67,7 +67,8 @@ The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 | `host_bus_ident_gate` | the IDENT chain gate: block before asserting, freeze at BAPR, answer or pass on; safety property checked every step | `nd_bus_ident_gate.c` |
 | `host_bus_grant_gate` | the DMA grant chain gate: block before BREQ, freeze at BMEM, take or pass on; alone and with the real DMA master behind it vs a BCU+memory model | `nd_bus_grant_gate.c`, `nd_bus_master.c` |
 | `host_pio_bus` | the PIO bus engine as pioasm assembles it, in a cycle-accurate PIO model (`pio_sim.c`), driven by the real driver, against the board and the bus timed in picoseconds: DMA cycle time against the 8 µs bus timer, address/data/direction set-up and hold, every latch's set-up and hold, no two drivers on BD or DBUS, grant taken or passed on, bus timeout and the BERROR latch; IOX read and write, cycles for other cards, interrupts and IDENT (answered or passed on, never both, no search cut short) at four bus-loop speeds; CPU cycles while a DMA word waits; a bus loop that is too slow; an answer that hangs; master clear in our DMA cycle, as a 60 ns pulse between two passes, and held (§7.7). How it works: §7.7. Needs `pioasm`; left out with a warning without it | `nd_bus_engine.pio`, `nd_bus_pio.c`, `nd_bus_slave.c`, `nd_bus_ident_gate.c` |
-| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, the same command again ends with the right data) and in the middle of its DMA words; register accesses while the disc side is busy for 1 ms; two floppy controllers, the SMD, eight terminals and the printer at work at once | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_pio_devices` | the firmware's real device registry (FAT build, device DMA on the pins) behind the PIO engine, on the same bus model: every IOX port, IDENT, interrupt + IDENT, the `1560&` floppy autoload and the booted program's 1024-word DMA; a master clear while the floppy's sector read is "on core 0" (devices back to their power-on words, interrupt released, the same command again ends with the right data) and in the middle of its DMA words; register accesses while the disc side is busy for 1 ms; two floppy controllers, the SMD, eight terminals and the printer at work at once; status reads do not wake the disc side, a write does | `nd_bus_pio.c`, `nd_devices.c`, `nd_master_clear.c`, `nd_terminal_backend.c`, `nd_ndmem.c` + NDDeviceCore; storage from `host_storage_stub.c` |
+| `host_two_cores` | the bus side and the disc side on two real threads at the same time, with the firmware's own lock: two floppy controllers, the SMD, two HDLC controllers and eight terminals both ways, interrupts and IDENT, commands called off by a device clear in the middle; every word and character checked, at least 40 rounds. `NDM_TWO_CORES_S` sets the seconds (default 2) | `nd_dev_lock.c`, `nd_devices.c`, `nd_ndmem.c` + NDDeviceCore |
 | `host_link_hdlc` | the RP2350 end of the HDLC messages against the ESP32's real route: two channels both ways with slow readers, a stopped controller, too long and bad frames, line and ESP lost in the middle of a frame | `ndm_link_hdlc.c`, `nd_hdlc_backend.c`, `ndm_hdlc_route.c` |
 | `host_master_clear` | master clear's queue helpers against the genuine NDDeviceCore DMA, storage and character queues (every request dropped as done + error with no callback, a started storage op reported, a character request in flight polled to its end, the same requests submitted again and completed), and the core 1 → core 0 event (one report per clear, none lost, none twice) | `nd_master_clear.c` |
 | `host_bus_arbiter` | the ownership arbiter + collision scenarios, invariant every step | `nd_bus_arbiter.c` |
@@ -789,6 +790,21 @@ answered with `ident`. The higher-level device drivers add `floppytest`, `smdtes
 ```
 
 Phases A–C need no hardware beyond the board.
+
+#### The thread checker (Linux or WSL)
+
+`host_two_cores` finds a wrong result only if two accesses meet at the wrong moment. The compiler's thread
+checker reports every use of shared data without the lock, whether it went wrong or not:
+
+```bash
+cmake -S test/host -B <build folder> -DCMAKE_C_FLAGS=-fsanitize=thread -DNDM_PIOASM=<path of pioasm>
+cmake --build <build folder> --target host_two_cores
+NDM_TWO_CORES_S=20 setarch -R <build folder>/host_two_cores
+```
+
+It must report nothing. Places that look at a flag without the lock on purpose say so in the code
+(`ND_UNLOCKED_LOOK`, `nd_look_flag()`; `__atomic` in the lock itself). With the lock taken out it reported
+over a hundred places (2026-12-29).
 
 #### Phase D: DONE (validated on hardware, 2026-07-19)
 

@@ -204,7 +204,8 @@ Failures are reported per bit or line with the J1 pin to look at.
 
 The ND-100 bus is asynchronous: a cycle must finish within **8 µs** (the bus controller's
 timeout). The card's firmware runs FreeRTOS on both RP2350 cores; the bus loop is a task pinned to
-core 1 at top priority, and PIO handles the short windows. Interrupts are answered with IDENT cycles
+core 1 at top priority, and PIO handles the short windows. Disc and terminal work is done on core 0,
+so the bus never waits for it. Interrupts are answered with IDENT cycles
 through a daisy chain; LOKI uses one PIO state machine and a mask of pending levels, with no CPLD.
 Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/ARCHITECTURE.md).
 

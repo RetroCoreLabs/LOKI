@@ -22,7 +22,7 @@
 **      interrupt. A command that was running is called off: its DMA       **
 **      moves no more words, and a disc access core 0 is doing runs to     **
 **      its end and starts nothing more. The character queues are emptied  **
-**      by the bus task (nd_devices_after_clear). nd_mcl_abort_dma and     **
+**      by the disc task (nd_devices_after_clear). nd_mcl_abort_dma and    **
 **      _storage below are not used for it any more.                       **
 **   3. an event to core 0: printed on the console and handed to every    **
 **      listener (the ESP32 link: MSG_BUS_MASTER_CLEAR, so its clients     **

@@ -39,6 +39,7 @@
 #include "test_pio_bus.c"
 
 #include "nd_devices.h"
+#include "nd_dev_lock.h"
 #include "nd_terminal_backend.h"
 #include "ndm_config.h"
 #include "nd_master_clear.h"
@@ -610,8 +611,21 @@ static unsigned g_busy_runs, g_busy_reads, g_busy_late_rd, g_busy_late_wr, g_bus
 static unsigned g_busy_wrong;
 static ps_t     g_busy_worst_rd, g_busy_worst_wr, g_busy_worst_id;
 
+/* How often the disc task would be woken. A status read must not do it while the
+ * controller waits for the SD card: the task goes before the SD card's on core 0,
+ * so an ND-100 that polls would hold up the very sector it waits for. */
+static unsigned g_wakes, g_wakes_reads, g_wakes_write;
+
+static void count_wake(void)
+{
+    g_wakes++;
+}
+
 static void busy_disc_side(uint8_t ctrl)
 {
+    unsigned n;
+    uint16_t st = 0u;
+
     const bool     was = g_polling;
     const uint64_t end = S.cycle + BUSY_CYCLES;
 
@@ -620,6 +634,16 @@ static void busy_disc_side(uint8_t ctrl)
     host_storage_done_hook = NULL;             /* once */
     g_busy_runs++;
     g_polling = false;                         /* the bus task is in here, it does nothing else */
+    nd_devices_set_wake(count_wake);
+    g_wakes = 0u;
+    for (n = 0u; n < 50u; n++)
+        if (!iox_read(01562u, &st))
+            g_busy_late_rd++;
+    g_wakes_reads = g_wakes;
+    if (!iox_write(01561u, 0u))
+        g_busy_late_wr++;
+    g_wakes_write = g_wakes - g_wakes_reads;
+    nd_devices_set_wake(NULL);
     while (S.cycle < end)
     {
         uint16_t v = 0u;
@@ -670,6 +694,8 @@ static void test_bus_never_waits_for_disc(void)
     CHECK_EQ(g_busy_late_wr, 0u, "every write answered");
     CHECK_EQ(g_busy_late_id, 0u, "every IDENT passed on");
     CHECK_EQ(g_busy_wrong, 0u, "the status read meanwhile is right");
+    CHECK_EQ(g_wakes_reads, 0u, "50 status reads do not wake the disc side");
+    CHECK_EQ(g_wakes_write, 1u, "a register write does");
     CHECK(g_busy_worst_rd < NS(3000), "a read takes no longer than with nothing going on");
     CHECK_EQ(v, 0140010u, "the command itself runs to its end");
     expect_clean("disc side busy");
@@ -970,11 +996,11 @@ static void test_all_controllers_at_once(void)
     CHECK(wait_mask(0u), "all: and that line is released");
 
     /* The disc side keeps the interrupt out where it changes registers. */
-    i = g_lock_calls;
+    i = nd_dev_lock_count();
     nd_devices_tick();                          /* the rest of a round */
     nd_devices_tick();                          /* and a whole one     */
-    CHECK(g_lock_calls - i >= 3u, "all: floppies and SMD take the lock in their tick");
-    CHECK_EQ(g_lock_held, 0, "all: and give it back");
+    CHECK(nd_dev_lock_count() - i >= 3u, "all: floppies and SMD take the lock in their tick");
+    CHECK_EQ(nd_dev_lock_depth(), 0, "all: and give it back");
 
     /* The CPU leaves little of the bus free here; without the interrupt starting
      * the next word it would be one at most. */

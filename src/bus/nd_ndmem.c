@@ -16,6 +16,7 @@
 #include "pico/time.h"    /* time_us_64 - the hal tick counter */
 
 #include "nd_ndmem.h"
+#include "nd_dev_lock.h"
 
 static uint16_t g_mem[ND_NDMEM_WORDS];
 
@@ -28,6 +29,7 @@ static bool     g_err     = false;
 
 void nd_ndmem_init(void)
 {
+    nd_dev_lock_init();
     memset(g_mem, 0, sizeof g_mem);
     g_pending = false;
     g_err     = false;
@@ -92,7 +94,9 @@ static const nd_bus_hal g_dma_hal = {
     .dma_start = ndmem_dma_start,
     .dma_poll  = ndmem_dma_poll,
     .dma_busy  = ndmem_dma_busy,
-    .ticks     = ndmem_ticks
+    .ticks     = ndmem_ticks,
+    .lock      = nd_dev_lock,
+    .unlock    = nd_dev_unlock
 };
 
 const nd_bus_hal *nd_ndmem_dma_hal(void)

@@ -24,4 +24,16 @@
 #define __time_critical_func(func_name)  func_name
 #endif
 
+#ifdef NDM_HOST_THREADS
+/* test_two_cores.c: each core is a thread. */
+#include <sched.h>
+extern _Thread_local unsigned g_shim_core;
+#define get_core_num()          g_shim_core
+#define tight_loop_contents()   ((void)sched_yield())
+#else
+/* The other tests are one thread: the bus core. */
+#define get_core_num()          1u
+#define tight_loop_contents()   ((void)0)
+#endif
+
 #endif /* NDM_HOST_SHIM_PICO_PLATFORM_H */

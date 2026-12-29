@@ -123,13 +123,6 @@ typedef struct nd_bus_pio_ll
  *  mask written), a script ended, our DMA cycle ended. Core 1 only. */
 void nd_bus_pio_event(void);
 
-/** The lock/unlock of a device core's nd_bus_hal: keep the interrupt out for a
- *  few stores of the disc side. The bus never waits longer than that for it:
- *  nd_bus_pio_event() reads, writes and identifies the devices itself, in the
- *  middle of whatever the disc side is doing. */
-uint32_t nd_bus_pio_dev_lock(void *ctx);
-void nd_bus_pio_dev_unlock(void *ctx, uint32_t was);
-
 /** Answer nothing any more (the corruption guard has tripped). */
 void nd_bus_pio_stop(void);
 

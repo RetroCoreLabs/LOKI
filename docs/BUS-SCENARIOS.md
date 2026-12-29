@@ -22,8 +22,9 @@ Primary sources (read for this doc):
 
 **Who calls the handshake.** The polled backend (`nd_bus_gpio.c`) calls it from the bus loop. The PIO
 engine (`nd_bus_pio.c`) calls it from interrupts, one step each. A register access, an IDENT, the next
-DMA word and a master clear are done inside that interrupt, whatever the bus task is doing: **nothing on
-the bus waits for disc work**. The bus task on the same core does the disc work, and core 0 the SD card.
+DMA word and a master clear are done inside that interrupt, whatever the disc task is doing: **nothing on
+the bus waits for disc work**. The controllers' work and the SD card are on core 0, in two tasks. The two cores
+share the controllers' data under one lock (`nd_dev_lock.c`), held for a few stores at a time.
 The steps and the C states: `docs/PIO-BUS-ENGINE.md`, "An IOX cycle to us" and "The interrupts".
 
 ```mermaid
@@ -42,18 +43,19 @@ A command that needs the disc, from the GO to the interrupt:
 sequenceDiagram
     participant ND as ND-100
     participant BUS as Bus side (core 1, interrupt)
-    participant DISC as Disc side (core 1, bus task)
-    participant SD as SD card (core 0)
+    participant DISC as Disc side (core 0, disc task)
+    participant SD as SD card (core 0, service task)
     ND->>BUS: IOX write, GO
     BUS-->>ND: answered, the command is noted
+    BUS->>DISC: wakes it
     DISC->>DISC: next tick sees the GO
-    DISC->>SD: sector request, rings core 0
+    DISC->>SD: sector request, wakes the service task
     ND->>BUS: IOX read, status
     BUS-->>ND: busy, answered at once
-    SD->>DISC: sector is in the buffer, rings core 1
+    SD->>DISC: sector is in the buffer, wakes it
     DISC->>BUS: DMA request with the controller's own buffer
     BUS->>ND: DMA words, one after the other
-    BUS->>DISC: all words moved
+    BUS->>DISC: all words moved, wakes it
     DISC->>BUS: status ready, interrupt wanted
     BUS->>ND: BINT
 ```
@@ -254,13 +256,11 @@ so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase
 
 ## 4. Scenario: IOX write (CPU writes one of our device registers)
 
-Address LSB=1 → write. The write data is on BD at BIOXE; the device layer **takes the word** and
-we assert BDRY (accepted) immediately — no BINACK is involved (that is the read/ident path).
-**The device gets the word after the answer**, when the bus task comes to it
-(`nd_devices.c`: `write_take`, `write_finish`; up to eight words can wait; changed 2026-12-28). The ND-100 waits 8 µs, and
-carrying out a write can be close to 5 µs of work (a seek after a new disc image). **Nothing overtakes the waiting word**: a read, an
-IDENT, the interrupt state and the next write carry it out first, so a program that starts a
-command and then reads the status sees the command started. A master clear drops it. Source:
+Address LSB=1 → write. The write data is on BD at BIOXE; the controller **takes the word** and
+we assert BDRY (accepted) at once — no BINACK is involved (that is the read/ident path).
+The write is done in the register before the answer, so a read right after it sees it. If the word starts
+a command, the controller only **notes** the command, and the disc task on core 0 carries it out
+(`nd_devices.c`, "BUS SIDE AND DISC SIDE"; changed 2026-12-29). Source:
 `nd_bus_slave.c` `bapr_fall` (:55, phase=WRITE), `bioxe_fall` WRITE branch (:118-122),
 `bioxe_rise` (:150).
 
@@ -278,9 +278,9 @@ sequenceDiagram
     CPU->>FE: drive ~data on BD, assert BIOXE
     FE->>SL: bioxe_n falls, bd_out_n = ~data
     Note over SL: bioxe_fall + WRITE + claimed:<br/>data = ~bd & 0xFFFF<br/>dev->write(address, data)<br/>bdry_n = false (accepted)
-    SL->>REG: write(address, data): the word waits here
+    SL->>REG: write(address, data)
+    REG->>DEV: the register is written, a command is noted<br/>(the disc task on core 0 is woken for it)
     SL->>CPU: assert BDRY (accepted)
-    REG->>DEV: write(address, data), from the bus task<br/>(or before a read, IDENT or the next write)
     CPU->>SL: release BIOXE (bioxe_n rises)
     Note over SL: bioxe_rise: release BDRY/BDAP/BINPUT,<br/>bd_in_n = 0xFFFFFF, phase = IDLE
 ```
@@ -291,7 +291,7 @@ flowchart TD
     APR -->|"yes"| CAP["bus_address = ~bd_out_n<br/>bit0==1 -> phase = WRITE<br/>bus_claimed = claims(...)"]
     APR -->|"no"| IOXE
     CAP --> IOXE{"bioxe_fall?"}
-    IOXE -->|"yes, WRITE & claimed"| WR["data = ~bd_out_n & 0xFFFF<br/>dev->write(addr, data): word taken<br/>bdry_n = false (accepted)<br/>the device gets it after the answer"]
+    IOXE -->|"yes, WRITE & claimed"| WR["data = ~bd_out_n & 0xFFFF<br/>dev->write(addr, data): register written<br/>bdry_n = false (accepted)<br/>a command runs later, on core 0"]
     IOXE -->|"no / not claimed"| RISE
     WR --> RISE{"bioxe_rise?"}
     RISE -->|"yes"| REL["release BDRY/BDAP/BINPUT<br/>phase = IDLE"]
@@ -444,7 +444,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    START["core-1 loop iteration<br/>(looks at the bus first)"] --> TICK["nd_devices_tick_step()<br/>one device, or one backend step"]
+    START["core-1 loop iteration<br/>(looks at the bus first)"] --> TICK["nd_devices_bus_step()<br/>DMA words, wakes the disc task on core 0"]
     TICK --> BITS["bits = nd_devices_int_bits()"]
     BITS --> CH{"bits != prev_bits?"}
     CH -->|"no"| CONT["continue loop"]

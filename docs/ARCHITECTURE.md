@@ -38,10 +38,27 @@ checking), not bare metal.
 
 | Core | Runs | Rules |
 |---|---|---|
-| 1 | PIO, bus protocol, the `nd_device` cores | A FreeRTOS task, PINNED to core 1 at top priority and never-blocking, so it OWNS core 1. Avoids the kernel on the hot path (latency) — a *choice* for the 8 µs deadline, not a hard limit. |
-| 1, interrupts | the PIO bus engine's C state machine (`nd_bus_pio_event`): every answer to the ND-100 | Priority 0, above FreeRTOS: calls nothing of it. Does every register access, IDENT, DMA word and master clear itself, in the middle of the bus task's disc work; never waits for it |
+| 1 | PIO, bus protocol, the register side of the `nd_device` cores, every DMA word | A FreeRTOS task, PINNED to core 1 at top priority and never-blocking, so it OWNS core 1. Avoids the kernel on the hot path (latency) — a *choice* for the 8 µs deadline, not a hard limit. |
+| 1, interrupts | the PIO bus engine's C state machine (`nd_bus_pio_event`): every answer to the ND-100 | Priority 0, above FreeRTOS: calls nothing of it. Does every register access, IDENT, DMA word and master clear itself, whatever core 0 is doing; waits only for `nd_dev_lock` (below) |
+| 0, task `discs` | the work of the controllers: commands, sectors, characters, HDLC frames (`nd_devices_tick_step()`) | Since 2026-12-29. Woken by a register write, an ended DMA request or an SD answer, and every 1 ms. At most 600 µs of each ms, so the SD card and the console get their turn |
 | 0 | FreeRTOS: console/menu, SD, USB CDC, config, media images, LEDs, diagnostics | Everything with slack. |
 | — | lock-free SPSC ring (`src/bus/nd_spsc.h`) between them | **Not** a FreeRTOS queue and **not** a pico `queue_t` — a kernel/spinlock on the 8 µs hot path costs latency. |
+
+**Core 1 and the PIO own the ND bus, core 0 does the work of the controllers** (Ronny, 2026-12-29).
+They share the controllers' data in SRAM; there are no messages between them for a register access. The
+address picks the controller from a table with one look (`g_dev_at` in `nd_devices.c`), and its register
+function runs at once on core 1.
+
+What both cores change is guarded by one lock (`src/bus/nd_dev_lock.c`): core 1 holds it for one register
+access or DMA word, core 0 for a few stores, never for a piece of work. Core 0 stands back while core 1
+wants it. On the rev1 board, with disc commands running and no real bus, core 1 waited at most 1.8 µs for
+it, and the longest register access was 4.1 µs. `buspass` on the console shows both.
+
+A status read does not wake the disc task unless that controller has something to do. An ND-100 that waits
+for a sector polls the status all the time, and the task would hold up the SD card work it waits for.
+
+Delays of the controllers (seek, end of a transfer, HDLC receive) are counted in time, not in rounds of
+the disc task: that task sleeps when there is nothing to do.
 
 ### The timing budget
 

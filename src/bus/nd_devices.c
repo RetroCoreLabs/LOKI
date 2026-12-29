@@ -28,6 +28,7 @@
 #include "nd_terminal.h"             /* async terminal core (rx L12 / tx L10) */
 #include "nd_terminal_backend.h"     /* console-multiplexed rx/tx bridge (core 0) */
 #include "nd_devices.h"
+#include "nd_dev_lock.h"           /* between core 1 (bus) and core 0 (disc side) */
 #include "nd_core1_bridge.h"   /* char-out + storage marshalled to core 0 (Phase D) */
 #include "nd_watchpoint.h"     /* task #4: self-hosted DWT write-watchpoint */
 #include "nd_master_clear.h"   /* BMCL: drop queued work, reset every device */
@@ -223,18 +224,19 @@ static const nd_char_dev g_paper_dev = {
 static uint64_t hal_ticks(void *ctx)
 {
     (void)ctx;
-    return time_us_64();
+    /* One tick is one ND-100 instruction, 527.5 a ms (nd_bus_hal.h, nd100x). */
+    /* No division: a 64-bit one is a library call in the flash, and this is asked
+     * with the device lock held. 34570 / 65536 = 0.52750. */
+    return (time_us_64() * 34570u) >> 16;
 }
 
 /* Designated init: only .ticks is used (irq_set NULL: poll interrupt_bits; no
  * DMA on this HAL; .trace NULL: tracing off). Designated so a new nd_bus_hal
  * field never silently leaves a positional slot uninitialised. */
 static const nd_bus_hal g_hal = {
-#if NDM_BUS_PIO
-    /* The bus side is an interrupt there and comes in the middle of a tick(). */
-    .lock   = nd_bus_pio_dev_lock,
-    .unlock = nd_bus_pio_dev_unlock,
-#endif
+    /* The bus side is another core and comes in the middle of a tick(). */
+    .lock   = nd_dev_lock,
+    .unlock = nd_dev_unlock,
     .ticks = hal_ticks
 };
 
@@ -452,8 +454,43 @@ static bool g_lp_used;
 static bool g_memcard_used;
 #endif
 
+/* Which controller has an IOX address: one look, however many there are. The IOX
+ * instruction reaches 2048 addresses; IOXT also those above, where few devices
+ * are (the memory card's ECCR), found one by one. 0 = nobody, else index + 1. */
+#define IOX_TABLE 2048u
+static uint8_t g_dev_at[IOX_TABLE];
+_Static_assert(ND_MAX_DEVICES < 255, "device index in a byte");
+
+static nd_device *dev_at(uint32_t address, int *index)
+{
+    int i;
+
+    if (address < IOX_TABLE)
+    {
+        i = (int)g_dev_at[address] - 1;
+        if (i < 0)
+            return NULL;
+    }
+    else
+    {
+        for (i = 0; i < g_dev_count && !nd_device_claims(g_devs[i].dev, address); i++)
+            ;
+        if (i == g_dev_count)
+            return NULL;
+    }
+    if (index != NULL)
+        *index = i;
+    return g_devs[i].dev;
+}
+
 static void add_dev(nd_device *dev, uint8_t type, uint8_t unit)
 {
+    uint32_t a;
+
+    /* The first one configured keeps an address that two of them have. */
+    for (a = dev->start_address; a <= dev->end_address && a < IOX_TABLE; a++)
+        if (g_dev_at[a] == 0u)
+            g_dev_at[a] = (uint8_t)(g_dev_count + 1);
     g_devs[g_dev_count].dev      = dev;
     g_devs[g_dev_count].dev_type = type;
     g_devs[g_dev_count].unit     = unit;
@@ -516,7 +553,9 @@ const char *nd_devices_can_build(const ndm_config *c)
 
 void nd_devices_init(void)
 {
+    nd_dev_lock_init();
     g_dev_count = 0;
+    memset(g_dev_at, 0, sizeof g_dev_at);
     memset(&g_paper, 0, sizeof g_paper);
 
     const ndm_config *cfg = ndm_config_running();
@@ -722,70 +761,128 @@ void *nd_devices_watch_dev_addr(void) { return (void *)&g_devs[0].dev; }
 /* BUS SIDE AND DISC SIDE (Ronny, 2026-12-29: "we cannot hang a register read or
  * write or interrupt because a disk io is going on").
  *
- * Bus side: claims, read, write, ident, int_bits, dma_word and master_clear
- * below. With the PIO engine they run in its interrupt, at any point of what the
- * bus task is doing, and wait for nothing. A register write is carried out in it:
- * the cores only note what a command asks for (nd_bus_hal.h, lock).
+ * Bus side, core 1: claims, read, write, ident, int_bits, dma_word and
+ * master_clear below. With the PIO engine they run in its interrupt. They work
+ * on the controllers' own data in SRAM: no message to the other core and no wait
+ * for an answer. A register write is carried out at once too: the cores only
+ * note what a command asks for (nd_bus_hal.h, lock). Only this side touches the
+ * bus: it starts and takes every DMA word.
  *
- * Disc side: nd_devices_tick_step(), in the bus task. Only this side touches the
- * storage and character queues and submits DMA.
+ * Disc side, core 0: nd_devices_tick_step(), in the disc task (nd_busloop.c).
+ * Only this side touches the storage and character queues and submits DMA.
+ *
+ * Between them: nd_dev_lock.h. The bus side holds it for one access, the disc
+ * side for a few stores.
  *
  * Between 2026-12-28 and 29 a write waited in a queue here for the bus task, and
  * a read waited for the task's piece of work to end. */
 
-void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
+/* The disc side has something to do now (nd_devices_set_wake). */
+static void (*g_wake_disc)(void);
+
+void nd_devices_set_wake(void (*wake)(void))
+{
+    g_wake_disc = wake;
+}
+
+static void wake_disc(void)
+{
+    if (g_wake_disc != NULL)
+        g_wake_disc();
+}
+
+/* This controller has something to do that waits for nobody. Not asked of the
+ * others: they are done within the rounds of one wake-up. */
+static bool dev_has_work(int i)
+{
+#if NDM_ENABLE_FAT
+    const nd_device *d = g_devs[i].dev;
+
+    switch (g_devs[i].dev_type)
+    {
+    case FLOPPY_DEVCLASS:
+        return nd_floppy_dma_has_work((const nd_floppy_dma *)d);
+    case SMD_DEVCLASS:
+        return nd_smd_has_work((const nd_smd *)d);
+    case HDLC_DEVCLASS:
+        return nd_hdlc_has_work((const nd_hdlc *)d);
+    default:
+        break;
+    }
+#endif
+    (void)i;
+    return false;
+}
+
+static void dispatch_locked(const bus_cycle *c, bus_response *r)
+{
+    nd_device *d = NULL;
+    int        i = 0;
+
+    switch (c->op)
+    {
+    case BUS_IOX_READ:
+        d = dev_at(c->address, &i);
+        if (d != NULL)
+        {
+            r->rdata      = d->vt->read(d, c->address);
+            r->drove_data = true;
+        }
+        break;
+
+    case BUS_IOX_WRITE:
+        d = dev_at(c->address, &i);
+        if (d != NULL)
+            d->vt->write(d, c->address, c->wdata);
+        break;
+
+    case BUS_IDENT:
+        for (i = 0; i < g_dev_count; i++)
+        {
+            r->ident_code = g_devs[i].dev->vt->ident(g_devs[i].dev, c->level);
+            if (r->ident_code != 0)            /* first answerer wins */
+            {
+                d = g_devs[i].dev;
+                break;
+            }
+        }
+        break;
+
+    default:
+        break;
+    }
+    if (d == NULL)
+        return;                                /* no claimant: response stays zeroed */
+    r->dev_type = g_devs[i].dev_type;
+    r->dev_unit = g_devs[i].unit;
+}
+
+/* After a register read. Mostly it gives the disc side nothing to do, and an
+ * ND-100 that waits for a disc reads the status all the time: core 0 would never
+ * get to the SD card it waits for. (An autoload read may use up the last word of
+ * a block.) */
+static void wake_if_work(uint32_t address)
 {
     int i;
+
+    if (dev_at(address, &i) != NULL && dev_has_work(i))
+        wake_disc();
+}
+
+void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
+{
+    uint32_t was;
 
     memset(r, 0, sizeof *r);
     if (c == NULL)
         return;
-
-    for (i = 0; i < g_dev_count; i++)
-    {
-        nd_device *d = g_devs[i].dev;
-
-        switch (c->op)
-        {
-        case BUS_IOX_READ:
-            if (nd_device_claims(d, c->address))
-            {
-                r->rdata      = d->vt->read(d, c->address);
-                r->drove_data = true;
-                r->dev_type   = g_devs[i].dev_type;
-                r->dev_unit   = g_devs[i].unit;
-                return;
-            }
-            break;
-
-        case BUS_IOX_WRITE:
-            if (nd_device_claims(d, c->address))
-            {
-                d->vt->write(d, c->address, c->wdata);
-                r->dev_type = g_devs[i].dev_type;
-                r->dev_unit = g_devs[i].unit;
-                return;
-            }
-            break;
-
-        case BUS_IDENT:
-        {
-            uint16_t code = d->vt->ident(d, c->level);
-            if (code != 0)                     /* first answerer wins */
-            {
-                r->ident_code = code;
-                r->dev_type   = g_devs[i].dev_type;
-                r->dev_unit   = g_devs[i].unit;
-                return;
-            }
-            break;
-        }
-
-        default:
-            break;
-        }
-    }
-    /* No claimant: response stays zeroed. */
+    was = nd_dev_lock(NULL);
+    dispatch_locked(c, r);
+    nd_dev_unlock(NULL, was);
+    if (c->op == BUS_IOX_WRITE)         /* reads: as in nds_read */
+        wake_disc();
+    else if (c->op == BUS_IOX_READ)
+        wake_if_work(c->address);
 }
 
 /* ====================================================================== *
@@ -799,11 +896,7 @@ void nd_devices_dispatch(const bus_cycle *c, bus_response *r)
 
 bool nd_devices_claims(uint32_t address)
 {
-    int i;
-    for (i = 0; i < g_dev_count; i++)
-        if (nd_device_claims(g_devs[i].dev, address))
-            return true;
-    return false;
+    return dev_at(address, NULL) != NULL;
 }
 
 static bool nds_claims(void *ctx, uint32_t address)
@@ -814,37 +907,46 @@ static bool nds_claims(void *ctx, uint32_t address)
 
 static uint16_t nds_read(void *ctx, uint32_t address)
 {
-    int i;
+    uint32_t was;
+    uint16_t data;
+    nd_device *d = dev_at(address, NULL);
+
     (void)ctx;
-    for (i = 0; i < g_dev_count; i++)
-        if (nd_device_claims(g_devs[i].dev, address))
-            return g_devs[i].dev->vt->read(g_devs[i].dev, address);
-    return 0;
+    if (d == NULL)
+        return 0;
+    was  = nd_dev_lock(NULL);
+    data = d->vt->read(d, address);
+    nd_dev_unlock(NULL, was);
+    wake_if_work(address);
+    return data;
 }
 
 static void nds_write(void *ctx, uint32_t address, uint16_t data)
 {
-    int i;
+    uint32_t was;
+    nd_device *d = dev_at(address, NULL);
+
     (void)ctx;
-    for (i = 0; i < g_dev_count; i++)
-        if (nd_device_claims(g_devs[i].dev, address))
-        {
-            g_devs[i].dev->vt->write(g_devs[i].dev, address, data);
-            return;
-        }
+    if (d == NULL)
+        return;
+    was = nd_dev_lock(NULL);
+    d->vt->write(d, address, data);
+    nd_dev_unlock(NULL, was);
+    wake_disc();
 }
 
 static uint16_t nds_ident(void *ctx, uint16_t level)
 {
-    int i;
+    uint32_t was;
+    uint16_t code = 0;
+    int      i;
+
     (void)ctx;
-    for (i = 0; i < g_dev_count; i++)   /* first (nearest) answerer wins */
-    {
-        uint16_t code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
-        if (code != 0)
-            return code;
-    }
-    return 0;
+    was = nd_dev_lock(NULL);
+    for (i = 0; i < g_dev_count && code == 0; i++)   /* first (nearest) answerer wins */
+        code = g_devs[i].dev->vt->ident(g_devs[i].dev, level);
+    nd_dev_unlock(NULL, was);
+    return code;
 }
 
 /* What the devices want asserted right now (bit N = level N). After an IDENT
@@ -856,12 +958,31 @@ static uint16_t nds_int_bits(void *ctx)
     return nd_devices_int_bits();
 }
 
+/* Take the DMA word that is done and start the next one, or the first one of a
+ * new request. The end of a request is the disc side's to tell its controller:
+ * it is woken, once. */
 static void nds_dma_word(void *ctx)
 {
-    (void)ctx;
 #if NDM_ENABLE_FAT
-    (void)nd_dma_engine_word(&g_dma_engine);
+    static bool told;
+    uint32_t    was;
+    bool        ended;
+
+    if (nd_dma_engine_idle(&g_dma_engine) && !told)
+        return;
+    was   = nd_dev_lock(NULL);
+    ended = nd_dma_engine_word(&g_dma_engine);
+    nd_dev_unlock(NULL, was);
+    if (ended && !told)
+        wake_disc();
+    told = ended;
 #endif
+    (void)ctx;
+}
+
+void nd_devices_bus_step(void)
+{
+    nds_dma_word(NULL);
 }
 
 /* Every device to its power-on state. A disc command under way ends by itself on
@@ -872,7 +993,12 @@ static void nds_master_clear(void *ctx)
 
     (void)ctx;
     for (i = 0; i < g_dev_count; i++)
+    {
+        const uint32_t was = nd_dev_lock(NULL);
+
         g_devs[i].dev->vt->reset(g_devs[i].dev);
+        nd_dev_unlock(NULL, was);
+    }
 }
 
 static const nd_bus_slave_dev g_slave_dev = {
@@ -917,9 +1043,27 @@ static bool dma_step(void)
      * With the memory in SRAM (nd_ndmem) a word is done at once, but a loop over
      * a whole sector still kept the bus waiting: 311 us for 256 words, measured
      * on the rev1 board 2026-12-28. The ND-100 waits 8. */
-    return nd_dma_engine_tick(&g_dma_engine);
+    return nd_dma_engine_work(&g_dma_engine);   /* the bus words: nds_dma_word() */
 }
 #endif
+
+/* Work that waits for nobody: words of our own memory, a request that has ended
+ * and is not told yet, a controller in the middle of its steps. */
+bool nd_devices_work_left(void)
+{
+    int i;
+
+#if NDM_ENABLE_FAT
+    if (!nd_core1_bridge_storage_settled())
+        return false;                           /* held after a master clear */
+    if (nd_dma_engine_has_work(&g_dma_engine))
+        return true;
+#endif
+    for (i = 0; i < g_dev_count; i++)
+        if (dev_has_work(i))
+            return true;
+    return false;
+}
 
 /* Core 0 has finished an SD access (set in the interrupt it rings on core 1). */
 static volatile bool g_storage_ready;
@@ -1019,8 +1163,9 @@ bool nd_devices_tick_step(void)
 
 void nd_devices_tick(void)
 {
-    while (!nd_devices_tick_step())
-        ;
+    do
+        nd_devices_bus_step();
+    while (!nd_devices_tick_step());
 }
 
 /* BMCL~: see nd_master_clear.h. Two halves:
@@ -1042,7 +1187,12 @@ void nd_devices_after_clear(void)
             nd_mcl_abort_char(&g_term_q[i]);
 }
 
-/* Both halves, for a backend that polls. */
+void nd_devices_reset_all(void)
+{
+    nds_master_clear(NULL);
+}
+
+/* Both halves, where one thread does everything. */
 void nd_devices_master_clear(void)
 {
     nds_master_clear(NULL);
@@ -1052,9 +1202,14 @@ void nd_devices_master_clear(void)
 uint16_t nd_devices_int_bits(void)
 {
     uint16_t bits = 0;
+    uint32_t was;
     int i;
 
+    /* Locked: a controller may take a line back and raise it again in one go,
+     * and the bus must not see the moment between. */
+    was = nd_dev_lock(NULL);
     for (i = 0; i < g_dev_count; i++)
         bits |= g_devs[i].dev->interrupt_bits;
+    nd_dev_unlock(NULL, was);
     return bits;
 }

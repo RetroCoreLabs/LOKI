@@ -116,11 +116,12 @@ Floppies have a short form, because swapping them is the usual job:
 
 ## Disc requests never stop the bus
 
-Device cores run on core 1 and never wait for the SD card. A block request
-goes to core 0 through the bridge (`src/bus/nd_core1_bridge.c`); the
-controller polls for the answer and raises its interrupt when it comes. Each
+The controllers' registers are answered on core 1, their work is done by a task
+on core 0, and neither waits for the SD card. A block request goes to the SD
+card's own task through the bridge (`src/bus/nd_core1_bridge.c`); the
+controller goes on and raises its interrupt when the answer comes. Each
 controller has its own request slot and reply mailbox, so a controller with a
-request in flight never stops another from starting one. Core 0 still works
+request in flight never stops another from starting one. That task still works
 the one SD card one request at a time, in arrival order. Test:
 `host_core1_bridge`.
 

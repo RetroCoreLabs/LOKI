@@ -19,6 +19,11 @@
 **                                                                        **
 ** nd_core1_bridge_service() runs on CORE 0 and drains both queues.        **
 **                                                                        **
+** Since 2026-12-29 the "core 1" side of both is the disc task              **
+** (nd_busloop.c), which runs on core 0: the rings now lie between two      **
+** tasks. The disc task must not wait for the SD card either, so the        **
+** request and reply are the same as before.                                **
+**                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
 

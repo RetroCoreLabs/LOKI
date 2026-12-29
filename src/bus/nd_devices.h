@@ -67,15 +67,27 @@ bool nd_devices_claims(uint32_t address);
 const nd_bus_slave_dev *nd_devices_bus_slave_dev(void);
 
 /** One piece of a round: one device's tick, or one step of one byte, DMA or
- *  storage backend. The disc side: the bus is answered meanwhile.
+ *  storage backend. The disc side (core 0): the bus is answered meanwhile.
  *  @return true when the round is complete. */
 bool nd_devices_tick_step(void);
 
-/** A whole round: every device one tick (and their byte/DMA backends). Non-blocking. */
+/** The disc side can go on without waiting for anybody. */
+bool nd_devices_work_left(void);
+
+/** Bus side, once per pass where no interrupt does it: take the DMA word that is
+ *  done, start the next. */
+void nd_devices_bus_step(void);
+
+/** Bus side: call this when the disc side has something to do (a register was
+ *  read or written, a DMA request ended). Runs on core 1, maybe in an interrupt. */
+void nd_devices_set_wake(void (*wake)(void));
+
+/** A whole round of both sides: every device one tick (and their byte/DMA
+ *  backends). Non-blocking. For the tests: one thread does everything there. */
 void nd_devices_tick(void);
 
 /** Core 0 has answered a storage request: take it in the next tick_step. May be
- *  called from an interrupt on core 1. */
+ *  called from an interrupt. */
 void nd_devices_storage_ready(void);
 
 /** BMCL~ (master clear), see nd_master_clear.h. nd_devices_master_clear(): every
@@ -85,6 +97,8 @@ void nd_devices_storage_ready(void);
  *  nd_devices_after_clear(). The firmware keeps running. */
 void nd_devices_master_clear(void);
 void nd_devices_after_clear(void);
+/** The first half alone (bus side), for the backend that polls. */
+void nd_devices_reset_all(void);
 
 /** Aggregated interrupt state: bit N set = level N asserted across all devices. */
 uint16_t nd_devices_int_bits(void);

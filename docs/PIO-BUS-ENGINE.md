@@ -126,22 +126,22 @@ All on core 1, all on priority 0. That is above everything FreeRTOS can hold bac
 
 - **Bus side, in the interrupt:** register reads and writes, IDENT, the DMA words and master clear. It
   never waits. A write that starts a command only notes it.
-- **Disc side, in the bus task:** `nd_devices_tick_step()` and the completions. It carries the commands
+- **Disc side, in the disc task on core 0:** `nd_devices_tick_step()` and the completions. It carries the commands
   out, and only this side asks for SD card accesses, DMA and characters.
 
-The interrupt can come at any point of the disc side's work. Where that side changes something a register
-access can change too, it holds the interrupt back for a few stores (`nd_bus_pio_dev_lock()` /
-`_unlock()`); never for a piece of work.
+The interrupt can come at any point of the disc side's work, and runs at the same time as it. What both
+change is guarded by one lock between the cores (`src/bus/nd_dev_lock.c`): the disc side holds it for a
+few stores, never for a piece of work, and stands back while the bus side wants it.
 
 **One DMA engine for all controllers.** A controller queues one request at a time, with its own buffer.
 The interrupt that ends a word starts the next one (`dma_word`), so a transfer goes on while the disc side
 is busy. The end of the request is told to the controller by the disc side. Words for LOKI's own memory
 do not go over the bus (`nd_dma_local`, NDDeviceCore).
 
-**The SD card** is core 0's. Each core tells the other with an interrupt (`src/bus/nd_busloop.c`: two
-alarms of TIMER1 that never run, forced by the other core): a request wakes the service task at once, and
-"done" makes the disc side go on at its next step. Core 1 calls nothing of FreeRTOS for it: a task
-notification from there took up to 53 µs on the board (2026-12-29).
+**The SD card** is a third task's, also on core 0; it and the disc task wake each other with task
+notifications. The bus side wakes the disc task with an interrupt (`src/bus/nd_busloop.c`: an alarm of
+TIMER1 that never runs, forced by core 1). Core 1 calls nothing of FreeRTOS for it: a task notification
+from there took up to 53 µs on the board (2026-12-29).
 
 **The bus task still calls `nd_bus_pio_poll()` every pass**, for what no interrupt tells: a command, a
 script or a DMA cycle that did *not* end in time, a new wish for the interrupt lines, the bus having
@@ -191,8 +191,8 @@ three interrupts and at most 0.9 µs besides, so three interrupts inside 8 µs m
 each. With 4 µs each the CPU gives up on every cycle (`test_cpu_gives_up`).
 
 What can make it slower: code on core 1 that switches interrupts off (the driver's own calls and the
-debug log do, and the disc side where it changes a device's registers, for a few instructions each; FreeRTOS
-cannot hold this priority back).
+debug log do, for a few instructions each; FreeRTOS cannot hold this priority back), and the lock when the
+disc side on core 0 has it (at most 1.8 µs measured on the board, without a real bus, 2026-12-29).
 
 The read data and the ident code are on BD at least 122 ns before BDRY~ (the 3207: about 100 ns),
 and BDRY~ is let go at most 107 ns after BIOXE~ or BINIDENT~ goes high. Both are PIO-timed and do
@@ -327,7 +327,7 @@ the bus task):
    (`nd_dma_submit_guarded()`), and a sector access core 0 is doing cannot be called back, so it runs to
    its end into the controller's own buffer; its end starts nothing more. A new command to that controller
    waits for it inside the controller, which shows busy: one SD access, a few ms. The other controllers and
-   every register access go on. The character queues are emptied by the bus task
+   every register access go on. The character queues are emptied by the disc task
    (`nd_devices_after_clear()`).
 4. **Core 0 is told.** The bus loop counts the clear (`nd_mcl_post()`); the core-0 service task prints
    `[BUS] master clear (BMCL) #n` on the console and calls every registered listener

@@ -23,6 +23,8 @@
 #include "pico/stdlib.h"
 #include "pico/platform/sections.h"   /* __uninitialized_psram */
 #include "hardware/clocks.h"
+#include "hardware/dma.h"
+#include "hardware/sync.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -208,11 +210,15 @@ static void self_test(nd_memcard *m)
         for (i = 0; i < n; i++)
         {
             const uint32_t a = base + (xorshift(&seed) % words);
+            /* Interrupts held back: the card's own time, not that of a task
+             * switch in the middle (the bus side runs above FreeRTOS). */
+            const uint32_t ps = save_and_disable_interrupts();
             uint32_t t0 = DWT_CYCCNT;
             nd_memcard_mem_write(m, a, (uint16_t)i);
             uint32_t t1 = DWT_CYCCNT;
             r = nd_memcard_mem_read(m, a);
             uint32_t t2 = DWT_CYCCNT;
+            restore_interrupts(ps);
             (void)r;
             if (t1 - t0 > wmax) wmax = t1 - t0;
             if (t2 - t1 > rmax) rmax = t2 - t1;
@@ -233,6 +239,54 @@ static void self_test(nd_memcard *m)
         printf("  ND bus time-out 8000 ns: worst read leaves %ld ns for the bus side\n",
                (long)8000 - (long)ns_r_max);
         expect(ns_r_max < 8000u && ns_w_max < 8000u, "worst core access inside the 8 us time-out");
+    }
+
+    /* 4. time one word by the chip's DMA, no processor in the path: the address
+     *    is written to a channel, the channel reads PSRAM. That is what an
+     *    answer to the ND-100 made by PIO and DMA alone would wait for. The
+     *    figure includes this code's own look at "done" (some cycles). */
+    {
+        static volatile uint16_t got;
+        const int          ch   = dma_claim_unused_channel(false);
+        uint32_t           seed = 0x7654321u, max = 0u, over = 0u;
+        uint64_t           sum  = 0u;
+        const uint32_t     n    = 200000u;
+
+        if (ch < 0)
+            printf("  no free DMA channel: DMA read not timed\n");
+        else
+        {
+            dma_channel_config c = dma_channel_get_default_config((uint)ch);
+
+            channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
+            channel_config_set_read_increment(&c, false);
+            channel_config_set_high_priority(&c, true);
+            dma_channel_configure((uint)ch, &c, &got, g_mc_data, 1u, false);
+            for (i = 0; i < n; i++)
+            {
+                const uint32_t a  = xorshift(&seed) % words;
+                const uint32_t ps = save_and_disable_interrupts();
+                uint32_t       t0 = DWT_CYCCNT, t1;
+
+                dma_hw->ch[ch].al3_read_addr_trig = (uintptr_t)&g_mc_data[a];
+                while (dma_hw->ch[ch].ctrl_trig & DMA_CH0_CTRL_TRIG_BUSY_BITS)
+                {
+                }
+                t1 = DWT_CYCCNT - t0;
+                restore_interrupts(ps);
+                expect(got == g_mc_data[a], "DMA reads the word the processor sees");
+                if (t1 > max) max = t1;
+                if (t1 > hz / 1000000u) over++;
+                sum += t1;
+                if ((i & 0x3FFFu) == 0x3FFFu)
+                    vTaskDelay(1);
+            }
+            dma_channel_unclaim((uint)ch);
+            printf("  DMA read  : avg %lu ns, worst %lu ns, %lu of %lu over 1 us\n",
+                   (unsigned long)(sum * 1000000000ull / hz / n),
+                   (unsigned long)((uint64_t)max * 1000000000ull / hz),
+                   (unsigned long)over, (unsigned long)n);
+        }
     }
 
     /* leave the card clean: all zero, ECCR 0, lamp off */
@@ -257,7 +311,17 @@ void handle_memcard(const char *args)
         args++;
     if (args && strncmp(args, "test", 4) == 0)
     {
+        if (nd_memcard_cfg_ok(m))
+        {
+            self_test(m);
+            return;
+        }
+        /* Not in the running configuration, so not on the bus either: test
+         * the PSRAM as one card of its full size, then switch it off again. */
+        nd_memcard_init(m, NULL, NULL, nd_memcard_psram_store(), 0u,
+                        (uint16_t)(NDM_MEMCARD_WORDS / ND_MEMCARD_UNIT_WORDS));
         self_test(m);
+        nd_memcard_set_switches(m, 0u, 0u);
         return;
     }
     printf("memcard: LL %o UL %o (%s), %lu words in PSRAM, ECCR %o, error lamp %s\n",

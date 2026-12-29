@@ -19,6 +19,10 @@
 **       so rx_ready() is a simple per-channel non-empty test). The device  **
 **       GETs it on core 1, which raises its level-12 receiver interrupt.   **
 **                                                                        **
+** Since 2026-12-29 the bytes are moved by the disc task on core 0          **
+** (nd_devices_tick_step), so both ends of these rings are on core 0; only  **
+** the terminal's registers are read and written on core 1.                 **
+**                                                                        **
 ** MULTIPLE TERMINALS: each line has its OWN nd_char_queue (nd_devices.c), **
 ** all on this one backend, and the backend tracks one request in flight   **
 ** PER LINE. So a line whose output is held back never blocks the other   **

@@ -52,11 +52,15 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -g -O1)
 endif()
 
+# The lock between the two cores: everything that has a DMA hal or a device needs it.
+add_library(ndm_dev_lock STATIC ${SRC_BUS}/nd_dev_lock.c)
+target_include_directories(ndm_dev_lock PRIVATE ${NDM_HOST_INCLUDES})
+
 # --- helper: one test executable + its CTest case, verdict-gated ------------
 function(ndm_host_test name)
     add_executable(${name} ${ARGN})
     target_include_directories(${name} PRIVATE ${NDM_HOST_INCLUDES})
-    target_link_libraries(${name} PRIVATE nddevicecore)
+    target_link_libraries(${name} PRIVATE ndm_dev_lock nddevicecore)
     add_test(NAME ${name} COMMAND ${name})
     # Same gate as NDDeviceCore: trust the printed verdict, not just exit code.
     set_tests_properties(${name} PROPERTIES
@@ -313,7 +317,7 @@ target_compile_definitions(host_dispatch PRIVATE
     NDM_ENABLE_FAT=0
     NDM_ENABLE_DEBUG=0
 )
-target_link_libraries(host_dispatch PRIVATE nddevicecore)
+target_link_libraries(host_dispatch PRIVATE ndm_dev_lock nddevicecore)
 add_test(NAME host_dispatch COMMAND host_dispatch)
 set_tests_properties(host_dispatch PROPERTIES
     PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
@@ -339,12 +343,32 @@ target_compile_definitions(host_dispatch_fat PRIVATE
     NDM_ENABLE_FAT=1
     NDM_ENABLE_DEBUG=0
 )
-target_link_libraries(host_dispatch_fat PRIVATE nddevicecore)
+target_link_libraries(host_dispatch_fat PRIVATE ndm_dev_lock nddevicecore)
 add_test(NAME host_dispatch_fat COMMAND host_dispatch_fat)
 set_tests_properties(host_dispatch_fat PROPERTIES
     PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"
     FAIL_REGULAR_EXPRESSION "TB_RESULT: FAIL"
 )
+
+# 3b. Both sides at the same time: core 1 (bus) and core 0 (controllers' work) as
+#     two threads, over the real registry, lock and controllers.
+find_package(Threads REQUIRED)
+ndm_host_test(host_two_cores test_two_cores.c
+    ${SRC_BUS}/nd_dev_lock.c
+    ${SRC_BUS}/nd_devices.c
+    ${REPO_ROOT}/src/config/ndm_config.c
+    ${SRC_BUS}/nd_master_clear.c
+    ${SRC_BUS}/nd_terminal_backend.c
+    ${SRC_BUS}/nd_ndmem.c
+    ${SRC_BUS}/nd_hdlc_backend.c
+    host_stubs.c
+    host_storage_stub.c)
+target_include_directories(host_two_cores PRIVATE ${REPO_ROOT}/src/fs)
+target_compile_definitions(host_two_cores PRIVATE
+    NDM_HOST_THREADS=1 NDM_ENABLE_FAT=1 NDM_ENABLE_DEBUG=0)
+target_link_libraries(host_two_cores PRIVATE Threads::Threads)
+# With the lock broken the test may never end (tried 2026-12-29).
+set_tests_properties(host_two_cores PROPERTIES TIMEOUT 120)
 
 # 4. Full path: the ND-100 bus handshake (nd_bus_slave) -> the real registry
 #    adapter (nd_devices_bus_slave_dev) -> real cores. Same link surface as
@@ -363,7 +387,7 @@ target_compile_definitions(host_bus_integration PRIVATE
     NDM_ENABLE_FAT=0
     NDM_ENABLE_DEBUG=0
 )
-target_link_libraries(host_bus_integration PRIVATE nddevicecore)
+target_link_libraries(host_bus_integration PRIVATE ndm_dev_lock nddevicecore)
 add_test(NAME host_bus_integration COMMAND host_bus_integration)
 set_tests_properties(host_bus_integration PROPERTIES
     PASS_REGULAR_EXPRESSION "TB_RESULT: PASS"

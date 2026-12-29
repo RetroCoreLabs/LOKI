@@ -21,7 +21,7 @@
 static inline uint64_t time_us_64(void)
 {
     static uint64_t t = 0;
-    return ++t;
+    return __atomic_add_fetch(&t, 1u, __ATOMIC_RELAXED);    /* test_two_cores.c has threads */
 }
 
 #endif /* NDM_HOST_SHIM_PICO_TIME_H */

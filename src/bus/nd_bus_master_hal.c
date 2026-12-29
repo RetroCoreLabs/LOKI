@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "nd_bus_master_hal.h"
+#include "nd_dev_lock.h"
 #include "nd_bus_master.h"
 #include "nd_ndmem.h"
 
@@ -186,7 +187,9 @@ static const nd_bus_hal g_hal = {
     .dma_start = mh_dma_start,
     .dma_poll  = mh_dma_poll,
     .dma_busy  = mh_dma_busy,
-    .ticks     = mh_ticks
+    .ticks     = mh_ticks,
+    .lock      = nd_dev_lock,
+    .unlock    = nd_dev_unlock
 };
 
 void nd_bus_master_hal_init(void)

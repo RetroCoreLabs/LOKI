@@ -53,7 +53,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `build` | ✓ | build number, modules, compile time |
 | `task` | ✓ | list FreeRTOS tasks (core 0) |
 | `debug` | ✓ | enter bus debug mode (§6.5) |
-| `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. LONGEST WORK is the longest single piece of disc work and where it was (a stage number of `nd_devices.c`); the bus does not wait for it. LONGEST REGISTER ACCESS (build without real bus pins) is a controller's own part of answering the ND-100, which waits 8 µs. SD READY INTERRUPTS counts the disc accesses core 0 has reported done since start |
+| `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. LONGEST WORK is the longest single piece of disc work and where it was (a stage number of `nd_devices.c`); the bus does not wait for it. LONGEST REGISTER ACCESS (build without real bus pins) is a controller's own part of answering the ND-100, which waits 8 µs. LONGEST WAIT OF THE BUS FOR THE CONTROLLERS is how long core 1 waited for the lock it shares with core 0. SD ANSWERS counts the disc accesses done since start, DISC TASK WAKE-UPS how often the task that does the disc work ran |
 | `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
 | `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link and of each HDLC line, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |

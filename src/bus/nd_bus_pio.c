@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "nd_bus_pio.h"
+#include "nd_dev_lock.h"
 #include "nd_bus_pins.h"
 #include "nd_bus_ident_gate.h"
 #include "nd_intmap.h"
@@ -479,8 +480,8 @@ static const nd_bus_hal g_dma_hal = {
     .dma_poll  = pio_dma_poll,
     .dma_busy  = pio_dma_busy,
     .ticks     = pio_dma_ticks,
-    .lock      = nd_bus_pio_dev_lock,
-    .unlock    = nd_bus_pio_dev_unlock
+    .lock      = nd_dev_lock,
+    .unlock    = nd_dev_unlock
 };
 
 const nd_bus_hal *nd_bus_pio_dma_hal(void)
@@ -1014,19 +1015,6 @@ void nd_bus_pio_stop(void)
     unlock(was);
 }
 
-uint32_t nd_bus_pio_dev_lock(void *ctx)
-{
-    (void)ctx;
-    return (g.ll != NULL) ? lock() : 0u;
-}
-
-void nd_bus_pio_dev_unlock(void *ctx, uint32_t was)
-{
-    (void)ctx;
-    if (g.ll != NULL)
-        unlock(was);
-}
-
 /* What no interrupt tells: something that did NOT happen in time, a new wish
  * for the interrupt lines, the bus having gone quiet. A cycle is never begun
  * or answered here - an interrupt that is missing must show up as an
@@ -1077,4 +1065,9 @@ void nd_bus_pio_poll(const nd_bus_slave_dev *dev)
         break;                                  /* waiting for the PIO: it interrupts */
     }
     unlock(was);
+
+    /* The first word of a request the disc side has submitted; the words after
+     * it follow from the interrupt. Only this core touches the bus. */
+    if (dev->dma_word != NULL)
+        dev->dma_word(dev->ctx);
 }
