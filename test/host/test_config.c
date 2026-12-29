@@ -27,6 +27,7 @@
 #include "nd_tape400.h"
 #include "nd_floppy_dma.h"
 #include "nd_smd.h"
+#include "nd_scsi.h"
 #include "nd_winchester.h"
 #include "nd_hdlc.h"
 
@@ -37,6 +38,7 @@ static bool core_init(ndm_kind k, uint8_t tw, uint16_t *base)
 {
     static nd_terminal t;  static nd_lineprinter lp;  static nd_tape400 tp;
     static nd_floppy_dma f; static nd_smd s;          static nd_winchester w;
+    static nd_scsi sc;
     static nd_hdlc h;
     /* Dummy objects: the cores only refuse NULL pointers; nothing is run. */
     static nd_bus_hal hal; static nd_char_queue cq; static nd_storage st;
@@ -54,6 +56,7 @@ static bool core_init(ndm_kind k, uint8_t tw, uint16_t *base)
     case NDM_KIND_FLOPPY:      ok = nd_floppy_dma_init(&f, tw, &hal, NULL, &dma, &sq); d = &f.base; break;
     case NDM_KIND_SMD:         ok = nd_smd_init(&s, tw, &hal, NULL, &dma, &sq);    d = &s.base;  break;
     case NDM_KIND_WINCHESTER:  ok = nd_winchester_init(&w, tw, &hal, NULL, &dma, &sq); d = &w.base; break;
+    case NDM_KIND_SCSI:        ok = nd_scsi_init(&sc, tw, &hal, NULL, &dma);        d = &sc.base; break;
     case NDM_KIND_HDLC:        ok = nd_hdlc_init(&h, tw, &hal, NULL, &dma, NULL, NULL); d = &h.base; break;
     default: break;
     }

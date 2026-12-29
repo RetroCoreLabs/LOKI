@@ -329,6 +329,7 @@ set_tests_properties(host_dispatch PROPERTIES
 #     host_storage_stub.c (no FatFs).
 add_executable(host_dispatch_fat
     test_dispatch.c
+    ${REPO_ROOT}/src/dbg/ndm_scsi_host.c
     ${SRC_BUS}/nd_devices.c
     ${REPO_ROOT}/src/config/ndm_config.c
     ${SRC_BUS}/nd_master_clear.c
@@ -338,7 +339,7 @@ add_executable(host_dispatch_fat
     host_stubs.c
     host_storage_stub.c
 )
-target_include_directories(host_dispatch_fat PRIVATE ${NDM_HOST_INCLUDES} ${REPO_ROOT}/src/fs)
+target_include_directories(host_dispatch_fat PRIVATE ${NDM_HOST_INCLUDES} ${REPO_ROOT}/src/fs ${REPO_ROOT}/src/dbg)
 target_compile_definitions(host_dispatch_fat PRIVATE
     NDM_ENABLE_FAT=1
     NDM_ENABLE_DEBUG=0
@@ -354,6 +355,7 @@ set_tests_properties(host_dispatch_fat PROPERTIES
 #     two threads, over the real registry, lock and controllers.
 find_package(Threads REQUIRED)
 ndm_host_test(host_two_cores test_two_cores.c
+    ${REPO_ROOT}/src/dbg/ndm_scsi_host.c
     ${SRC_BUS}/nd_dev_lock.c
     ${SRC_BUS}/nd_devices.c
     ${REPO_ROOT}/src/config/ndm_config.c
@@ -363,7 +365,7 @@ ndm_host_test(host_two_cores test_two_cores.c
     ${SRC_BUS}/nd_hdlc_backend.c
     host_stubs.c
     host_storage_stub.c)
-target_include_directories(host_two_cores PRIVATE ${REPO_ROOT}/src/fs)
+target_include_directories(host_two_cores PRIVATE ${REPO_ROOT}/src/fs ${REPO_ROOT}/src/dbg)
 target_compile_definitions(host_two_cores PRIVATE
     NDM_HOST_THREADS=1 NDM_ENABLE_FAT=1 NDM_ENABLE_DEBUG=0 NDM_ENABLE_MEMCARD=1)
 target_link_libraries(host_two_cores PRIVATE Threads::Threads)

@@ -194,14 +194,15 @@ cores (through the block cache and bridge of chapter 3).
 ├────────────┼───────┼──────────────────────────────┼────────────┼──────────┤
 │ floppy     │ 0-3   │ /floppy/FLOPPY0.IMG … 3       │ YES (main) │ live     │
 │ smd        │ 0-3   │ /smd/SMD0.IMG … 3             │ rarely     │ live     │
-│ scsi       │ 0-6   │ /scsi/SCSI0.IMG … 6           │ rarely     │ later    │
+│ scsi       │ 0-6   │ /scsi/SCSI0.IMG … 6           │ tapes: YES │ live     │
 │ wd (winch) │ 0-1   │ /wd/wd0.img … 1               │ rarely     │ later    │
 └────────────┴───────┴──────────────────────────────┴────────────┴──────────┘
 ```
 - One media SLOT per controller instance (kind + thumbwheel), so two floppy
   controllers have their own images. `ndm_ctrl`: `NDM_CTRL_FLOPPY=0,
   NDM_CTRL_SMD, NDM_CTRL_SCSI, NDM_CTRL_WD` (the thumbwheel-0 controllers),
-  then `NDM_CTRL_FLOPPY_TW1, NDM_CTRL_SMD_TW1..TW3, NDM_CTRL_WD_TW1`.
+  then `NDM_CTRL_FLOPPY_TW1, NDM_CTRL_SMD_TW1..TW3, NDM_CTRL_WD_TW1,
+  NDM_CTRL_SCSI_TW1..TW3`.
   `ndm_media_slot(kind, tw)` finds one. Unit counts are what the device cores
   select: floppy 4 drives (2 select bits), `ND_SMD_MAX_UNITS` 4,
   `ND_WD_MAX_UNITS` 2.
@@ -212,7 +213,24 @@ cores (through the block cache and bridge of chapter 3).
   `.IMG`); wd uses `wd0.img` (lower, `.img`). FAT is case-insensitive (FatFs LFN) so
   this is cosmetic, but the DEFAULTS follow those names.
 - Each controller is a static descriptor (folder, prefix, ext, unit count) — adding
-  scsi/wd later is one table row.
+  wd later is one table row.
+
+**SCSI: discs and tapes.** A unit is a SCSI ID, 0 to 6. The name of the image decides what drive the ID gets when LOKI
+starts: a name ending in `.tap` gives a tape drive (Tandberg TDC 3600), any other name a disc, no image no drive. There
+is room for one SCSI controller with 4 discs and 1 tape. An image can be changed while LOKI runs, but a tape image in a
+disc drive, or the other way round, counts as an empty drive until the configuration is saved and LOKI restarted.
+
+```
+config device add scsi 0
+config image scsi 0 0 /scsi/SCSI0.IMG
+config image scsi 0 4 /scsi/BACKUP.TAP
+config save
+```
+
+A disc image is the disc's blocks of 1024 bytes in order. A tape image is a `.tap` file as the SIMH emulator uses:
+each block with its length before and after it, a length of 0 for a filemark. Make an empty one with `mktape` in `dos`.
+Its size is the length of the tape; the file does not grow. The ND-100's ERASE command only puts the end mark at the
+start of the tape: the old data can no longer be read by the drive, but it is still in the file.
 
 ### 4.2 Architecture — one reusable core, thin front-ends
 

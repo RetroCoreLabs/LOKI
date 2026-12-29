@@ -32,6 +32,7 @@
 #include "nd_hdlc_backend.h"
 #include "nd_hdlc.h"
 #include "ndm_config.h"
+#include "ndm_scsi_host.h"
 #include "fixture_floppy_head.h"
 
 void host_config_set(const ndm_config *c);
@@ -351,6 +352,98 @@ static unsigned block_bad(uint32_t at)
     return bad;
 }
 
+#define SCSI_TO 04000u          /* free ND memory for its two blocks */
+
+/* The bus side while a SCSI command runs: the other work goes on. */
+static unsigned g_looks;        /* since the last command began */
+
+static bool scsi_wait(void)
+{
+    ident_all();
+    ram_cycles();
+    return ++g_looks < 4000000u;
+}
+
+/* @return the words that are wrong, or 1000000 if the command failed */
+static unsigned scsi_read_two(void)
+{
+    static const uint8_t cdb[6] = { 8, 0, 0, 0, 2, 0 };
+    static const ndm_scsi_host h = { 0144300u, 0170u, rd, wr, nd_ndmem_write, scsi_wait };
+    uint32_t left;
+
+    g_looks = 0u;
+    if (ndm_scsi_command(&h, 0u, cdb, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
+        return 1000000u;
+    return block_bad(SCSI_TO);
+}
+
+/* Blocks 4 to 7 of the disc, which nobody else reads: write two, read them back. */
+static unsigned scsi_write_two(unsigned round)
+{
+    static const ndm_scsi_host h = { 0144300u, 0170u, rd, wr, nd_ndmem_write, scsi_wait };
+    const uint8_t at = (uint8_t)(4u + 2u * (round & 1u));
+    const uint8_t put[6] = { 10, 0, 0, at, 2, 0 }, get[6] = { 8, 0, 0, at, 2, 0 };
+    uint32_t left;
+    unsigned i, bad = 0u;
+
+    for (i = 0u; i < 1024u; i++)
+        nd_ndmem_write(SCSI_TO + i, (uint16_t)(i * 40503u + round));
+    g_looks = 0u;
+    if (ndm_scsi_command(&h, 0u, put, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
+        return 1000000u;
+    for (i = 0u; i < 1024u; i++)
+        nd_ndmem_write(SCSI_TO + i, 0125252u);
+    g_looks = 0u;
+    if (ndm_scsi_command(&h, 0u, get, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
+        return 2000000u;
+    for (i = 0u; i < 1024u; i++)
+        if (nd_ndmem_read(SCSI_TO + i) != (uint16_t)(i * 40503u + round))
+            bad++;
+    return bad;
+}
+
+static int tape_do(uint8_t op, uint8_t b1, uint8_t blocks, uint32_t bytes, uint32_t *left)
+{
+    static const ndm_scsi_host h = { 0144300u, 0170u, rd, wr, nd_ndmem_write, scsi_wait };
+    const uint8_t cdb[6] = { op, b1, 0, 0, blocks, 0 };
+
+    g_looks = 0u;
+    return ndm_scsi_command(&h, 4u, cdb, 6u, SCSI_TO, bytes, left);
+}
+
+/* Three blocks and a filemark on the tape, rewind, and read them back. Now and
+ * then somebody at the console puts in another cartridge first.
+ * @return the words that are wrong, or 1000000 x the step that failed */
+static unsigned tape_round(unsigned round)
+{
+    uint32_t left;
+    unsigned i, bad = 0u;
+
+    if (round % 5u == 0u)
+    {
+        nd_devices_scsi_image(0u, 4u, "/scsi/T.TAP");
+        if (tape_do(0u, 0u, 0u, 0u, &left) != 2)            /* told once */
+            return 1000000u;
+    }
+    if (tape_do(1u, 0u, 0u, 0u, &left) != 0)
+        return 2000000u;
+    for (i = 0u; i < 768u; i++)
+        nd_ndmem_write(SCSI_TO + i, (uint16_t)(i * 40503u + round * 3u));
+    if (tape_do(10u, 1u, 3u, 1536u, &left) != 0 || left != 0u)
+        return 3000000u;
+    if (tape_do(16u, 0u, 1u, 0u, &left) != 0 || tape_do(1u, 0u, 0u, 0u, &left) != 0)
+        return 4000000u;
+    for (i = 0u; i < 1024u; i++)
+        nd_ndmem_write(SCSI_TO + i, 0125252u);
+    /* Four asked for: the filemark stops it after three. */
+    if (tape_do(8u, 1u, 4u, 2048u, &left) != 2 || left != 512u)
+        return 5000000u;
+    for (i = 0u; i < 768u; i++)
+        if (nd_ndmem_read(SCSI_TO + i) != (uint16_t)(i * 40503u + round * 3u))
+            bad++;
+    return bad;
+}
+
 int main(void)
 {
     const char *secs = getenv("NDM_TWO_CORES_S");
@@ -359,6 +452,7 @@ int main(void)
     pthread_t    other;
     uint8_t      ch[TERMS];
     unsigned     t, rounds = 0u, sent = 0u, bad_disc = 0u, bad_hdlc = 0u, bad_status = 0u, late = 0u;
+    unsigned     bad_scsi = 0u;
 
     printf("=== the bus side and the disc side at the same time ===\n");
     ndm_config_defaults(&cfg);
@@ -367,6 +461,9 @@ int main(void)
     CHECK(ndm_config_add_device(&cfg, NDM_KIND_FLOPPY, 1u) == NULL, "second floppy added");
     CHECK(ndm_config_add_device(&cfg, NDM_KIND_HDLC, 1u) == NULL &&
           ndm_config_add_device(&cfg, NDM_KIND_HDLC, 2u) == NULL, "two HDLC added");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_SCSI, 0u) == NULL &&
+          ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, 0u, "/scsi/A.IMG") == NULL &&
+          ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, 4u, "/scsi/T.TAP") == NULL, "SCSI disc and tape added");
     CHECK(ndm_config_set_memory(&cfg, true, RAM_START, ND_MEMCARD_UNIT_WORDS) == NULL, "own RAM set");
     memset(ch, 1, sizeof ch);
     memset(g_next, 1, sizeof g_next);
@@ -411,6 +508,21 @@ int main(void)
         floppy_go(01560u, 0072u, 02000u);
         floppy_go(01570u, 0120u, 06000u);
         smd_go(SMD_TO);
+        bad_scsi += scsi_read_two();
+        {
+            const unsigned bad = scsi_write_two(rounds);
+
+            if (bad != 0u)
+                printf("  round %u: SCSI write %u, card %06o\n", rounds, bad, rd(0144304u));
+            bad_scsi += bad;
+        }
+        {
+            const unsigned bad = tape_round(rounds);
+
+            if (bad != 0u)
+                printf("  round %u: tape %u, card %06o\n", rounds, bad, rd(0144304u));
+            bad_scsi += bad;
+        }
         for (guard = 0u; guard < 2000000u && !done; guard++)
         {
             const uint16_t a = rd(01562u), b = rd(01572u), c = rd(01544u);
@@ -459,6 +571,7 @@ int main(void)
 
     CHECK_EQ(late, 0u, "every command ends");
     CHECK_EQ(bad_disc, 0u, "every disc word right");
+    CHECK_EQ(bad_scsi, 0u, "every SCSI command ends well, every word right");
     CHECK_EQ(g_ram_wrong, 0u, "every word of the own RAM right and whole");
     CHECK_EQ(bad_hdlc, 0u, "every HDLC byte right");
     CHECK_EQ(bad_status, 0u, "every status word whole");

@@ -62,17 +62,30 @@ static bool       g_floppy_loaded = false;
 static nd_storage_dev g_sdev[NDM_CTRL_COUNT];
 
 /* A test with every disc controller at work: unit 0 of the second floppy and of
- * the SMD controller are there too, with the same first bytes on them. */
+ * the SMD and SCSI controllers are there too, with the same first bytes on them. */
 bool host_storage_all_units = false;
 #define HOST_SMD_BYTES 37877760u        /* 5 heads, 18 sectors, 411 cylinders */
 
+/* And a tape at SCSI ID 4: blank, with room before the drive warns of the end. */
+#define HOST_TAPE_UNIT  4u
+#define HOST_TAPE_BYTES (256u * 1024u)
+static uint8_t g_tape_image[HOST_TAPE_BYTES];
+
+static bool is_tape(const host_store *s, uint8_t unit)
+{
+    return host_storage_all_units && s->ctrl == (uint8_t)NDM_CTRL_SCSI && unit == HOST_TAPE_UNIT;
+}
+
 static bool unit_attached(const host_store *s, uint8_t unit)
 {
+    if (is_tape(s, unit))
+        return true;
     if (unit != 0u)
         return false;
     return s->ctrl == (uint8_t)NDM_CTRL_FLOPPY ||
            (host_storage_all_units && (s->ctrl == (uint8_t)NDM_CTRL_FLOPPY_TW1 ||
-                                       s->ctrl == (uint8_t)NDM_CTRL_SMD));
+                                       s->ctrl == (uint8_t)NDM_CTRL_SMD ||
+                                       s->ctrl == (uint8_t)NDM_CTRL_SCSI));
 }
 
 static bool any_orphan(void);
@@ -92,13 +105,15 @@ static bool hs_start(void *ctx, nd_storage_request *req)
  * was started with, whoever owns that buffer now. */
 static bool do_op(const host_store *s, const nd_storage_request *req)
 {
+    uint8_t *const image = is_tape(s, req->unit) ? g_tape_image : g_floppy_image;
+
     if (!unit_attached(s, req->unit) ||
-        req->position + req->byte_count > HOST_IMAGE_BYTES)
+        req->position + req->byte_count > (image == g_tape_image ? HOST_TAPE_BYTES : HOST_IMAGE_BYTES))
         return false;
     if (req->op == ND_STORAGE_READ_BLOCK)
-        memcpy(req->buffer, g_floppy_image + req->position, req->byte_count);
+        memcpy(req->buffer, image + req->position, req->byte_count);
     else
-        memcpy(g_floppy_image + req->position, req->buffer, req->byte_count);
+        memcpy(image + req->position, req->buffer, req->byte_count);
     return true;
 }
 
@@ -185,7 +200,8 @@ static bool hs_info(void *ctx, uint8_t unit, uint64_t *sz, bool *ro, bool *att)
     const bool here = unit_attached(s, unit);
     if (host_storage_info_hook != NULL)
         host_storage_info_hook(s->ctrl);
-    if (sz)  *sz  = !here ? 0u : (s->ctrl == (uint8_t)NDM_CTRL_SMD) ? HOST_SMD_BYTES : HOST_IMAGE_BYTES;
+    if (sz)  *sz  = !here ? 0u : (s->ctrl == (uint8_t)NDM_CTRL_SMD) ? HOST_SMD_BYTES :
+                       is_tape(s, unit) ? HOST_TAPE_BYTES : HOST_IMAGE_BYTES;
     if (ro)  *ro  = false;
     if (att) *att = here;
     return true;
@@ -198,6 +214,7 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
     if (!g_floppy_loaded)
     {
         memcpy(g_floppy_image, FLOPPY_IMG_HEAD, FLOPPY_IMG_HEAD_BYTES);
+        memset(g_tape_image, 0xFF, sizeof g_tape_image);
         g_floppy_loaded = true;
     }
     g_store[ctrl].ctrl    = ctrl;
@@ -222,5 +239,8 @@ int ndm_media_slot(const char *kind, uint8_t tw)
     if (strcmp(kind, "smd") == 0)
         return (tw == 0u) ? (int)NDM_CTRL_SMD
              : (tw <= 3u) ? (int)NDM_CTRL_SMD_TW1 + (int)tw - 1 : -1;
+    if (strcmp(kind, "scsi") == 0)
+        return (tw == 0u) ? (int)NDM_CTRL_SCSI
+             : (tw <= 3u) ? (int)NDM_CTRL_SCSI_TW1 + (int)tw - 1 : -1;
     return -1;
 }

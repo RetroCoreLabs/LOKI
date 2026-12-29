@@ -348,7 +348,8 @@ if(NDM_ENABLE_DEBUG)
     )
     target_include_directories(ndmodule_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/src/dbg)
     if(NDM_ENABLE_FAT AND NDM_ENABLE_BUSSIM)
-        target_sources(ndmodule_core PRIVATE src/dbg/ndm_disccheck.c)  # whole disc through a controller
+        # whole disc through a controller
+        target_sources(ndmodule_core PRIVATE src/dbg/ndm_disccheck.c src/dbg/ndm_scsi_host.c)
     endif()
 endif()
 

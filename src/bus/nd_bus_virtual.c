@@ -149,22 +149,35 @@ bool nd_bus_virtual_claim(bool take)
 
 bool nd_bus_virtual_cycle(const bus_cycle *c, bus_response *r)
 {
-    const uint32_t start = time_us_32();
-    bool           put   = false;
+    uint32_t start = time_us_32();
+    bool     put   = false;
 
     memset(r, 0, sizeof *r);
-    while (time_us_32() - start < 100000u)
+    for (;;)
     {
+        /* The clock first, then the look for the answer: the task that asks may
+         * have been held off for longer than the limit (an SD card can be busy
+         * for 400 ms), and the answer has been there all the time. */
+        const bool late = time_us_32() - start >= 100000u;
+
         if (!put)
+        {
             put = nd_bus_virtual_inject(c);
+            if (put)
+            {
+                start = time_us_32();
+                continue;
+            }
+        }
         else if (g_answered == g_put)
         {
             __dmb();
             *r = g_answer;
             return true;
         }
+        if (late)
+            return false;
     }
-    return false;
 }
 
 const nd_bus_transport *nd_bus_virtual_get(void)

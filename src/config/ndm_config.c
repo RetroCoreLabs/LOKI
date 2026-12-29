@@ -19,6 +19,8 @@
  *   floppy      nd_floppy_dma.c  01560, 01570; drive select 2 bits = 4 units
  *   smd         nd_smd.c         01540, 01550, 0540, 0550; ND_SMD_MAX_UNITS 4
  *   winchester  nd_winchester.c  0500, 0510; ND_WD_MAX_UNITS 2
+ *   scsi        nd_scsi.c        0144300, 0144400, 0144500, 0144600; a unit is a SCSI
+ *                                ID, 0 to 6 (7 is the controller itself)
  *   hdlc        nd_hdlc.c        thumbwheels 1..5: 01640, 01660, .. 01740
  * test/host/test_config.c checks both limits against the real init functions. */
 typedef struct
@@ -38,6 +40,7 @@ static const kind_desc KIND[NDM_KIND_COUNT] = {
     { "smd",         0u, 3u,  4u },
     { "winchester",  0u, 1u,  2u },
     { "hdlc",        1u, 5u,  0u },
+    { "scsi",        0u, 3u,  7u },
 };
 
 static const uint16_t TERM_BASE[52] = {
@@ -74,6 +77,7 @@ uint16_t ndm_kind_iox(ndm_kind k, uint8_t tw)
     static const uint16_t FL[2] = { 01560, 01570 };
     static const uint16_t SM[4] = { 01540, 01550, 0540, 0550 };
     static const uint16_t WD[2] = { 0500, 0510 };
+    static const uint16_t SC[4] = { 0144300, 0144400, 0144500, 0144600 };
     static const uint16_t HD[6] = { 0, 01640, 01660, 01700, 01720, 01740 };
 
     if (tw < ndm_kind_min_tw(k) || tw > ndm_kind_max_tw(k))
@@ -87,6 +91,7 @@ uint16_t ndm_kind_iox(ndm_kind k, uint8_t tw)
     case NDM_KIND_SMD:         return SM[tw];
     case NDM_KIND_WINCHESTER:  return WD[tw];
     case NDM_KIND_HDLC:        return HD[tw];
+    case NDM_KIND_SCSI:        return SC[tw];
     default:                   return 0u;
     }
 }

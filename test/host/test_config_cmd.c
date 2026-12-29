@@ -154,7 +154,7 @@ typedef struct { const char *name; uint8_t units; uint8_t tw; } fake_ctrl;
 static const fake_ctrl CTRL[NDM_CTRL_COUNT] = {
     { "floppy", 4, 0 }, { "smd", 4, 0 }, { "scsi", 7, 0 }, { "wd", 2, 0 },
     { "floppy", 4, 1 }, { "smd", 4, 1 }, { "smd", 4, 2 }, { "smd", 4, 3 },
-    { "wd", 2, 1 },
+    { "wd", 2, 1 }, { "scsi", 7, 1 }, { "scsi", 7, 2 }, { "scsi", 7, 3 },
 };
 
 static char g_unit[NDM_CTRL_COUNT][8][NDM_CFG_PATH_MAX];  /* "" = empty */
@@ -445,7 +445,12 @@ static void test_media_swap(void)
     CHECK(!saved_has("image floppy 0 1"), "8: eject clears SAVED");
     out_clear();
     g_hook(NDM_CTRL_SCSI, 0, "S.IMG");
-    CHECK(!said("(unsaved"), "8: scsi is not a configured kind: ignored");
+    CHECK(!said("(unsaved"), "8: no SCSI controller configured: nothing to keep");
+    ndm_config_command("device add scsi 0");
+    out_clear();
+    g_hook(NDM_CTRL_SCSI, 0, "S.IMG");
+    CHECK(said("(unsaved"), "8: with one it is kept");
+    CHECK(saved_has("image scsi 0 0 S.IMG"), "8: in SAVED");
 }
 
 static void test_card_commands(void)

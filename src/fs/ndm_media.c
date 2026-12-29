@@ -54,6 +54,9 @@ static const media_ctrl_desc CTRL[NDM_CTRL_COUNT] = {
     { "smd",    "/smd",    "SMD",    ".IMG", 4, 2 },
     { "smd",    "/smd",    "SMD",    ".IMG", 4, 3 },
     { "wd",     "/wd",     "wd",     ".img", 2, 1 },
+    { "scsi",   "/scsi",   "SCSI",   ".IMG", 7, 1 },
+    { "scsi",   "/scsi",   "SCSI",   ".IMG", 7, 2 },
+    { "scsi",   "/scsi",   "SCSI",   ".IMG", 7, 3 },
 };
 
 /* The file object pool. */

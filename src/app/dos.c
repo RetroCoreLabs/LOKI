@@ -382,6 +382,52 @@ static bool split2(const char *args, char *a, size_t alen, char *b, size_t blen)
     return true;
 }
 
+/* An empty tape for the SCSI tape drive. The drive reads a tape up to the end
+ * mark (four bytes FF) and writes that mark behind whatever it writes, so only
+ * the first piece of the file is filled: a cartridge of 150 MB is made at once.
+ * Behind the mark the file holds whatever the SD card had there. */
+static void dos_mktape(const char *args)
+{
+    char path[128], size[8];
+    unsigned long mb;
+    FIL f;
+    FRESULT fr;
+    UINT wr = 0;
+    FSIZE_t bytes;
+
+    if (!split2(args, path, sizeof(path), size, sizeof(size)) ||
+        (mb = strtoul(size, NULL, 10)) == 0u || mb > 500u)
+    {
+        printf("usage: mktape <file.tap> <MB, 1-500>\r\n");
+        return;
+    }
+    fr = f_open(&f, path, FA_WRITE | FA_CREATE_NEW);
+    if (fr != FR_OK)
+    {
+        print_err(path, fr);
+        return;
+    }
+    bytes = (FSIZE_t)mb * 1024u * 1024u;
+    memset(g_speedbuf, 0xFF, 1024u);
+    fr = f_write(&f, g_speedbuf, 1024u, &wr);
+    if (fr == FR_OK)
+        fr = f_lseek(&f, bytes);
+    /* On a full card f_lseek stops early and says nothing. */
+    if (fr == FR_OK && (wr != 1024u || f_tell(&f) != bytes))
+        fr = FR_DENIED;
+    if (fr == FR_OK)
+        fr = f_close(&f);
+    else
+        (void)f_close(&f);
+    if (fr != FR_OK)
+    {
+        print_err("mktape", fr);
+        (void)f_unlink(path);
+        return;
+    }
+    printf("created %s, an empty tape of %lu MB\r\n", path, mb);
+}
+
 static void dos_copy(const char *args)
 {
     char src[128], dst[128];
@@ -1125,6 +1171,7 @@ static const command DOS_COMMANDS[] = {
     { "cd",     "change directory <path> (cd .. = up)", dos_cd    },
     { "mkdir",  "make directory <path>",              dos_mkdir   },
     { "copy",   "copy <source> <dest>",               dos_copy    },
+    { "mktape", "make an empty SCSI tape <file.tap> <MB>", dos_mktape },
     { "rename", "rename <oldname> <newname>",         dos_rename  },
     { "delete", "delete <file|dir>",                  dos_delete  },
     { "del",    NULL,                                 dos_delete  }, /* alias: hidden from help */

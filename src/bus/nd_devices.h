@@ -103,6 +103,25 @@ void nd_devices_storage_ready(void);
  *  nd_devices_after_clear(). The firmware keeps running. */
 void nd_devices_master_clear(void);
 
+/** What a SCSI controller has at a SCSI ID. */
+typedef enum
+{
+    ND_SCSI_DRIVE_NONE = 0,
+    ND_SCSI_DRIVE_DISC,
+    ND_SCSI_DRIVE_TAPE
+} nd_scsi_drive_kind;
+
+/** The drive an image of this name is for: a tape if it ends in .TAP. */
+nd_scsi_drive_kind nd_devices_scsi_kind_of(const char *image);
+
+/** The drive at SCSI ID `id`. Drives come from the configuration at the start;
+ *  an image can be changed at any time. */
+nd_scsi_drive_kind nd_devices_scsi_drive(uint8_t thumbwheel, uint8_t id);
+
+/** Another image is in a SCSI drive, or none (NULL). An image of the other kind
+ *  is not used: the drive is then empty. Core 0. */
+void nd_devices_scsi_image(uint8_t thumbwheel, uint8_t id, const char *image);
+
 /** Another diskette in the floppy card at this thumbwheel, or none: the card
  *  forgets the deleted records and track formats of the old one. Core 0. */
 void nd_devices_new_diskette(uint8_t thumbwheel, uint8_t unit);

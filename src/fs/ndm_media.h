@@ -36,13 +36,16 @@ typedef enum
 {
     NDM_CTRL_FLOPPY = 0,   /* floppy tw 0: /floppy/FLOPPY0.IMG …, units 0-3 */
     NDM_CTRL_SMD,          /* smd tw 0:    /smd/SMD0.IMG …,       units 0-3 */
-    NDM_CTRL_SCSI,         /* /scsi/SCSI0.IMG …,      units 0-6  (later)    */
+    NDM_CTRL_SCSI,         /* /scsi/SCSI0.IMG …,      units 0-6 = SCSI IDs  */
     NDM_CTRL_WD,           /* winchester tw 0: /wd/wd0.img …,     units 0-1 */
     NDM_CTRL_FLOPPY_TW1,   /* floppy tw 1 (images by name only, no defaults) */
     NDM_CTRL_SMD_TW1,
     NDM_CTRL_SMD_TW2,
     NDM_CTRL_SMD_TW3,
     NDM_CTRL_WD_TW1,
+    NDM_CTRL_SCSI_TW1,
+    NDM_CTRL_SCSI_TW2,
+    NDM_CTRL_SCSI_TW3,
     NDM_CTRL_COUNT
 } ndm_ctrl;
 

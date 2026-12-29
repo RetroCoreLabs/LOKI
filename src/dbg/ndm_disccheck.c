@@ -2,8 +2,8 @@
 ** DISC CHECK - a whole disc read or written through a controller         **
 **                                                                        **
 ** Does what an ND-100 driver does, over the virtual bus: loads the       **
-** registers of the floppy or SMD controller, gives the GO, reads the     **
-** status register until the controller has finished, and looks at the     **
+** registers of the floppy, SMD or SCSI controller, gives the GO, reads   **
+** the status register until it has finished, and looks at the             **
 ** status. The data goes through the controller, its DMA and ND memory.   **
 ** The CRC-32 it prints is the usual one (zip, Python zlib.crc32), over   **
 ** the bytes as they stand in the image file, so it can be compared with  **
@@ -26,9 +26,11 @@
 #include "ndm_disccheck.h"
 #include "nd_bus_virtual.h"
 #include "nd_ndmem.h"
+#include "ndm_scsi_host.h"
 
 #define FLP_BASE    001560u   /* floppy, thumbwheel 0 */
 #define SMD_BASE    001540u   /* SMD, thumbwheel 0    */
+#define SCSI_BASE   0144300u  /* SCSI, thumbwheel 0   */
 #define CB_ADDR     000100u   /* the floppy's command block in ND memory */
 #define DATA_ADDR   002000u   /* the data */
 #define DATA_WORDS  (ND_NDMEM_WORDS - DATA_ADDR)
@@ -37,6 +39,7 @@
 #define ST_ERROR    (1u << 4)
 
 #define END_US      5000000u  /* no command takes this long */
+#define TAPE_END_US 600000000u /* but a tape is searched from one end to the other */
 
 /* What a run saw. */
 typedef struct
@@ -151,6 +154,92 @@ static bool smd_command(uint32_t unit, bool write, uint32_t cyl, uint32_t head, 
     return wait_end(SMD_BASE + 4u, t0, st);
 }
 
+/* What a SCSI command needs besides registers: ND memory, and patience. */
+static run_stats *s_scsi_run;
+static uint32_t   s_scsi_began, s_scsi_slept, s_scsi_limit = END_US;
+
+static void scsi_write(uint32_t address, uint16_t value)
+{
+    reg_write(address, value);
+}
+
+static void scsi_store(uint32_t address, uint16_t value)
+{
+    nd_ndmem_write(address, value);
+}
+
+static bool scsi_wait(void)
+{
+    s_scsi_run->polls++;
+    if (time_us_32() - s_scsi_slept >= SPIN_US)
+    {
+        vTaskDelay(1);
+        s_scsi_slept = time_us_32();
+    }
+    s_scsi_run->timeout = time_us_32() - s_scsi_began >= s_scsi_limit ||
+                          (s_stop && s_scsi_limit == TAPE_END_US);
+    return !s_scsi_run->timeout;
+}
+
+static const ndm_scsi_host SCSI_HOST = {
+    SCSI_BASE, CB_ADDR, reg_read, scsi_write, scsi_store, scsi_wait
+};
+
+/* One SCSI command with its data at DATA_ADDR. `status` becomes the SCSI status
+ * byte, 177777 when there was none. */
+static bool scsi_command(uint32_t id, const uint8_t *cdb, unsigned cdb_bytes, uint32_t bytes,
+                         run_stats *st)
+{
+    uint32_t left, took;
+    int      status;
+
+    s_scsi_run   = st;
+    s_scsi_began = s_scsi_slept = time_us_32();
+    status = ndm_scsi_command(&SCSI_HOST, id, cdb, cdb_bytes, DATA_ADDR, bytes, &left);
+    took   = time_us_32() - s_scsi_began;
+    st->commands++;
+    st->total_us += took;
+    if (took > st->longest_us)
+        st->longest_us = took;
+    st->status = (uint16_t)status;
+    return status == 0 && left == 0u;
+}
+
+/* READ or WRITE of 1024-byte blocks. */
+static bool scsi_blocks(uint32_t id, bool write, uint32_t block, uint32_t count, run_stats *st)
+{
+    const uint8_t cdb[10] = {
+        write ? 0x2Au : 0x28u, 0u, (uint8_t)(block >> 24), (uint8_t)(block >> 16),
+        (uint8_t)(block >> 8), (uint8_t)block, 0u, (uint8_t)(count >> 8), (uint8_t)count, 0u
+    };
+
+    return scsi_command(id, cdb, 10u, count * 1024u, st);
+}
+
+/* READ or WRITE of 512-byte blocks where the tape stands. */
+static bool tape_blocks(uint32_t id, bool write, uint32_t count, run_stats *st)
+{
+    const uint8_t cdb[6] = {
+        write ? 0x0Au : 0x08u, 1u, (uint8_t)(count >> 16), (uint8_t)(count >> 8), (uint8_t)count, 0u
+    };
+
+    return scsi_command(id, cdb, 6u, count * 512u, st);
+}
+
+/* To block `first` of the tape, counted from 0, filemarks too. Rewound before
+ * that: the drive refuses to read after a write until it has been (Tandberg
+ * manual 9.3.8.1). */
+static bool tape_seek(uint32_t id, uint32_t first, run_stats *st)
+{
+    const uint8_t cdb[6] = {
+        0x0Cu, 0u, (uint8_t)((first + 1u) >> 16), (uint8_t)((first + 1u) >> 8),
+        (uint8_t)(first + 1u), 0u
+    };
+    static const uint8_t rewind[6] = { 1u, 0u, 0u, 0u, 0u, 0u };
+
+    return scsi_command(id, rewind, 6u, 0u, st) && scsi_command(id, cdb, 6u, 0u, st);
+}
+
 /* The test pattern: another one for every word of the disc and every seed. */
 static uint16_t pattern(uint32_t seed, uint32_t word)
 {
@@ -192,21 +281,36 @@ static void check(const char *args)
     const int         n = sscanf(args, "%7s %u %7s %u %u %u %u %u", dev, &unit, way, &first,
                                  &sectors, &seed, &heads, &spt);
     const bool        smd   = strcmp(dev, "smd") == 0;
+    const bool        tape  = strcmp(dev, "tape") == 0;
+    const bool        scsi  = tape || strcmp(dev, "scsi") == 0;
     const bool        write = strcmp(way, "write") == 0;
     run_stats         st;
     uint32_t          crc = 0, words = 512, format = 0, done = 0, t0, ms;
     bool              good = true, stopped = false;
 
-    if (n < 5 || (!smd && strcmp(dev, "floppy") != 0) || (!write && strcmp(way, "read") != 0) ||
-        unit > 3u || heads == 0u || spt == 0u || sectors == 0u)
+    if (n < 5 || (!smd && !scsi && strcmp(dev, "floppy") != 0) || (!write && strcmp(way, "read") != 0) ||
+        unit > (scsi ? 6u : 3u) || heads == 0u || spt == 0u || sectors == 0u)
     {
-        printf("disccheck floppy|smd <unit> read|write <first sector> <sectors> [seed] [heads]"
+        printf("disccheck floppy|smd|scsi|tape <unit> read|write <first sector> <sectors> [seed] [heads]"
                " [sectors per track] | stop\r\n");
         return;
     }
 
     memset(&st, 0, sizeof st);
-    if (!smd)
+    if (scsi)
+    {
+        /* The first command after the start ends with "power on": fetch that. */
+        static const uint8_t sense[6] = { 3u, 0u, 0u, 0u, 4u, 0u };
+
+        s_scsi_limit = tape ? TAPE_END_US : END_US;
+        good = scsi_command(unit, sense, 6u, 4u, &st);
+        if (tape)
+        {
+            words = 256u;
+            good  = good && tape_seek(unit, first, &st);
+        }
+    }
+    else if (!smd)
     {
         /* Ask the diskette for its format, as SINTRAN does. */
         good   = floppy_command((uint16_t)(0x22u | (unit << 6)), 0, 0, &st);
@@ -226,7 +330,11 @@ static void check(const char *args)
         for (i = 0; i < now * words; i++)
             nd_ndmem_write(DATA_ADDR + i, write ? pattern(seed, at * words + i) : 0xDEADu);
 
-        if (smd)
+        if (tape)
+            good = tape_blocks(unit, write, now, &st);
+        else if (scsi)
+            good = scsi_blocks(unit, write, at, now, &st);
+        else if (smd)
             good = smd_command(unit, write, at / (heads * spt), (at / spt) % heads, at % spt,
                                now * words, &st);
         else
@@ -248,11 +356,33 @@ static void check(const char *args)
     printf("DISCCHECK %s   %s %u %s   sectors %u..%u   CRC %08lX\r\n",
            !good ? "FAIL" : stopped ? "STOPPED" : "PASS", dev, unit, way, first,
            (unsigned)(first + done), (unsigned long)crc);
-    if (!good)
+    if (!good && scsi)
+    {
+        /* A tape's reason is in bytes 14 and 15, a disc's in the first four. */
+        const uint8_t  bytes    = tape ? 16u : 4u;
+        const uint8_t  sense[6] = { 3u, 0u, 0u, 0u, bytes, 0u };
+        const uint16_t status   = st.status;
+
+        printf("  at block %u   SCSI status %06o%s", (unsigned)(first + done), status,
+               st.timeout ? "   never finished" : "");
+        if (status == 0xFFFFu)
+        {
+            unsigned steps, phase, interrupt;
+            uint16_t card;
+
+            ndm_scsi_command_steps(&steps, &phase, &interrupt, &card);
+            printf("   step %u: phase %u interrupt %02X card %06o\r\n ", steps, phase, interrupt, card);
+        }
+        if (scsi_command(unit, sense, 6u, bytes, &st))
+            printf("   sense %04X %04X", nd_ndmem_read(DATA_ADDR),
+                   nd_ndmem_read(DATA_ADDR + (tape ? 7u : 1u)));
+        printf("   card %06o\r\n", reg_read(SCSI_BASE + 4u));
+    }
+    else if (!good)
         printf("  at sector %u   status %06o%s   status word 1 %06o\r\n", (unsigned)(first + done),
                st.status, st.timeout ? "   never finished" : "",
                smd ? 0u : nd_ndmem_read(CB_ADDR + 6u));
-    if (!smd)
+    if (!smd && !scsi)
         printf("  format %lo (octal)\r\n", (unsigned long)format);
     printf("  %lu commands, longest %lu.%lu ms, %lu status reads, %lu ms, %lu KB/s\r\n",
            (unsigned long)st.commands, (unsigned long)(st.longest_us / 1000u),
@@ -272,8 +402,10 @@ static void check_task(void *pv)
     vTaskDelete(NULL);
 }
 
-/* `disccheck floppy|smd <unit> read|write <first> <sectors> [seed] [heads] [sectors per track]`
+/* `disccheck floppy|smd|scsi|tape <unit> read|write <first> <sectors> [seed] [heads] [sectors per track]`
  * `disccheck stop`
+ * A tape's sectors are its blocks, filemarks counted; it is written from its
+ * start or from the end of what is on it.
  * All numbers decimal. A write puts a test pattern on the disc; reading the
  * same sectors must then give the same CRC. The answer comes when it is done. */
 void dbg_disccheck(const char *args)

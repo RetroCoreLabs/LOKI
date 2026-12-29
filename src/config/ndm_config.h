@@ -52,6 +52,7 @@ typedef enum
     NDM_KIND_SMD,
     NDM_KIND_WINCHESTER,
     NDM_KIND_HDLC,
+    NDM_KIND_SCSI,          /* its units are the SCSI IDs */
     NDM_KIND_COUNT
 } ndm_kind;
 

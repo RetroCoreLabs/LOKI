@@ -69,6 +69,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `dir [path]` | | list a directory |
 | `cd <path>` | | change directory (`cd ..` = up) |
 | `mkdir <path>` | | make a directory |
+| `mktape <file.tap> <MB>` | | make an empty tape for the SCSI tape drive, 1-500 MB |
 | `copy <src> <dst>` | | copy a file |
 | `rename <old> <new>` | | rename (not an image in a drive: eject it first) |
 | `delete <file\|dir>` | | delete (dir must be empty; not an image in a drive: eject it first) |
@@ -107,7 +108,7 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 | `ident <10-13>` | inject an IDENT |
 | `mem dump <waddr> [n] \| mem write …` | virtual ND memory |
 | `floppytest [words]` | program a real floppy DMA READ end-to-end |
-| `disccheck floppy\|smd <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
+| `disccheck floppy\|smd\|scsi\|tape <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
 | `smdtest [words] [cyl] [head] [sector]` | real SMD DMA READ |
 | `smdwrite [words] [cyl] [head] [sector]` | real SMD DMA WRITE (0x5xxx pattern) |
 | `stress [iters]` | hammer the floppy DMA path (GAP-B regression hunt) |
@@ -118,6 +119,9 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 the file on a PC (all numbers decimal; a 1.2 MB diskette has 1232 sectors, a 75 MB SMD pack 74070 of its layout,
 5 heads and 18 sectors). A write puts a test pattern on the image: **what was there is gone**. Read the same
 sectors after it: the CRC must be the same.
+For `scsi` and `tape` the unit is the SCSI ID, on the controller with thumbwheel 0. A SCSI disc's sectors are 1024 bytes.
+A tape's are its blocks of 512 bytes, with the filemarks counted; a tape can be written from block 0 or from the end of
+what is on it.
 
 `floppytest` targets ND mem `001000`; `smdtest`/`smdwrite` target `002000`. Round-trip
 check: `smdwrite N c h s` then `smdtest N c h s` + `mem dump 2000 N`.

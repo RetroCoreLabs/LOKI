@@ -40,6 +40,9 @@
 #include "nd_storage.h"
 #include "nd_floppy_dma.h"
 #include "nd_smd.h"
+#include "nd_scsi.h"
+#include "nd_scsi_disc.h"
+#include "nd_scsi_tape.h"
 #include "nd_hdlc.h"
 #include "nd_hdlc_backend.h"     /* its frames, to and from the ESP32 link on core 0 */
 #include "nd_ndmem.h"
@@ -56,6 +59,13 @@
 #endif
 #endif
 
+/* The PC tests have none of these, and then PICO_PSRAM_SIZE_BYTES is not set. */
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
+#include "pico/stdlib.h"              /* PICO_PSRAM_SIZE_BYTES, from the board header */
+#include "pico/platform/sections.h"   /* __uninitialized_psram */
+#include "hardware/psram.h"           /* psram_is_available */
+#endif
+
 #if NDM_ENABLE_MEMCARD
 #include "nd_memcard.h"
 #include "nd_memcard_psram.h"    /* the card's words in PSRAM */
@@ -69,12 +79,14 @@
 #define LP_DEVCLASS      NDM_DEV_LINEPRINTER
 #define FLOPPY_DEVCLASS  NDM_DEV_FLOPPY
 #define SMD_DEVCLASS     NDM_DEV_SMD
+#define SCSI_DEVCLASS    NDM_DEV_SCSI
 #define TERM_DEVCLASS    NDM_DEV_TERMINAL
 #define HDLC_DEVCLASS    NDM_DEV_HDLC
 #else
 #define LP_DEVCLASS      5u        /* mirrors ndm_dev_class ordering */
 #define FLOPPY_DEVCLASS  1u
 #define SMD_DEVCLASS     2u
+#define SCSI_DEVCLASS    3u
 #define TERM_DEVCLASS    4u
 #define HDLC_DEVCLASS    7u
 #define MEMCARD_DEVCLASS 0u
@@ -91,9 +103,14 @@
 #define NDM_SMD_MAX    1
 #define NDM_HDLC_MAX   2         /* a machine has 0 to 2 (Ronny); NDM_HDLC_CHANNELS */
 
+#define NDM_SCSI_MAX   1
+#define NDM_SCSI_DISCS 4         /* drives; 7 IDs are free on the SCSI bus */
+#define NDM_SCSI_TAPES 1
+
 /* Terminals + line printer + floppy controllers + SMD controllers + HDLC
- * controllers + memory card. */
-#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + NDM_HDLC_MAX + 1)
+ * controllers + SCSI controllers + memory card. */
+#define ND_MAX_DEVICES (NDM_TERM_LINES + 1 + NDM_FLOPPY_MAX + NDM_SMD_MAX + NDM_HDLC_MAX + \
+                        NDM_SCSI_MAX + 1)
 
 /* One registered device + how to tag its events. */
 typedef struct
@@ -290,6 +307,49 @@ static int              g_floppy_n;
 static nd_storage_queue g_smd_q[NDM_SMD_MAX];
 static nd_smd           g_smd[NDM_SMD_MAX];
 static int              g_smd_n;
+
+/* SCSI: one controller with its drives. A SCSI ID has a drive when the
+ * configuration names an image for it; the image may be taken out and put back
+ * (the drive is then "not ready"), but a drive does not come and go. */
+static nd_storage_queue g_scsi_q[NDM_SCSI_MAX];
+static nd_scsi          g_scsi[NDM_SCSI_MAX];
+static int              g_scsi_n;
+static nd_scsi_disc     g_scsi_disc[NDM_SCSI_DISCS];
+static uint8_t          g_scsi_disc_tw[NDM_SCSI_DISCS];
+static int              g_scsi_disc_n;
+static nd_scsi_tape     g_scsi_tape[NDM_SCSI_TAPES];
+static uint8_t          g_scsi_tape_tw[NDM_SCSI_TAPES];
+static int              g_scsi_tape_n;
+
+/* The storage of each controller, but an image of the wrong kind (a tape image in
+ * a disc drive, a disc image in the tape drive) counts as no image at all: the
+ * tape drive would write over the disc. Bit n = SCSI ID n. */
+static nd_storage_dev        g_scsi_dev[NDM_SCSI_MAX];
+static const nd_storage_dev *g_scsi_dev_below;
+static volatile uint8_t      g_scsi_wrong_image;
+
+static bool scsi_info(void *ctx, uint8_t unit, uint64_t *size, bool *read_only, bool *attached)
+{
+    const bool known = g_scsi_dev_below->info(ctx, unit, size, read_only, attached);
+
+    if (attached != NULL && (g_scsi_wrong_image & (1u << unit)) != 0u)
+        *attached = false;
+    return known;
+}
+
+/* What the discs' READ BUFFER and WRITE BUFFER commands use, and nothing else:
+ * big and seldom needed, so in PSRAM. Only the processor reads and writes it. */
+#if defined(PICO_PSRAM_SIZE_BYTES) && (PICO_PSRAM_SIZE_BYTES > 0)
+static uint8_t __uninitialized_psram("ndmscsi")
+    g_scsi_buffer[NDM_SCSI_DISCS][ND_SCSI_DISC_BUFFER_BYTES];
+static uint8_t __uninitialized_psram("ndmscsi")
+    g_scsi_tape_buffer[NDM_SCSI_TAPES][ND_SCSI_TAPE_BUFFER_BYTES];
+#define SCSI_BUFFERS_THERE() psram_is_available()
+#else
+static uint8_t g_scsi_buffer[NDM_SCSI_DISCS][ND_SCSI_DISC_BUFFER_BYTES];
+static uint8_t g_scsi_tape_buffer[NDM_SCSI_TAPES][ND_SCSI_TAPE_BUFFER_BYTES];
+#define SCSI_BUFFERS_THERE() true
+#endif
 
 /* HDLC: channel n is the n-th one configured. Its receive and transmit lists
  * and frames move over the one DMA engine like the discs' blocks. */
@@ -524,7 +584,7 @@ static void add_dev(nd_device *dev, uint8_t type, uint8_t unit)
 const char *nd_devices_can_build(const ndm_config *c)
 {
     static char msg[160];
-    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u, hdlcs = 0u;
+    unsigned i, terms = 0u, lps = 0u, floppies = 0u, smds = 0u, hdlcs = 0u, scsis = 0u;
 
     msg[0] = '\0';
     for (i = 0u; i < c->dev_count; i++)
@@ -536,6 +596,7 @@ const char *nd_devices_can_build(const ndm_config *c)
         case NDM_KIND_FLOPPY:      floppies++; break;
         case NDM_KIND_SMD:         smds++;     break;
         case NDM_KIND_HDLC:        hdlcs++;    break;
+        case NDM_KIND_SCSI:        scsis++;    break;
         case NDM_KIND_TAPE400:
             snprintf(msg, sizeof(msg), "no tape reader in this firmware (left out)");
             break;
@@ -552,13 +613,33 @@ const char *nd_devices_can_build(const ndm_config *c)
     if (lps > 1u)
         snprintf(msg, sizeof(msg), "one line printer only (the second is left out)");
 #if NDM_ENABLE_FAT
-    if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX || hdlcs > NDM_HDLC_MAX)
-        snprintf(msg, sizeof(msg), "room for %u floppy, %u SMD and %u HDLC controllers "
-                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_HDLC_MAX);
+    if (floppies > NDM_FLOPPY_MAX || smds > NDM_SMD_MAX || hdlcs > NDM_HDLC_MAX ||
+        scsis > NDM_SCSI_MAX)
+        snprintf(msg, sizeof(msg), "room for %u floppy, %u SMD, %u SCSI and %u HDLC controllers "
+                 "(the rest are left out)", NDM_FLOPPY_MAX, NDM_SMD_MAX, NDM_SCSI_MAX, NDM_HDLC_MAX);
+    if (scsis > 0u)
+    {
+        unsigned drives = 0u, tapes = 0u;
+
+        for (i = 0u; i < c->img_count; i++)
+            if (c->img[i].kind == (uint8_t)NDM_KIND_SCSI)
+            {
+                if (nd_devices_scsi_kind_of(c->img[i].path) == ND_SCSI_DRIVE_TAPE)
+                    tapes++;
+                else
+                    drives++;
+            }
+        if (drives > NDM_SCSI_DISCS || tapes > NDM_SCSI_TAPES)
+            snprintf(msg, sizeof(msg), "%u discs and %u tapes on SCSI, this firmware has room for "
+                     "%u and %u (the rest are left out)", drives, tapes,
+                     (unsigned)NDM_SCSI_DISCS, (unsigned)NDM_SCSI_TAPES);
+        if (!SCSI_BUFFERS_THERE())
+            snprintf(msg, sizeof(msg), "no PSRAM: no SCSI controller");
+    }
 #else
     if (hdlcs > 0u)
         snprintf(msg, sizeof(msg), "no HDLC controllers in this firmware (no SD card support)");
-    if (floppies + smds > 0u)
+    if (floppies + smds + scsis > 0u)
         snprintf(msg, sizeof(msg), "no disc controllers in this firmware (no SD card support)");
 #endif
 #if NDM_ENABLE_MEMCARD
@@ -587,6 +668,10 @@ void nd_devices_init(void)
 #if NDM_ENABLE_FAT
     g_floppy_n = 0;
     g_smd_n    = 0;
+    g_scsi_n   = 0;
+    g_scsi_disc_n = 0;
+    g_scsi_tape_n = 0;
+    g_scsi_wrong_image = 0u;
     g_hdlc_n   = 0;
     nd_hdlc_backend_init();
 #endif
@@ -695,6 +780,52 @@ void nd_devices_init(void)
                 add_dev(nd_smd_device(&g_smd[g_smd_n]), SMD_DEVCLASS, tw);
                 g_smd_n++;
             }
+            break;
+        }
+
+        case NDM_KIND_SCSI:
+        {
+            const int slot = ndm_media_slot("scsi", tw);
+            uint8_t   id;
+
+            if (g_scsi_n >= NDM_SCSI_MAX || slot < 0 || !SCSI_BUFFERS_THERE())
+                break;
+            g_scsi_dev_below = nd_core1_bridge_storage_dev((uint8_t)slot);
+            if (g_scsi_dev_below == NULL)
+                break;
+            g_scsi_dev[g_scsi_n]      = *g_scsi_dev_below;
+            g_scsi_dev[g_scsi_n].info = scsi_info;
+            nd_storage_queue_init(&g_scsi_q[g_scsi_n], &g_scsi_dev[g_scsi_n]);
+            if (!nd_scsi_init(&g_scsi[g_scsi_n], tw, &g_hal, NULL, &g_dma_engine))
+                break;
+            for (id = 0u; id < 7u; id++)
+            {
+                const nd_scsi_drive_kind kind =
+                    nd_devices_scsi_kind_of(ndm_config_image(cfg, NDM_KIND_SCSI, tw, id));
+                nd_scsi_disc *d = &g_scsi_disc[g_scsi_disc_n];
+                nd_scsi_tape *t = &g_scsi_tape[g_scsi_tape_n];
+
+                if (kind == ND_SCSI_DRIVE_TAPE && g_scsi_tape_n < NDM_SCSI_TAPES &&
+                    nd_scsi_tape_init(t, &g_scsi[g_scsi_n].bus, id, &g_hal, NULL,
+                                      &g_scsi_q[g_scsi_n], id,
+                                      g_scsi_tape_buffer[g_scsi_tape_n]) &&
+                    nd_scsi_connect(&g_scsi[g_scsi_n], &t->target))
+                {
+                    g_scsi_tape_tw[g_scsi_tape_n] = tw;
+                    g_scsi_tape_n++;
+                }
+                if (kind != ND_SCSI_DRIVE_DISC || g_scsi_disc_n >= NDM_SCSI_DISCS)
+                    continue;
+                if (nd_scsi_disc_init(d, &g_scsi[g_scsi_n].bus, id, &g_hal, NULL,
+                                      &g_scsi_q[g_scsi_n], id, g_scsi_buffer[g_scsi_disc_n]) &&
+                    nd_scsi_connect(&g_scsi[g_scsi_n], &d->target))
+                {
+                    g_scsi_disc_tw[g_scsi_disc_n] = tw;
+                    g_scsi_disc_n++;
+                }
+            }
+            add_dev(&g_scsi[g_scsi_n].base, SCSI_DEVCLASS, tw);
+            g_scsi_n++;
             break;
         }
 
@@ -826,6 +957,8 @@ static bool dev_has_work(int i)
         return nd_floppy_dma_has_work((const nd_floppy_dma *)d);
     case SMD_DEVCLASS:
         return nd_smd_has_work((const nd_smd *)d);
+    case SCSI_DEVCLASS:
+        return nd_scsi_has_work((const nd_scsi *)d);
     case HDLC_DEVCLASS:
         return nd_hdlc_has_work((const nd_hdlc *)d);
     default:
@@ -1100,7 +1233,8 @@ enum
     STEP_FLOPPY = STEP_TERM + NDM_TERM_LINES,
                                                 /* one controller's storage     */
     STEP_SMD = STEP_FLOPPY + NDM_FLOPPY_MAX,
-    STEP_HDLC = STEP_SMD + NDM_SMD_MAX,         /* one channel's frames, carrier */
+    STEP_SCSI = STEP_SMD + NDM_SMD_MAX,
+    STEP_HDLC = STEP_SCSI + NDM_SCSI_MAX,       /* one channel's frames, carrier */
     STEP_COUNT = STEP_HDLC + NDM_HDLC_MAX
 };
 
@@ -1173,6 +1307,8 @@ bool nd_devices_tick_step(void)
             nd_storage_queue_tick(&g_floppy_q[i]);
         for (i = 0; i < g_smd_n; i++)
             nd_storage_queue_tick(&g_smd_q[i]);
+        for (i = 0; i < g_scsi_n; i++)
+            nd_storage_queue_tick(&g_scsi_q[i]);
         return false;
     }
 
@@ -1228,8 +1364,13 @@ bool nd_devices_tick_step(void)
             if (i - STEP_FLOPPY < g_floppy_n)
                 nd_storage_queue_tick(&g_floppy_q[i - STEP_FLOPPY]);
         }
-        else if (i - STEP_SMD < g_smd_n)
-            nd_storage_queue_tick(&g_smd_q[i - STEP_SMD]);
+        else if (i < STEP_SCSI)
+        {
+            if (i - STEP_SMD < g_smd_n)
+                nd_storage_queue_tick(&g_smd_q[i - STEP_SMD]);
+        }
+        else if (i - STEP_SCSI < g_scsi_n)
+            nd_storage_queue_tick(&g_scsi_q[i - STEP_SCSI]);
     }
 #endif
     if (i + 1 < STEP_COUNT)
@@ -1293,6 +1434,53 @@ uint16_t nd_devices_int_bits(void)
         bits |= g_devs[i].dev->interrupt_bits;
     nd_dev_unlock(NULL, was);
     return bits;
+}
+
+nd_scsi_drive_kind nd_devices_scsi_kind_of(const char *image)
+{
+    const size_t n = (image == NULL) ? 0u : strlen(image);
+
+    if (n == 0u)
+        return ND_SCSI_DRIVE_NONE;
+    if (n > 4u && image[n - 4u] == '.' && (image[n - 3u] | 0x20) == 't' &&
+        (image[n - 2u] | 0x20) == 'a' && (image[n - 1u] | 0x20) == 'p')
+        return ND_SCSI_DRIVE_TAPE;
+    return ND_SCSI_DRIVE_DISC;
+}
+
+nd_scsi_drive_kind nd_devices_scsi_drive(uint8_t thumbwheel, uint8_t id)
+{
+#if NDM_ENABLE_FAT
+    int i;
+
+    for (i = 0; i < g_scsi_disc_n; i++)
+        if (g_scsi_disc_tw[i] == thumbwheel && g_scsi_disc[i].target.id == id)
+            return ND_SCSI_DRIVE_DISC;
+    for (i = 0; i < g_scsi_tape_n; i++)
+        if (g_scsi_tape_tw[i] == thumbwheel && g_scsi_tape[i].target.id == id)
+            return ND_SCSI_DRIVE_TAPE;
+#endif
+    (void)thumbwheel; (void)id;
+    return ND_SCSI_DRIVE_NONE;
+}
+
+void nd_devices_scsi_image(uint8_t thumbwheel, uint8_t id, const char *image)
+{
+#if NDM_ENABLE_FAT
+    const nd_scsi_drive_kind drive = nd_devices_scsi_drive(thumbwheel, id);
+    int i;
+
+    if (drive == ND_SCSI_DRIVE_NONE)
+        return;
+    if (image != NULL && nd_devices_scsi_kind_of(image) != drive)
+        g_scsi_wrong_image |= (uint8_t)(1u << id);
+    else
+        g_scsi_wrong_image &= (uint8_t)~(1u << id);
+    for (i = 0; i < g_scsi_tape_n; i++)
+        if (g_scsi_tape_tw[i] == thumbwheel && g_scsi_tape[i].target.id == id)
+            nd_scsi_tape_swapped(&g_scsi_tape[i]);
+#endif
+    (void)thumbwheel; (void)id; (void)image;
 }
 
 void nd_devices_new_diskette(uint8_t thumbwheel, uint8_t unit)

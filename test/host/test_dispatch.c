@@ -27,6 +27,11 @@
 #include "nd_bus_transport.h"
 #include "nd_devices.h"
 #include "ndm_config.h"
+#if NDM_ENABLE_FAT
+#include "nd_ndmem.h"
+#include "ndm_scsi_host.h"
+#include "fixture_floppy_head.h"
+#endif
 
 void host_config_set(const ndm_config *c);   /* host_stubs.c */
 
@@ -239,6 +244,108 @@ static void test_smd_room(void)
     CHECK(block_answers(01640) && block_answers(01660), "both HDLC are built");
     CHECK(!block_answers(01740), "the third is left out");
 }
+
+/* The SCSI controller behind the registry: drives where the configuration names
+ * an image, and a whole command through them. */
+extern bool host_storage_all_units;
+
+static uint16_t scsi_rd(uint32_t a)
+{
+    bus_cycle    c = make_iox(BUS_IOX_READ, a, 0);
+    bus_response r;
+
+    nd_devices_dispatch(&c, &r);
+    return r.rdata;
+}
+
+static void scsi_wr(uint32_t a, uint16_t v)
+{
+    bus_cycle    c = make_iox(BUS_IOX_WRITE, a, v);
+    bus_response r;
+
+    nd_devices_dispatch(&c, &r);
+}
+
+static unsigned g_waits;
+
+static bool scsi_wait(void)
+{
+    nd_devices_tick();
+    return ++g_waits < 10000000u;
+}
+
+static void test_scsi(void)
+{
+    static const ndm_scsi_host h = { 0144300u, 0100u, scsi_rd, scsi_wr, nd_ndmem_write, scsi_wait };
+    static const uint8_t sense[6] = { 3, 0, 0, 0, 4, 0 }, inquiry[6] = { 0x12, 0, 0, 0, 36, 0 };
+    static const uint8_t ready[6] = { 0 }, read2[6] = { 8, 0, 0, 0, 2, 0 };
+    ndm_config  cfg;
+    const char *why;
+    uint32_t    left;
+    unsigned    i;
+
+    printf("SCSI controller and discs\n");
+    ndm_config_defaults(&cfg);
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_SCSI, 0u) == NULL, "added");
+    CHECK(ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, 0u, "/scsi/A.IMG") == NULL &&
+          ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, 3u, "/scsi/B.IMG") == NULL &&
+          ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, 5u, "/scsi/T.Tap") == NULL, "three images");
+    CHECK(nd_devices_can_build(&cfg) == NULL, "it fits");
+    host_config_set(&cfg);
+    host_storage_all_units = true;
+    nd_devices_init();
+    CHECK(nd_devices_scsi_drive(0u, 0u) == ND_SCSI_DRIVE_DISC &&
+          nd_devices_scsi_drive(0u, 3u) == ND_SCSI_DRIVE_DISC &&
+          nd_devices_scsi_drive(0u, 5u) == ND_SCSI_DRIVE_TAPE &&
+          nd_devices_scsi_drive(0u, 1u) == ND_SCSI_DRIVE_NONE, "discs at ID 0 and 3, a tape at 5");
+
+    CHECK_EQ(ndm_scsi_command(&h, 1u, ready, 6u, 0u, 0u, &left), -1, "nobody at ID 1");
+    CHECK_EQ(ndm_scsi_command(&h, 3u, inquiry, 6u, 02000u, 36u, &left), 0, "INQUIRY at ID 3");
+    CHECK_EQ(left, 0u, "36 bytes");
+    CHECK_EQ(nd_ndmem_read(02004u), ('N' << 8) | 'D', "from the disc");
+    CHECK_EQ(ndm_scsi_command(&h, 3u, sense, 6u, 02000u, 4u, &left), 0, "REQUEST SENSE");
+    CHECK_EQ(ndm_scsi_command(&h, 5u, inquiry, 6u, 02000u, 36u, &left), 0, "INQUIRY at ID 5");
+    CHECK_EQ(nd_ndmem_read(02000u), 0x0180u, "a tape");
+    CHECK_EQ(nd_ndmem_read(02004u), ('T' << 8) | 'A', "from Tandberg");
+    CHECK_EQ(ndm_scsi_command(&h, 5u, ready, 6u, 0u, 0u, &left), 2, "no tape in it");
+    /* The storage stub has an image for ID 0 only. */
+    CHECK_EQ(ndm_scsi_command(&h, 3u, ready, 6u, 0u, 0u, &left), 2, "no image at ID 3: not ready");
+    (void)ndm_scsi_command(&h, 0u, sense, 6u, 02000u, 4u, &left);
+    CHECK_EQ(ndm_scsi_command(&h, 0u, ready, 6u, 0u, 0u, &left), 0, "ID 0 is ready");
+    CHECK_EQ(ndm_scsi_command(&h, 0u, read2, 6u, 02000u, 2048u, &left), 0, "read two blocks");
+    CHECK_EQ(left, 0u, "all of them");
+    for (i = 0u; i < 1024u && nd_ndmem_read(02000u + i) ==
+                              ((FLOPPY_IMG_HEAD[2u * i] << 8) | FLOPPY_IMG_HEAD[2u * i + 1u]); i++)
+        ;
+    CHECK_EQ(i, 1024u, "word for word");
+
+    /* A tape's image in the disc drive: it is empty, and the disc comes back. */
+    nd_devices_scsi_image(0u, 0u, "/scsi/T.TAP");
+    CHECK_EQ(ndm_scsi_command(&h, 0u, ready, 6u, 0u, 0u, &left), 2, "a tape is no disc");
+    nd_devices_scsi_image(0u, 0u, "/scsi/A.IMG");
+    CHECK_EQ(ndm_scsi_command(&h, 0u, ready, 6u, 0u, 0u, &left), 0, "the disc is back");
+
+    /* The interrupt goes through the registry too. */
+    scsi_wr(0144305u, 1u);
+    CHECK((nd_devices_int_bits() & (1u << 11)) != 0u, "level 11");
+    {
+        bus_cycle    c = make_iox(BUS_IDENT, 0u, 0u);
+        bus_response r;
+
+        c.level = 11u;
+        nd_devices_dispatch(&c, &r);
+        CHECK_EQ(r.ident_code, 0140440u, "ident code");
+    }
+    CHECK((nd_devices_int_bits() & (1u << 11)) == 0u, "and gone");
+
+    for (i = 1u; i < 7u; i++)
+        (void)ndm_config_set_image(&cfg, NDM_KIND_SCSI, 0u, (uint8_t)i, "/scsi/C.IMG");
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "on SCSI") != NULL, "too many drives are told");
+    CHECK(ndm_config_add_device(&cfg, NDM_KIND_SCSI, 1u) == NULL, "a second controller");
+    why = nd_devices_can_build(&cfg);
+    CHECK(why != NULL && strstr(why, "SCSI") != NULL, "is told");
+}
 #else
 /* Without SD card support there are no disc controllers at all, and the
  * factory set (floppy 0, SMD 0) is reported as not fitting. */
@@ -269,6 +376,9 @@ int main(void)
     test_factory_terminals();
     test_other_configuration();     /* these two rebuild the device set: last */
     test_smd_room();
+#if NDM_ENABLE_FAT
+    test_scsi();
+#endif
 
     TD_DONE();
 }

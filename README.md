@@ -8,7 +8,7 @@
 
 # LOKI
 
-**LOKI is a plug-in controller card that emulates Norsk Data peripherals (tape, floppy, SMD disk)
+**LOKI is a plug-in controller card that emulates Norsk Data peripherals (tape, floppy, SMD and SCSI disks)
 for a real ND-100 / ND-110 / ND-120 computer, using an RP2350 microcontroller.**
 
 *(Formerly NDModulE — the old name is still in code identifiers such as `ndmodule` and `NDM_*`.)*
@@ -50,8 +50,8 @@ same `.c` run in Verilator and on the card.
 
 ## What you can use it for
 
-- Emulating a TAPE-400 papertape reader, a floppy controller with DMA, and an SMD disc controller on
-  an ND-100 bus (device cores in `lib/NDDeviceCore`).
+- Emulating a TAPE-400 papertape reader, a floppy controller with DMA, an SMD disc controller, and
+  a SCSI controller with discs and a tape drive on an ND-100 bus (device cores in `lib/NDDeviceCore`).
 - Keeping disc and floppy images as files on a microSD card, mounting them from a USB console
   (`floppy`, `dos`, `ndfs` commands — see [the console reference](docs/CONSOLE-REFERENCE.md)).
 - Looking inside ND filesystem images on the card (embedded `norskdata-ndfs`).

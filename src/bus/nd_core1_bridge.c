@@ -285,10 +285,12 @@ const nd_storage_dev *nd_core1_bridge_storage_dev(uint8_t ctrl)
  *   - FLOPPY: 512 vs 1024 B/sector is chosen purely from the image size, exactly
  *             like nd_floppy_dma.c read_format_bits() (>= 1261568 B -> 1024, the
  *             5.25" 1.2 MB DS/DD geometry; else the 8" 512 B/sector geometry).
- *   - others (SCSI/WD, later): default 512 until wired + verified. */
+ *   - SCSI : the disc's blocks are 1024 bytes (nd_scsi_disc.h).
+ *   - WD, later: default 512 until wired + verified. */
 static uint32_t iolog_sector_bytes(ndm_ctrl ctrl, uint8_t unit)
 {
-    if (ctrl == NDM_CTRL_SMD)
+    if (ctrl == NDM_CTRL_SMD || ctrl == NDM_CTRL_SCSI || ctrl == NDM_CTRL_SCSI_TW1 ||
+        ctrl == NDM_CTRL_SCSI_TW2 || ctrl == NDM_CTRL_SCSI_TW3)
         return 1024u;
     if (ctrl == NDM_CTRL_FLOPPY)
         return (ndm_media_size(ctrl, unit) >= 1261568u) ? 1024u : 512u;
@@ -303,7 +305,10 @@ static uint8_t iolog_dev_class(ndm_ctrl ctrl)
     {
     case NDM_CTRL_FLOPPY: return (uint8_t)NDM_DEV_FLOPPY;
     case NDM_CTRL_SMD:    return (uint8_t)NDM_DEV_SMD;
-    case NDM_CTRL_SCSI:   return (uint8_t)NDM_DEV_SCSI;
+    case NDM_CTRL_SCSI:
+    case NDM_CTRL_SCSI_TW1:
+    case NDM_CTRL_SCSI_TW2:
+    case NDM_CTRL_SCSI_TW3: return (uint8_t)NDM_DEV_SCSI;
     default:              return (uint8_t)NDM_DEV_BUS;
     }
 }

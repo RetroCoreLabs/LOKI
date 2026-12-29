@@ -183,14 +183,32 @@ static void on_media_change(ndm_ctrl ctrl, uint8_t unit, const char *name)
     if (strcmp(kname, "wd") == 0)
         k = NDM_KIND_WINCHESTER;
     if (k == NDM_KIND_NONE)
-        return;   /* scsi: not a configured device kind */
+        return;
 #if NDM_ENABLE_BUSSIM
     if (k == NDM_KIND_FLOPPY)
         nd_devices_new_diskette(ndm_media_ctrl_tw(ctrl), unit);
+    if (k == NDM_KIND_SCSI)
+        nd_devices_scsi_image(ndm_media_ctrl_tw(ctrl), unit, name);
 #endif
     (void)ndm_config_set_image(&g_running, k, ndm_media_ctrl_tw(ctrl), unit, name);
     if (ndm_config_set_image(&g_saved, k, ndm_media_ctrl_tw(ctrl), unit, name) == NULL)
     {
+#if NDM_ENABLE_BUSSIM
+        if (k == NDM_KIND_SCSI && name != NULL)
+        {
+            const nd_scsi_drive_kind drive = nd_devices_scsi_drive(ndm_media_ctrl_tw(ctrl), unit);
+            const nd_scsi_drive_kind want  = nd_devices_scsi_kind_of(name);
+
+            if (drive == ND_SCSI_DRIVE_NONE)
+                say("  SCSI ID %u has no drive yet: it is there after `config save` and a restart\r\n",
+                    (unsigned)unit);
+            else if (drive != want)
+                say("  SCSI ID %u is a %s drive and this is a %s image: empty until `config save` "
+                    "and a restart\r\n", (unsigned)unit,
+                    drive == ND_SCSI_DRIVE_TAPE ? "tape" : "disc",
+                    want == ND_SCSI_DRIVE_TAPE ? "tape" : "disc");
+        }
+#endif
         g_unsaved = true;
         warn_unsaved();
     }
@@ -225,6 +243,7 @@ void ndm_config_boot(void)
                     const char *kn = ndm_media_ctrl_name((ndm_ctrl)c);
                     ndm_kind k = (strcmp(kn, "floppy") == 0) ? NDM_KIND_FLOPPY :
                                  (strcmp(kn, "smd") == 0) ? NDM_KIND_SMD :
+                                 (strcmp(kn, "scsi") == 0) ? NDM_KIND_SCSI :
                                  (strcmp(kn, "wd") == 0) ? NDM_KIND_WINCHESTER : NDM_KIND_NONE;
                     if (n != NULL && k != NDM_KIND_NONE)
                         (void)ndm_config_set_image(&g_saved, k, ndm_media_ctrl_tw((ndm_ctrl)c), u, n);
@@ -335,7 +354,7 @@ static void usage(void)
 {
     say("config                          show the saved configuration\r\n"
         "config running                  show what this boot runs with\r\n"
-        "config device add <kind> <tw>   kinds: terminal lineprinter tape floppy smd winchester hdlc\r\n"
+        "config device add <kind> <tw>   kinds: terminal lineprinter tape floppy smd winchester scsi hdlc\r\n"
         "config device remove <kind> <tw>\r\n");
     say("config memory <start> <size>    words, octal (0-prefixed), 16K-word steps\r\n"
         "config memory off\r\n"
