@@ -4,6 +4,8 @@
 #include "FreeRTOS.h"
 #define xTaskGetTickCount()                      (g_shim_ticks)
 void vTaskDelay(TickType_t n);
+#define taskSCHEDULER_NOT_STARTED                1
+#define xTaskGetSchedulerState()                 (2)     /* running */
 #define xTaskNotifyGive(t)                       ((void)(t))
 #define ulTaskNotifyTake(clear, wait)            (0u)
 static inline BaseType_t xTaskCreateAffinitySet(void (*f)(void *), const char *n, unsigned s, void *a,

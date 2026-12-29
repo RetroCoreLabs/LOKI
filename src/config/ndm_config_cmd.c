@@ -217,6 +217,56 @@ static void on_media_change(ndm_ctrl ctrl, uint8_t unit, const char *name)
 }
 #endif
 
+#if NDM_ENABLE_FAT
+/* The same file from the top ("/floppy/X.IMG"): a name alone is in the folder of
+ * its kind. */
+static void full_name(ndm_kind k, uint8_t tw, const char *path, char *out, size_t n)
+{
+    int slot = ndm_media_slot(ndm_kind_name(k), tw);
+
+    snprintf(out, n, "%s%s%s", (path[0] == '/' || slot < 0) ? "" : ndm_media_ctrl_folder((ndm_ctrl)slot),
+             (path[0] == '/' || slot < 0) ? "" : "/", path);
+}
+
+/* One file in two drives would be destroyed: is it in another one, in the
+ * configuration or in LOKI as it runs? Says so if it is. */
+static bool in_second_drive(ndm_kind k, uint8_t tw, uint8_t unit, const char *path)
+{
+    char     name[NDM_CFG_PATH_MAX + 16u], other[NDM_CFG_PATH_MAX + 16u], where[48];
+    int      slot = ndm_media_slot(ndm_kind_name(k), tw);
+    unsigned i;
+
+    full_name(k, tw, path, name, sizeof name);
+    for (i = 0u; i < g_saved.img_count; i++)
+    {
+        const ndm_cfg_image *im = &g_saved.img[i];
+
+        if (im->kind == (uint8_t)k && im->tw == tw && im->unit == unit)
+            continue;
+        full_name((ndm_kind)im->kind, im->tw, im->path, other, sizeof other);
+        if (strcasecmp(name, other) == 0)
+        {
+            say("  not done: %s is already in %s controller %u, %s %u.\r\n"
+                "  Two drives writing one file would destroy it. Take it out there first:\r\n"
+                "    config image %s %u %u -\r\n", path, ndm_kind_name((ndm_kind)im->kind), (unsigned)im->tw,
+                (im->kind == (uint8_t)NDM_KIND_SCSI) ? "SCSI ID" : "drive", (unsigned)im->unit,
+                ndm_kind_name((ndm_kind)im->kind), (unsigned)im->tw, (unsigned)im->unit);
+            return true;
+        }
+    }
+    /* What runs can differ from the configuration (a controller just removed),
+     * and one file can have two names; the card tells. */
+    if (slot >= 0 && ndm_media_elsewhere((ndm_ctrl)slot, unit, path, where, sizeof where))
+    {
+        say("  not done: LOKI has %s open in %s.\r\n"
+            "  Take it out there first. If you removed that controller: config save, config restart\r\n",
+            path, where);
+        return true;
+    }
+    return false;
+}
+#endif
+
 /* ---- boot ---------------------------------------------------------------------- */
 
 void ndm_config_boot(void)
@@ -490,6 +540,10 @@ void ndm_config_command(const char *args)
                 (k == NDM_KIND_SCSI) ? "SCSI ID" : "drive", (unsigned)ndm_kind_units(k) - 1u);
             return;
         }
+#if NDM_ENABLE_FAT
+        if (path[0] != '\0' && in_second_drive(k, (uint8_t)tw, (uint8_t)unit, path))
+            return;
+#endif
         why = ndm_config_set_image(&g_saved, k, (uint8_t)tw, (uint8_t)unit, path);
         if (why != NULL)
         {

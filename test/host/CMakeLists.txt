@@ -497,6 +497,19 @@ ndm_host_test(host_fs_mount test_fs_mount.c ${REPO_ROOT}/src/fs/ndm_fs.c)
 target_include_directories(host_fs_mount PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/shim_rtos ${REPO_ROOT}/src/fs ${REPO_ROOT}/external/FatFs)
 
+# 2c10c. The media layer on the real FatFs with a card in memory: one file in one
+#        drive only, under every name it has.
+ndm_host_test(host_media test_media.c
+    ${REPO_ROOT}/src/fs/ndm_media.c
+    ${REPO_ROOT}/src/fs/ndm_media_parse.c
+    ${REPO_ROOT}/src/fs/ndm_in_use.c
+    ${REPO_ROOT}/external/FatFs/ff.c
+    ${REPO_ROOT}/external/FatFs/ffunicode.c)
+target_include_directories(host_media PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/shim_rtos ${REPO_ROOT}/src/fs ${REPO_ROOT}/src/dbg
+    ${REPO_ROOT}/src/bus ${REPO_ROOT}/external/FatFs ${REPO_ROOT}/lib/NDDeviceCore/include)
+target_compile_definitions(host_media PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_BUSSIM=1 NDM_ENABLE_DEBUG=1)
+
 # 2c11. The SD card end of those file messages, on the real FatFs with a card
 #       in memory: attached images under every name they have.
 ndm_host_test(host_file_fat test_file_fat.c

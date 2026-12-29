@@ -59,6 +59,7 @@ The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 | Test | Exercises | Firmware source on host |
 |---|---|---|
 | `host_spsc` | lock-free cross-core ring: empty/full/FIFO/wrap arithmetic | `src/bus/nd_spsc.h` |
+| `host_media` | one image file in one drive only, under every name it has; a refused one leaves the drive as it was | `src/fs/ndm_media.c`, `src/fs/ndm_in_use.c`, FatFs |
 | `host_fs_mount` | the SD card is started only while nobody has it mounted | `src/fs/ndm_fs.c` |
 | `host_ndmem` | virtual ND memory + the DMA start/poll/busy HAL, bounds → DMA error | `nd_ndmem.c` |
 | `host_bus_slave` | the ND-100 bus-slave IOX/IDENT handshake FSM | `nd_bus_slave.c` |

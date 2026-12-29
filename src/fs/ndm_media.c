@@ -24,6 +24,7 @@
 #include "ff.h"
 #include "ndm_fs.h"
 #include "ndm_media.h"
+#include "ndm_in_use.h"        /* where on the card a file is */
 #include "ndm_media_parse.h"   /* pure config-line parser (host-tested) */
 #include "ndm_blockcache.h"    /* PSRAM write-through block cache (GAP C) */
 
@@ -132,6 +133,54 @@ static void resolve_path(ndm_ctrl c, const char *filename, char *out, size_t n)
         snprintf(out, n, "%s/%s", CTRL[c].folder, filename);
 }
 
+/* Is the file kept at `at` (its first cluster) open in a drive other than this
+ * one? By place, because a file has several names (see ndm_in_use.c); by name as
+ * well, because an empty file has no place. */
+static bool in_other_drive(ndm_ctrl c, uint8_t u, const char *path, uint32_t at, char *where, size_t n)
+{
+    char    other[96];
+    int     i;
+    uint8_t k;
+
+    for (i = 0; i < NDM_CTRL_COUNT; i++)
+        for (k = 0u; k < CTRL[i].units; k++)
+        {
+            const media_unit *m = &g_units[i][k];
+
+            if (!m->open || (i == (int)c && k == u))
+                continue;                     /* its own drive: opening it again is fine */
+            resolve_path((ndm_ctrl)i, m->name, other, sizeof other);
+            if ((at != 0u && m->fil->obj.sclust == at) || strcasecmp(other, path) == 0)
+            {
+                const bool scsi = strcmp(CTRL[i].name, "scsi") == 0;
+
+                snprintf(where, n, "%s controller %u, %s %u",
+                         (strcmp(CTRL[i].name, "wd") == 0) ? "winchester" : CTRL[i].name,
+                         (unsigned)CTRL[i].tw, scsi ? "SCSI ID" : "drive", (unsigned)k);
+                return true;
+            }
+        }
+    return false;
+}
+
+bool ndm_media_elsewhere(ndm_ctrl ctrl, uint8_t unit, const char *filename, char *where, size_t n)
+{
+    char path[96];
+    bool yes = false;
+
+    if (unit_at(ctrl, unit) == NULL || filename == NULL || filename[0] == '\0')
+        return false;
+    resolve_path(ctrl, filename, path, sizeof path);
+    ndm_media_lock();
+    if (ndm_fs_mount() == FR_OK)
+    {
+        yes = in_other_drive(ctrl, unit, path, ndm_place_of(path), where, n);
+        ndm_fs_unmount();
+    }
+    ndm_media_unlock();
+    return yes;
+}
+
 /* Open (or replace) an image on a unit. persist controls the /ndm.cfg write
  * (off while loading the config, so we don't rewrite it per line). */
 static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist)
@@ -141,6 +190,7 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
     FIL        *nf;
     FRESULT     fr;
     bool        ro = false;
+    char        where[48];
 
     if (m == NULL || filename == NULL || filename[0] == '\0')
         return false;
@@ -170,6 +220,15 @@ static bool media_open(ndm_ctrl c, uint8_t u, const char *filename, bool persist
     {
         fil_give(nf);
         ndm_fs_unmount();                     /* release the ref we took */
+        return false;
+    }
+
+    if (in_other_drive(c, u, path, nf->obj.sclust, where, sizeof where))
+    {
+        printf("media: %s is already in %s; not put in a second drive\r\n", filename, where);
+        f_close(nf);
+        fil_give(nf);
+        ndm_fs_unmount();
         return false;
     }
 

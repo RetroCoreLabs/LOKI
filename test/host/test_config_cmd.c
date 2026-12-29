@@ -185,6 +185,23 @@ const char *ndm_media_attached(ndm_ctrl ctrl, uint8_t unit)
     return (g_unit[ctrl][unit][0] != '\0') ? g_unit[ctrl][unit] : NULL;
 }
 
+const char *ndm_media_ctrl_folder(ndm_ctrl ctrl)
+{
+    static char f[16];
+    snprintf(f, sizeof f, "/%s", CTRL[ctrl].name);
+    return f;
+}
+/* The same file under another name: "ALIAS.IMG" is what floppy 0 drive 1 has. */
+static bool g_alias;
+bool ndm_media_elsewhere(ndm_ctrl ctrl, uint8_t unit, const char *filename, char *where, size_t n)
+{
+    (void)ctrl; (void)unit;
+    if (!g_alias || strcmp(filename, "ALIAS.IMG") != 0)
+        return false;
+    snprintf(where, n, "floppy controller 0, drive 1");
+    return true;
+}
+
 /* A name starting "missing" will not open. */
 static bool open_unit(ndm_ctrl ctrl, uint8_t unit, const char *name)
 {
@@ -436,6 +453,39 @@ static void test_image_command(void)
     CHECK_EQ(g_attaches, 0, "7: device not running yet: not opened");
 }
 
+static void test_one_file_two_drives(void)
+{
+    board_reset();
+    boot();
+    ndm_config_command("image floppy 0 0 ONE.IMG");
+    g_attaches = 0;
+    out_clear();
+    ndm_config_command("image floppy 0 1 one.img");
+    CHECK(said("not done") && said("floppy controller 0, drive 0") && said("config image floppy 0 0 -"),
+          "7b: refused, and says where it is");
+    ndm_config_command("image smd 0 0 /floppy/ONE.IMG");
+    CHECK_EQ(g_attaches, 0, "7b: not by its whole path in another kind either");
+    CHECK(!saved_has("image floppy 0 1") && !saved_has("image smd 0 0"), "7b: nothing changed");
+    ndm_config_command("device add floppy 1");
+    ndm_config_command("image floppy 1 2 ONE.IMG");
+    CHECK(!saved_has("image floppy 1 2"), "7b: nor on a controller that does not run yet");
+    out_clear();
+    ndm_config_command("image smd 0 0 ONE.IMG");
+    CHECK(said("  ok"), "7b: the same name in another folder is another file");
+    out_clear();
+    ndm_config_command("image floppy 0 0 ONE.IMG");
+    CHECK(said("  ok"), "7b: again in its own drive");
+    ndm_config_command("image floppy 0 0 -");
+    ndm_config_command("image floppy 0 1 ONE.IMG");
+    CHECK(saved_has("image floppy 0 1 ONE.IMG"), "7b: moved");
+    g_alias = true;
+    out_clear();
+    ndm_config_command("image floppy 0 2 ALIAS.IMG");
+    g_alias = false;
+    CHECK(said("not done") && said("drive 1"), "7b: another name of the same file");
+    CHECK(!saved_has("ALIAS.IMG"), "7b: not kept");
+}
+
 static void test_media_swap(void)
 {
     board_reset();
@@ -683,6 +733,7 @@ int main(void)
     test_save_refused();
     test_flash_failures();
     test_image_command();
+    test_one_file_two_drives();
     test_media_swap();
     test_card_commands();
     test_restart();

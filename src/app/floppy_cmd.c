@@ -146,6 +146,7 @@ static void floppy_attach(const char *args)
     char       *ut, *fn;
     drive       d;
     char        dn[8];
+    char        buf2[48];                   /* the drive that has the file */
     const char *name;
 
     strncpy(buf, (args != NULL) ? args : "", sizeof buf - 1);
@@ -186,6 +187,11 @@ static void floppy_attach(const char *args)
         name = fn;
     }
 
+    if (ndm_media_elsewhere(d.slot, d.unit, name, buf2, sizeof buf2))
+    {
+        printf(" %s is already in %s: take it out there first\r\n", name, buf2);
+        return;
+    }
     if (ndm_media_attach(d.slot, d.unit, name))
         printf(" floppy %s <- %s\r\n", dn, name);
     else

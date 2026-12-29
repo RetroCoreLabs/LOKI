@@ -77,8 +77,9 @@ config image smd 0 0 -
 ```
 
 For diskettes there is a shorter way: `floppy 0 GAMES.IMG`, or `floppy` alone for a list to pick from.
-Let SINTRAN release the directory before you change a disc it is using. **Never have the same file in two
-drives**: they would write over each other, and LOKI does not stop you.
+Let SINTRAN release the directory before you change a disc it is using. **One file can be in one
+drive only**: two drives would write over each other, so LOKI refuses the second. To move an image, take it out of
+the first drive and then put it in the other.
 
 ### Add a second floppy controller
 
@@ -251,6 +252,8 @@ as long as there are changes that are not saved.
 | `refused: no such controller (add the device first)` | an image needs its controller: `config device add ...` first |
 | `refused: a device of this kind already uses that address` | take another thumbwheel; the table above has them |
 | `'xyz' is not a kind of device` | the message lists the kinds |
+| `not done: X.IMG is already in ...` | that file is in another drive, which the message names. Take it out there first. Nothing was changed |
+| `media: X.IMG is already in ...` at start | the configuration (from the card, or an older LOKI) has one file in two drives; the second is left empty |
 | `cannot open X.IMG` | the file is not on the card, or not in the folder of its kind. The name stays in the configuration; LOKI tries again at the next start |
 | `room for ... (the rest are left out)` | more controllers than LOKI has room for: remove some |
 | `refused: memory start and size must be multiples of 040000 (16K words)` | the numbers are in words, and octal only when they start with `0` |

@@ -104,6 +104,15 @@ int ndm_media_list(ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max);
  */
 bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename);
 
+/**
+ * Is this file in another drive already? One file in two drives would be
+ * destroyed: each writes without knowing of the other, and FatFs does not look
+ * (FF_FS_LOCK 0). ndm_media_attach() refuses it; a command asks here first, to
+ * name the drive.
+ * @param where gets that drive in words, "floppy controller 0, drive 1".
+ */
+bool ndm_media_elsewhere(ndm_ctrl ctrl, uint8_t unit, const char *filename, char *where, size_t n);
+
 /** Detach + close the image on a unit. Reported to the change hook.
  *  @return true if one was open. */
 bool ndm_media_eject(ndm_ctrl ctrl, uint8_t unit);

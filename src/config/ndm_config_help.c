@@ -81,7 +81,8 @@ static const char HELP_DISCS[] =
     "    config image smd 0 1 -               # take it out again" NL
     "    config save" NL
     NL
-    "Never have one file in two drives: they would write over each other." NL
+    "One file can be in one drive only: two would write over each other. To move it," NL
+    "take it out of the first drive, then put it in the other." NL
     NL
     "Files are on the SD card, in the folder of their kind: /floppy /smd /wd /scsi." NL
     "Anywhere else, give the whole path: /old/PACK1.IMG. No spaces in the name." NL

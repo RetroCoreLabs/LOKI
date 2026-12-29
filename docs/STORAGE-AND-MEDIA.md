@@ -269,6 +269,7 @@ attach/list/block logic. The device cores never touch FatFs — they go through
 int  ndm_media_list  (ndm_ctrl ctrl, char names[][NDM_NAME_MAX], int max);
 bool ndm_media_attach(ndm_ctrl ctrl, uint8_t unit, const char *filename);  /* closes current first; reports to the change hook */
 bool ndm_media_eject (ndm_ctrl ctrl, uint8_t unit);                        /* reports to the change hook */
+bool ndm_media_elsewhere(ndm_ctrl ctrl, uint8_t unit, const char *filename, char *where, size_t n); /* in another drive? then attach refuses */
 bool ndm_media_attach_quiet(ndm_ctrl ctrl, uint8_t unit, const char *filename); /* boot: no hook */
 void ndm_media_set_change_hook(ndm_media_change_fn fn);  /* the configuration records swaps */
 int  ndm_media_slot(const char *kind, uint8_t tw);        /* slot of a controller, or -1 */
