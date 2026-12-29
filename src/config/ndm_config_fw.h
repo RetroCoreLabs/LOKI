@@ -53,4 +53,9 @@ void ndm_config_command(const char *args);
 }
 #endif
 
+/** True if the ND-100 (or a controller of ours) is using LOKI's own ND memory now.
+ *  Whoever wants to write the flash asks first: for that time nothing answers on
+ *  the ND bus. Watches for one second if LOKI has such memory. Tasks only. */
+bool ndm_flash_would_hurt(void);
+
 #endif /* NDM_CONFIG_FW_H */

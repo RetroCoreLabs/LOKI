@@ -53,6 +53,12 @@ const struct nd_hdlc *nd_devices_hdlc(uint8_t ch);
 struct nd_memcard;
 struct nd_memcard *nd_devices_memcard(void);
 
+/** How often LOKI's own ND memory was read or written since the start, by the
+ *  ND-100 or by LOKI's controllers. Always 0 without a `memory` line in the
+ *  running configuration. There is no wire on the board that says the ND-100 is
+ *  running; that this number goes up is the nearest thing to it. */
+uint32_t nd_devices_ram_uses(void);
+
 /** Route one decoded cycle to the claiming device, filling the response. */
 void nd_devices_dispatch(const bus_cycle *c, bus_response *r);
 

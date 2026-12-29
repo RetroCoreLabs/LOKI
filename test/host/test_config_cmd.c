@@ -134,13 +134,17 @@ static ndm_cfg_sd_result fake_sd_write(const char *path, const uint8_t *buf, siz
 static int g_restarts;
 static void fake_restart(void) { g_restarts++; }
 
+static bool g_ram_in_use;
+static bool fake_ram_in_use(void) { return g_ram_in_use; }
+
 const ndm_config_port ndm_config_hw_port = {
     fake_flash_sector,
     fake_flash_write,
     fake_sd_read,
     fake_sd_write,
     fake_out,
-    fake_restart
+    fake_restart,
+    fake_ram_in_use
 };
 
 /* ---- fake media layer ----------------------------------------------------- *
@@ -342,6 +346,34 @@ static void test_edit_and_save(void)
     CHECK(!saved_has("(unsaved"), "5: no unsaved note after the save");
 }
 
+/* The flash is not written under a running ND-100 that uses LOKI's memory. */
+static void test_save_refused(void)
+{
+    board_reset();
+    boot();
+    ndm_config_command("device add terminal 7");
+
+    g_ram_in_use   = true;
+    g_flash_writes = 0;
+    out_clear();
+    ndm_config_command("save");
+    CHECK(said("NOT saved") && said("save force"), "5b: refused, and says how to do it anyway");
+    CHECK_EQ(g_flash_writes, 0, "5b: flash not touched");
+    CHECK(saved_has("(unsaved"), "5b: still unsaved");
+    ndm_config_command("save forse");
+    CHECK_EQ(g_flash_writes, 0, "5b: a mistyped word does not save");
+
+    out_clear();
+    ndm_config_command("save force");
+    CHECK(said("  saved"), "5b: saved with force");
+    CHECK_EQ(g_flash_writes, 1, "5b: one write");
+    g_ram_in_use = false;
+
+    ndm_config_command("device remove terminal 7");
+    ndm_config_command("save");
+    CHECK_EQ(g_flash_writes, 2, "5b: memory at rest, saved as always");
+}
+
 static void test_flash_failures(void)
 {
     board_reset();
@@ -504,6 +536,7 @@ int main(void)
     test_boot_from_flash();
     test_boot_from_card();
     test_edit_and_save();
+    test_save_refused();
     test_flash_failures();
     test_image_command();
     test_media_swap();

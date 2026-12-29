@@ -46,9 +46,9 @@ typedef struct
 bool ndm_settings_load(ndm_settings *out);
 
 /**
- * Erase+write the settings sector. Brief: disables interrupts for the flash
- * op (safe while core 1 is parked; when the core-1 bus loop is added this must
- * move to flash_safe_execute / multicore lockout). @return true on success.
+ * Erase+write the settings sector, with core 1 held off meanwhile (nothing on
+ * the ND bus is answered). Not done while the ND-100 uses LOKI's own memory.
+ * Tasks only. @return true on success.
  */
 bool ndm_settings_save(const ndm_settings *in);
 

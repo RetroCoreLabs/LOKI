@@ -18,10 +18,16 @@
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include "ndm_config.h"
 #include "ndm_config_fw.h"
 #include "ndm_config_port.h"
 
+#if NDM_ENABLE_BUSSIM
+#include "nd_devices.h"
+#endif
 #if NDM_ENABLE_FAT
 #include "ff.h"
 #include "ndm_fs.h"
@@ -159,11 +165,26 @@ static void hw_restart(void)
         tight_loop_contents();
 }
 
+bool ndm_flash_would_hurt(void)
+{
+#if NDM_ENABLE_BUSSIM
+    if (ndm_config_running()->mem_on)
+    {
+        const uint32_t before = nd_devices_ram_uses();
+
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        return nd_devices_ram_uses() != before;
+    }
+#endif
+    return false;
+}
+
 const ndm_config_port ndm_config_hw_port = {
     hw_flash_sector,
     hw_flash_write,
     hw_sd_read,
     hw_sd_write,
     hw_out,
-    hw_restart
+    hw_restart,
+    ndm_flash_would_hurt
 };

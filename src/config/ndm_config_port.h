@@ -58,6 +58,11 @@ typedef struct
 
     /** Restart LOKI. Does not return on the board. */
     void (*restart)(void);
+
+    /** True if LOKI's own ND memory is being used now: the ND-100 then must not
+     *  be left without answers, as it is while the flash is written. Watches for
+     *  a second when there is such memory, returns at once when not. */
+    bool (*ram_in_use)(void);
 } ndm_config_port;
 
 /** The board's table (ndm_config_fw.c), or the host test's own. */

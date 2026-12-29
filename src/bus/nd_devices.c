@@ -312,12 +312,25 @@ const struct nd_hdlc *nd_devices_hdlc(uint8_t ch)
 /* ====================================================================== *
  *  Memory card (NDM_ENABLE_MEMCARD): 1M words in PSRAM, ECCR at 100115   *
  * ====================================================================== */
+#if !NDM_ENABLE_MEMCARD
+uint32_t nd_devices_ram_uses(void)
+{
+    return 0u;
+}
+#endif
 #if NDM_ENABLE_MEMCARD
 static nd_memcard g_memcard;
 
 nd_memcard *nd_devices_memcard(void)
 {
     return &g_memcard;
+}
+
+/* Two counters read one after the other without the lock: only asked whether the
+ * sum changes. */
+uint32_t nd_devices_ram_uses(void)
+{
+    return g_memcard.reads + g_memcard.writes;
 }
 
 #if NDM_ENABLE_FAT

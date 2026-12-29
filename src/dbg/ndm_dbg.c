@@ -1149,7 +1149,9 @@ static void dbg_settings_save(void)
     s.dbg_filter_unit = g_filter.dev_unit;
     s.dbg_filter_msg  = g_filter.msg_type;
     s.dbg_log_pins    = g_log_pins ? 1u : 0u;
-    ndm_settings_save(&s);   /* brief interrupt-disable; see ndm_settings.c */
+    if (!ndm_settings_save(&s))
+        printf("  (this debug setting is not kept over a restart: the flash is not written\r\n"
+               "   while the ND-100 uses LOKI's memory, or the write failed)\r\n");
 }
 
 static void dbg_settings_load(void)

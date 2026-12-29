@@ -152,7 +152,8 @@ Three things keep it there:
 other cards and our own DMA words. How much of core 1 that takes in a real machine is not measured.
 
 **Nobody answers while the flash is written** (`config save`, a firmware update): PSRAM and flash share
-the memory bus, and core 1 is stopped. An ND-100 that is running then gets no answer from LOKI's RAM.
+the memory bus, and core 1 is stopped. An ND-100 that is running then gets no answer from LOKI's RAM;
+`config save` and the debug settings therefore refuse while the RAM is in use (`docs/CONFIGURATION.md`).
 
 ## The interrupts
 

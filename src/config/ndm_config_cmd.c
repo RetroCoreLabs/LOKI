@@ -341,7 +341,8 @@ static void usage(void)
         "config memory off\r\n"
         "config image <kind> <tw> <unit> <file>   '-' clears; opened at once if running\r\n");
     say("config save                     store in flash (LOKI stops answering the ND\r\n"
-        "                                for the flash erase time)\r\n"
+        "                                meanwhile: refused if the ND-100 is using LOKI's\r\n"
+        "                                memory; 'config save force' saves anyway)\r\n"
         "config sd-save                  write %s to the SD card\r\n"
         "config sd-load                  read %s (then 'config save' to keep it)\r\n",
         NDM_CONFIG_SD_PATH, NDM_CONFIG_SD_PATH);
@@ -468,6 +469,20 @@ void ndm_config_command(const char *args)
     }
     if (strcasecmp(tok[0], "save") == 0)
     {
+        const bool force = n > 1 && strcasecmp(tok[1], "force") == 0;
+
+        if (n > 1 && !force)
+        {
+            usage();
+            return;
+        }
+        if (!force && PORT->ram_in_use())
+        {
+            say("  NOT saved: the ND-100 is using LOKI's memory right now. While the flash is\r\n"
+                "  written LOKI answers nothing, and the program there would probably crash.\r\n"
+                "  Stop the ND-100 first, or type 'config save force' to save anyway.\r\n");
+            return;
+        }
         say("  writing flash: LOKI does not answer the ND bus until it is done\r\n");
         if (flash_save(&g_saved, false))
         {

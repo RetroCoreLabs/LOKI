@@ -3,8 +3,8 @@
 **                                                                        **
 ** Layout: the LAST flash sector holds one ndm_settings_store record       **
 ** (magic | version | size | data | crc). Read via the memory-mapped XIP    **
-** window; written with erase-sector + program-one-page under a short       **
-** interrupt-disable.                                                       **
+** window; written with erase-sector + program-one-page while core 1 is      **
+** held off.                                                                **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
@@ -14,9 +14,10 @@
 
 #include "pico/stdlib.h"
 #include "hardware/flash.h"     /* flash_range_erase/program, FLASH_SECTOR_SIZE */
-#include "hardware/sync.h"      /* save_and_disable_interrupts */
+#include "pico/flash.h"         /* flash_safe_execute */
 
 #include "ndm_settings.h"
+#include "ndm_config_fw.h"      /* ndm_flash_would_hurt */
 
 #ifndef PICO_FLASH_SIZE_BYTES
 #error "PICO_FLASH_SIZE_BYTES is not defined by the board header - cannot place the settings sector"
@@ -74,11 +75,18 @@ bool ndm_settings_load(ndm_settings *out)
     return true;
 }
 
+/* Called with the other core held off (flash_safe_execute): core 1 must not touch
+ * the flash or the PSRAM while the sector is erased and written. */
+static void write_page(void *page)
+{
+    flash_range_erase(NDM_SETTINGS_OFFSET, FLASH_SECTOR_SIZE);
+    flash_range_program(NDM_SETTINGS_OFFSET, (const uint8_t *)page, FLASH_PAGE_SIZE);
+}
+
 bool ndm_settings_save(const ndm_settings *in)
 {
     uint8_t            page[FLASH_PAGE_SIZE];
     ndm_settings_store rec;
-    uint32_t           ints;
 
     if (in == NULL)
         return false;
@@ -94,20 +102,7 @@ bool ndm_settings_save(const ndm_settings *in)
     memset(page, 0xFF, sizeof(page));
     memcpy(page, &rec, sizeof(rec));
 
-    /* HAZARD (multicore flash safety): save_and_disable_interrupts() masks only
-     * THIS core (core 0). It does NOT stop core 1. In the DEFAULT build
-     * (NDM_ENABLE_BUSSIM) main.c calls nd_busloop_start(), which pins a bus task
-     * to core 1 - so core 1 is NO LONGER "parked" the way this code originally
-     * assumed. While flash_range_erase/program runs, the RP2350 XIP window is
-     * unreadable; if core 1's bus loop executes from flash during that window it
-     * faults/hangs. The header note calls this out: once the core-1 bus loop
-     * exists this MUST move to flash_safe_execute() / multicore lockout so core 1
-     * is held off (or made to run entirely from RAM) for the duration. Until then
-     * a settings save while core 1 is live is unsafe. TODO(multicore-flash). */
-    ints = save_and_disable_interrupts();
-    flash_range_erase(NDM_SETTINGS_OFFSET, FLASH_SECTOR_SIZE);
-    flash_range_program(NDM_SETTINGS_OFFSET, page, FLASH_PAGE_SIZE);
-    restore_interrupts(ints);
-
-    return true;
+    if (ndm_flash_would_hurt())
+        return false;
+    return flash_safe_execute(write_page, page, 500u) == PICO_OK;
 }
