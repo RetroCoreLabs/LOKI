@@ -15,6 +15,11 @@
 #include "ndm_build_info.h"    /* generated: NDM_VERSION_STR / GIT_REV / BUILD_TS */
 #include "buildinfo.h"
 
+const char *ndm_build_text(void)
+{
+    return NDM_VERSION_STR "  " NDM_GIT_REV "  " NDM_BUILD_TS;
+}
+
 void handle_build(const char *args)
 {
     (void)args;

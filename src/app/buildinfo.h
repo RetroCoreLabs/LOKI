@@ -18,6 +18,11 @@
 extern "C" {
 #endif
 
+/** Version, git revision and build time of this firmware, for the start line of
+ * `info` and `chip`. __DATE__ is not usable for that: it is the day that one file
+ * was last compiled, not the day the firmware was built. */
+const char *ndm_build_text(void);
+
 /** `build` console command handler. */
 void handle_build(const char *args);
 

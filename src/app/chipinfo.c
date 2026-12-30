@@ -28,6 +28,7 @@
 #include "hardware/clocks.h"
 #include "hardware/flash.h"
 
+#include "buildinfo.h"
 #include "chipinfo.h"
 
 /*
@@ -149,7 +150,7 @@ void chipinfo_print(void)
 
     printf("SDK      %s\r\n", PICO_SDK_VERSION_STRING);
     printf("BOARD    %s\r\n", PICO_BOARD);
-    printf("BUILD    %s %s\r\n", __DATE__, __TIME__);
+    printf("BUILD    %s\r\n", ndm_build_text());
     printf("HAL      %s\r\n", NDM_HAL_NAME);
     printf("\r\n");
 }

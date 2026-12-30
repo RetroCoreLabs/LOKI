@@ -75,6 +75,15 @@ static void ensure_demcr(void)
 {
     DEMCR |= DEMCR_TRCENA;               /* enable DWT FIRST (no matches without it) */
     barrier();
+    /* A comparator can come out of a restart with a MATCHED mark from before it:
+     * seen once, comparator 1 reported a hit in the self-test, before it was armed.
+     * So: all off, and the marks read away, before a match can trap. */
+    for (unsigned n = 0; n < ND_WP_MAX; n++)
+    {
+        DWT_FUNCn(n) = 0u;
+        (void)DWT_FUNCn(n);
+    }
+    barrier();
     SHPR3  = (SHPR3 & ~0xFFUL);           /* DebugMonitor priority 0 = most precise  */
     DEMCR |= DEMCR_MON_EN | DEMCR_SDME;   /* route watchpoint -> DebugMonitor exc    */
     barrier();

@@ -222,7 +222,7 @@ void handle_info(const char *args)
     (void)args;
 
     printf("\r\n");
-    printf("FIRMWARE  NDModulE  %s %s\r\n", __DATE__, __TIME__);
+    printf("FIRMWARE  NDModulE  %s\r\n", ndm_build_text());
     printf("FREERTOS  %s\r\n", tskKERNEL_VERSION_NUMBER);
     printf("CORES     FreeRTOS SMP on %d core(s); bus loop = task pinned to core 1\r\n",
            (int)configNUMBER_OF_CORES);

@@ -784,6 +784,18 @@ answered with `ident`. The higher-level device drivers add `floppytest`, `smdtes
 the image on the PC. It runs beside the console, so a `copy` or a network transfer can go on at the same time;
 `buspass` then shows the longest single access to the SD card.
 
+Results on the Olimex board, with the images on the SD card. Every read gave the CRC of the data written, worked out on a PC:
+
+| Drive | Sectors | Write | Read |
+|---|---|---|---|
+| Floppy | 1232 of 1024 bytes, the whole diskette | 98 KB/s | 211 KB/s |
+| SMD | 74070 of 1024 bytes, the whole disc | 98 KB/s | 199 KB/s |
+| SCSI disc | 76800 of 1024 bytes, the whole disc | 49 KB/s | 82 KB/s |
+| SCSI tape | 38000 blocks of 512 bytes | 44 KB/s | 76 KB/s |
+
+The register accesses come from the board's other processor, not over the bus pins; the longest one took 4 us of the 8 us
+an ND-100 allows. This says nothing about the bus pins.
+
 ### 2.5 Bring-up phases
 
 ```
