@@ -372,7 +372,7 @@ target_compile_definitions(host_two_cores PRIVATE
     NDM_HOST_THREADS=1 NDM_ENABLE_FAT=1 NDM_ENABLE_DEBUG=0 NDM_ENABLE_MEMCARD=1)
 target_link_libraries(host_two_cores PRIVATE Threads::Threads)
 # With the lock broken the test may never end (tried 2026-12-29).
-set_tests_properties(host_two_cores PROPERTIES TIMEOUT 120)
+set_tests_properties(host_two_cores PROPERTIES TIMEOUT 600)
 
 # 4. Full path: the ND-100 bus handshake (nd_bus_slave) -> the real registry
 #    adapter (nd_devices_bus_slave_dev) -> real cores. Same link surface as

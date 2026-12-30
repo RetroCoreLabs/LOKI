@@ -77,8 +77,38 @@ static void wire(void)
     }
 }
 
+/* Turns of each side, atomic. A command goes on by hand-overs: the disc side does
+ * a piece, the bus side moves its words, the disc side goes on. On a busy PC the
+ * two threads may never run at the same moment; each then spins through its whole
+ * time slice, millions of turns, and there is one hand-over a slice. So neither
+ * turns nor seconds tell a hang from a busy PC - hand-overs do. */
+static unsigned g_disc_turns, g_bus_turns;
+
+/* The other side has stood still for this many of our turns: let it run. */
+#define ALONE 2000u
+
+static void give_way(unsigned *alone, unsigned *seen, const unsigned *other)
+{
+    const unsigned now = __atomic_load_n(other, __ATOMIC_ACQUIRE);
+
+    if (now != *seen)
+    {
+        *seen  = now;
+        *alone = 0u;
+    }
+    else if (++*alone >= ALONE)
+    {
+        struct timespec none = { 0, 1 };
+
+        *alone = 0u;
+        nanosleep(&none, NULL);
+    }
+}
+
 static void *disc_side(void *arg)
 {
+    unsigned alone = 0u, seen = 0u;
+
     (void)arg;
     g_shim_core = 0u;
     while (!__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE))
@@ -86,6 +116,8 @@ static void *disc_side(void *arg)
         uint8_t t, buf[16];
 
         (void)nd_devices_tick_step();
+        __atomic_fetch_add(&g_disc_turns, 1u, __ATOMIC_RELEASE);
+        give_way(&alone, &seen, &g_bus_turns);
         wire();
         for (t = 0u; t < TERMS; t++)
         {
@@ -107,6 +139,40 @@ static void *disc_side(void *arg)
 }
 
 /* ---- core 1: the CPU's cycles and the DMA words -------------------------- */
+/* A hand-over: the disc side has had time for all its controllers and queues
+ * since the last one. A command that has not ended after this many hangs. The time is
+ * only there so that a hang on a busy PC does not take hours: with more threads
+ * than the PC has processors a round took over a minute and was still moving
+ * (each byte an HDLC card receives is several hand-overs; measured 2026-12-30). */
+#define ALL_ITS_WORK 100u
+#define HAND_OVERS   100000u
+#define LONGEST_S    240
+
+static unsigned g_hand_overs, g_disc_then;
+static time_t   g_began;
+
+static void begin(void)
+{
+    g_hand_overs = 0u;
+    g_disc_then  = __atomic_load_n(&g_disc_turns, __ATOMIC_ACQUIRE);
+    g_began      = time(NULL);
+}
+
+static bool patient(void)
+{
+    static unsigned alone, seen;
+    const unsigned  now = __atomic_load_n(&g_disc_turns, __ATOMIC_ACQUIRE);
+
+    __atomic_fetch_add(&g_bus_turns, 1u, __ATOMIC_RELEASE);
+    give_way(&alone, &seen, &g_disc_turns);
+    if (now - g_disc_then >= ALL_ITS_WORK)
+    {
+        g_disc_then = now;
+        g_hand_overs++;
+    }
+    return g_hand_overs < HAND_OVERS && time(NULL) - g_began < LONGEST_S;
+}
+
 static unsigned g_accesses;
 
 static uint16_t rd(uint32_t a)
@@ -218,9 +284,8 @@ static uint8_t frame_byte(unsigned card, unsigned round, unsigned f, unsigned i)
  * device clear (0) does not wait for anything. */
 static void hdlc_cmd(unsigned k, uint16_t cmd, uint32_t addr)
 {
-    unsigned guard;
-
-    for (guard = 0u; cmd != 0u && guard < 10000000u && rd(01640u + k * 020u + 016u) != 0u; guard++)
+    /* The controller has taken the last one when the register reads 0. */
+    for (begin(); cmd != 0u && patient() && rd(01640u + k * 020u + 016u) != 0u; )
         ;
     wr(01640u + k * 020u + 015u, (uint16_t)addr);
     wr(01640u + k * 020u + 017u, (uint16_t)(cmd << 8));
@@ -364,13 +429,11 @@ static unsigned block_bad(uint32_t at)
 #define SCSI_TO 04000u          /* free ND memory for its two blocks */
 
 /* The bus side while a SCSI command runs: the other work goes on. */
-static unsigned g_looks;        /* since the last command began */
-
 static bool scsi_wait(void)
 {
     ident_all();
     ram_cycles();
-    return ++g_looks < 4000000u;
+    return patient();
 }
 
 /* @return the words that are wrong, or 1000000 if the command failed */
@@ -380,10 +443,21 @@ static unsigned scsi_read_two(void)
     static const ndm_scsi_host h = { 0144300u, 0170u, rd, wr, nd_ndmem_write, scsi_wait };
     uint32_t left;
 
-    g_looks = 0u;
+    begin();
     if (ndm_scsi_command(&h, 0u, cdb, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
         return 1000000u;
     return block_bad(SCSI_TO);
+}
+
+/* Where the last command stopped, for the message when one fails. */
+static void scsi_where(unsigned round, const char *what, unsigned bad)
+{
+    unsigned steps, phase, interrupt;
+    uint16_t card;
+
+    ndm_scsi_command_steps(&steps, &phase, &interrupt, &card);
+    printf("  round %u: %s %u, step %u, phase %u, chip %02x, card %06o, %u hand-overs\n", round, what, bad,
+           steps, phase, interrupt, card, g_hand_overs);
 }
 
 /* Blocks 4 to 7 of the disc, which nobody else reads: write two, read them back. */
@@ -397,12 +471,12 @@ static unsigned scsi_write_two(unsigned round)
 
     for (i = 0u; i < 1024u; i++)
         nd_ndmem_write(SCSI_TO + i, (uint16_t)(i * 40503u + round));
-    g_looks = 0u;
+    begin();
     if (ndm_scsi_command(&h, 0u, put, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
         return 1000000u;
     for (i = 0u; i < 1024u; i++)
         nd_ndmem_write(SCSI_TO + i, 0125252u);
-    g_looks = 0u;
+    begin();
     if (ndm_scsi_command(&h, 0u, get, 6u, SCSI_TO, 2048u, &left) != 0 || left != 0u)
         return 2000000u;
     for (i = 0u; i < 1024u; i++)
@@ -416,7 +490,7 @@ static int tape_do(uint8_t op, uint8_t b1, uint8_t blocks, uint32_t bytes, uint3
     static const ndm_scsi_host h = { 0144300u, 0170u, rd, wr, nd_ndmem_write, scsi_wait };
     const uint8_t cdb[6] = { op, b1, 0, 0, blocks, 0 };
 
-    g_looks = 0u;
+    begin();
     return ndm_scsi_command(&h, 4u, cdb, 6u, SCSI_TO, bytes, left);
 }
 
@@ -523,22 +597,28 @@ int main(void)
         floppy_go(01570u, 0120u, 06000u);
         smd_go(SMD_TO);
         wd_go(0000005u);
-        bad_scsi += scsi_read_two();
+        {
+            const unsigned bad = scsi_read_two();
+
+            if (bad != 0u)
+                scsi_where(rounds, "SCSI read", bad);
+            bad_scsi += bad;
+        }
         {
             const unsigned bad = scsi_write_two(rounds);
 
             if (bad != 0u)
-                printf("  round %u: SCSI write %u, card %06o\n", rounds, bad, rd(0144304u));
+                scsi_where(rounds, "SCSI write", bad);
             bad_scsi += bad;
         }
         {
             const unsigned bad = tape_round(rounds);
 
             if (bad != 0u)
-                printf("  round %u: tape %u, card %06o\n", rounds, bad, rd(0144304u));
+                scsi_where(rounds, "tape", bad);
             bad_scsi += bad;
         }
-        for (guard = 0u; guard < 2000000u && !done; guard++)
+        for (begin(); patient() && !done; )
         {
             const uint16_t a = rd(01562u), b = rd(01572u), c = rd(01544u),
                            d = rd(0504u);
@@ -573,7 +653,7 @@ int main(void)
         rounds++;
         /* A busy PC gives one of the threads little time: not done before there
          * were enough rounds, or the pass would say nothing. */
-    } while ((time(NULL) < end || (rounds < 40u && time(NULL) < end + 60)) && late == 0u);
+    } while ((time(NULL) < end || (rounds < 40u && time(NULL) < end + LONGEST_S)) && late == 0u);
 
     for (t = 0u; t < 1000u && late == 0u; t++)
     {

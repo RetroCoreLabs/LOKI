@@ -936,10 +936,29 @@ Programs on the TPE floppy 210523I01-XX-01D (`--boot=floppy`):
 - `LOAD FLOPPY-STREA`, `FUNCTION`, `RUN`: the whole test of the floppy card, on a blank diskette mounted
   after the load (1261568 bytes). `PROVOKE-ERRORS`, `All-tests` must provoke every code it tries. Type the
   answers in full (`FLOPPY-DISC-1`, `0`): an empty line only shows the default and asks again.
-- `LOAD DISC-TEMA`: the SMD controller, see nd100x `docs/DISC-TEMA-TESTING.md`.
+- `LOAD DISC-TEMA`: the SMD controller (`DISC-75MB-1`) and the Winchester controller (`DISC-74MB-1`), see
+  nd100x `docs/DISC-TEMA-TESTING.md`.
 
-State on 2026-12-29: the floppy test runs without an error message; DISC-TEMA READ, COMPARE and FUNCTION
-give the same screens as nd100x's own controller; SINTRAN III K boots and lists its files. SINTRAN III M boots from a
+Programs on the TPE floppy 210523I01-XX-02D, for SCSI. Both ask for adaptor (`1`) and the disc's SCSI ID:
+
+- `LOAD SCSI-TV`, `SELECT-DEVICE 1 0`, `RUN-ADAPTOR-TESTS ALL-TESTS`, `RUN-DEVICE-TESTS ALL-TESTS`.
+- `LOAD DISK-MM`: `VERIFY`, `COPY-DATA`, `MATCH-DATA`, `REASSIGN`, `FORMAT-INITIALIZE`. The last one erases the disc.
+
+What ND's programs say about LOKI's controllers in the emulator:
+
+| Controller | Program and command | Result |
+|---|---|---|
+| Floppy | FLOPPY-STREA, the whole test | no errors |
+| SMD | DISC-TEMA PARITY-CHECK, COMPARE, FORMAT | no errors |
+| SMD | DISC-TEMA FUNCTION, 7 tests | 6 pass; test 5 reports two errors, see below |
+| Winchester | DISC-TEMA PARITY-CHECK, COMPARE, FORMAT | no errors; FUNCTION does not exist for this disc |
+| SCSI | SCSI-TV, 6 card tests and 10 disc tests | all pass |
+| SCSI | DISK-MM VERIFY and MATCH-DATA over the whole disc, COPY-DATA, REASSIGN, FORMAT-INITIALIZE | no errors |
+
+SMD test 5 keeps the ND-100's bus so busy that a real controller loses data, and wants to see the status bit for it
+("overrun"). LOKI's disc waits for the memory: no data is lost, and the bit never comes on. Not tested: the SCSI tape.
+
+SINTRAN III K boots and lists its files. SINTRAN III M boots from a
 Winchester disc and SINTRAN III K from a SCSI disc; files of 336 to 735 KB written there, read again after a restart
 and copied once more are equal to the originals, also with `LOKI_DISC_WAIT=5000 LOKI_DISC_PAUSE=263750`. This shows the
 controllers' behaviour, not the board's timing nor the bus pins.
