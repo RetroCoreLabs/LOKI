@@ -919,7 +919,9 @@ nd100x builds a second emulator, `nd100x_loki_discs`, when it is told where NDDe
 card's put in (`tests/loki_discs.c`), so ND's test programs and SINTRAN run on the same code as the board.
 Run the same commands in `nd100x` and compare the screens; work on copies of the images.
 
-- Winchester: `--boot=wd --wd0=<image>`. SCSI: `--boot=scsi --scsi0=hdd:<image>`; discs only, a tape is refused.
+- Winchester: `--boot=wd --wd0=<image>`. SCSI: `--boot=scsi --scsi0=hdd:<image>`.
+- SCSI tape: `--scsi1=tape:<image>`. A tape image is as long as the tape. A blank tape is a file full of FF bytes: 60 MB is
+  `head -c 60M /dev/zero | tr '\0' '\377' > tape.img`.
 - The machine starts as an ND-100 does: the register steps of its microcode's load command go to the controller (21540,
   20500, and 21560 for SCSI), which reads the disc or hands over ND's SCSI start program. The steps are done by the
   test program, not by a running microcode. A SCSI disc must have ID 0.
@@ -939,9 +941,11 @@ Programs on the TPE floppy 210523I01-XX-01D (`--boot=floppy`):
 - `LOAD DISC-TEMA`: the SMD controller (`DISC-75MB-1`) and the Winchester controller (`DISC-74MB-1`), see
   nd100x `docs/DISC-TEMA-TESTING.md`.
 
-Programs on the TPE floppy 210523I01-XX-02D, for SCSI. Both ask for adaptor (`1`) and the disc's SCSI ID:
+Programs on the TPE floppy 210523I01-XX-02D, for SCSI. Both ask for adaptor (`1`) and the SCSI ID of the disc or tape:
 
 - `LOAD SCSI-TV`, `SELECT-DEVICE 1 0`, `RUN-ADAPTOR-TESTS ALL-TESTS`, `RUN-DEVICE-TESTS ALL-TESTS`.
+- The same `RUN-DEVICE-TESTS ALL-TESTS` on a tape runs the tape tests and overwrites the tape. `SET-TAPE-PARAMETERS`
+  makes test 30 compare what it reads (`Data test`: `Yes`). `TAPE-SERVICES` does `LOAD`, `UNLOAD` and `REWIND`.
 - `LOAD DISK-MM`: `VERIFY`, `COPY-DATA`, `MATCH-DATA`, `REASSIGN`, `FORMAT-INITIALIZE`. The last one erases the disc.
 
 What ND's programs say about LOKI's controllers in the emulator:
@@ -954,9 +958,15 @@ What ND's programs say about LOKI's controllers in the emulator:
 | Winchester | DISC-TEMA PARITY-CHECK, COMPARE, FORMAT | no errors; FUNCTION does not exist for this disc |
 | SCSI | SCSI-TV, 6 card tests and 10 disc tests | all pass |
 | SCSI | DISK-MM VERIFY and MATCH-DATA over the whole disc, COPY-DATA, REASSIGN, FORMAT-INITIALIZE | no errors |
+| SCSI tape | SCSI-TV, 8 tape tests; also on a 1 MB tape, with a disc on the same cable, and with a slow SD card (the settings below) | all pass |
+| SCSI tape | SCSI-TV test 30, 36000 blocks written, read and compared | no errors |
+| SCSI tape | SINTRAN III L, BACKUP-SYSTEM I05: `DEVICE-COPY` of a whole SCSI disc (61036 pages) to tape, and back to another disc | "OK"; the restored disc is equal to the original |
 
 SMD test 5 keeps the ND-100's bus so busy that a real controller loses data, and wants to see the status bit for it
-("overrun"). LOKI's disc waits for the memory: no data is lost, and the bit never comes on. Not tested: the SCSI tape.
+("overrun"). LOKI's disc waits for the memory: no data is lost, and the bit never comes on.
+
+BACKUP-SYSTEM needs `@DEFINE-MASS-STORAGE-UNIT` for both the disc and the tape, and restores only to a
+disc that already was a SINTRAN pack: use a copy of a pack. A disc image of only zeros is refused ("Unit not generated").
 
 SINTRAN III K boots and lists its files. SINTRAN III M boots from a
 Winchester disc and SINTRAN III K from a SCSI disc; files of 336 to 735 KB written there, read again after a restart
