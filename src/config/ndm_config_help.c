@@ -61,7 +61,12 @@ static const char HELP_SCSI[] =
     "Another cartridge or disc of the same sort goes in at once, with no restart:" NL
     "    config image scsi 0 4 TAPE2.TAP" NL
     "A drive at an ID that had none, or a disc where the tape was, needs save and" NL
-    "restart." NL;
+    "restart." NL
+    NL
+    "To start the ND-100 from the disc, type 21560& at its # prompt, or set the" NL
+    "load switch of an ND-110 or ND-120 to 9. The disc must have ID 0, and" NL
+    "floppy controller 0 must be there (`config device add floppy 0`): ND starts" NL
+    "SCSI through it. No diskette is needed." NL;
 
 static const char HELP_DISCS[] =
     "DISCS AND DISKETTES: put an image file in a drive" NL
@@ -235,6 +240,9 @@ static const char HELP_TROUBLE[] =
     "  `config running` must show it: if only `config` does, save and restart. No" NL
     "  other card in the machine may have the same thumbwheel and address. SINTRAN" NL
     "  must know the device too: LOKI cannot tell it." NL
+    "The ND-100 does not start from the SCSI disc with 21560&" NL
+    "  It takes SCSI controller 0, floppy controller 0 and a disc at ID 0. See" NL
+    "  `config help scsi`." NL
     "The disc is there, but \"not ready\"" NL
     "  No image in that drive: `config running` shows them at the end." NL;
 

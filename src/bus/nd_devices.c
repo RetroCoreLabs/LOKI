@@ -883,6 +883,22 @@ void nd_devices_init(void)
         }
     }
 
+#if NDM_ENABLE_FAT
+    /* ND's SCSI card has the floppy controller on it too, and its floppy half is
+     * what the ND-100 starts a SCSI disc through (21560&). So floppy controller 0
+     * and SCSI controller 0 work together, in whatever order they were built. The
+     * start program knows only 144300, SCSI controller 0. */
+    {
+        bool scsi0 = false;
+        int  i;
+
+        for (i = 0; i < g_scsi_n; i++)
+            scsi0 = scsi0 || g_scsi[i].base.start_address == 0144300u;
+        for (i = 0; i < g_floppy_n; i++)
+            nd_floppy_dma_set_scsi(&g_floppy[i], scsi0 && g_floppy_tw[i] == 0u);
+    }
+#endif
+
 #if NDM_ENABLE_MEMCARD
     /* Memory card: where and how big comes from the configuration, in units
      * of 16K words. The ECCR at 100115 is its one IOX register; memory cycles

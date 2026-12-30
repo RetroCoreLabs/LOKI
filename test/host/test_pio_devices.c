@@ -1156,6 +1156,71 @@ static void test_ram_on_bus(void)
     expect_clean("ram on the bus");
 }
 
+/* ---- 11. the ND-100's start command for a SCSI disc -------------------------- *
+ * 21560&: the steps of its microcode (nd-120-delilah-K.uc, MASS). With SCSI
+ * controller 0 the floppy controller puts ND's start program into memory. */
+static uint16_t mass_load(void)
+{
+    static const uint8_t  REG[5]   = { 1u, 1u, 3u, 7u, 5u };
+    static const uint16_t VALUE[5] = { 0u, 0u, 0u, 02000u, 4u };
+    uint16_t st = 0u;
+    unsigned i, late = 0u;
+
+    for (i = 0u; i < 5u; i++)
+        late += !iox_write(01560u + REG[i], VALUE[i]);
+    for (i = 0u; i < 20000u; i++)
+    {
+        late += !iox_read(01564u, &st);
+        if ((st & 0004u) == 0u)
+            break;
+        run_cycles(200u);
+    }
+    CHECK_EQ(late, 0u, "start: every cycle answered");
+    return st;
+}
+
+static void test_scsi_start(void)
+{
+    ndm_config       cfg;
+    nd_bus_pio_stats st0, st;
+    unsigned         i, with, other;
+
+    printf("test_scsi_start\n");
+    for (with = 0u; with < 3u; with++)      /* no SCSI; controller 0; only controller 1 */
+    {
+        run_cycles(50000u);
+        ndm_config_defaults(&cfg);
+        if (with != 0u)
+            CHECK(ndm_config_add_device(&cfg, NDM_KIND_SCSI, with == 2u ? 1u : 0u) == NULL, "start: SCSI added");
+        host_config_set(&cfg);
+        g_pass_hook = NULL;
+        nd_devices_init();
+        CHECK(nd_devices_can_build(&cfg) == NULL, "start: it fits");
+        machine_reset();
+        run_cycles(60000u);
+        for (i = 0u; i < TEST_RAM_WORDS; i++)
+            g_mem[i] = 0xDEADu;
+        nd_bus_pio_get_stats(&st0);
+        /* without SCSI nothing happens: "ready" stays off, as after any reset */
+        CHECK_EQ(mass_load() & 0034u, with == 1u ? 0010u : 0u, "start: ended, no error");
+        nd_bus_pio_get_stats(&st);
+        if (with == 1u)
+        {
+            CHECK_EQ(st.dma_words - st0.dma_words, 598u, "start: 598 words over the bus");
+            CHECK(g_mem[0] == 0125001u && g_mem[1] == 0006035u, "start: the jump at 0");
+            CHECK(g_mem[06014u] == 0144300u && g_mem[06035u] == 0044052u, "start: the program at 6000");
+            for (i = 2u, other = 0u; i < TEST_RAM_WORDS; i++)
+                other += (i < 06000u || i >= 06000u + 596u) && g_mem[i] != 0xDEADu;
+            CHECK_EQ(other, 0u, "start: nothing else");
+        }
+        else
+        {
+            CHECK_EQ(st.dma_words - st0.dma_words, 0u, "start: no SCSI controller 0, no program");
+        }
+        expect_clean("start from SCSI");
+    }
+}
+
 int main(void)
 {
     g_hal = nd_bus_pio_dma_hal();
@@ -1172,6 +1237,7 @@ int main(void)
     test_all_controllers_at_once();
     test_own_memory();
     test_ram_on_bus();
+    test_scsi_start();
 
     TD_DONE();
 }

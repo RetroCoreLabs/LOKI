@@ -108,11 +108,26 @@ That is SCSI controller 0, with a disc at SCSI ID 0 and a tape at SCSI ID 4. A n
 Another image of the same
 sort goes in without a restart. An ID that had no drive, or changing a disc for a tape, needs save and restart.
 
-**Starting the ND-100 from a SCSI disc:** on ND's SCSI card a small processor hands the ND-100 the program that reads
-the first blocks. LOKI does not have that part, so the ND-100's load command cannot start from a disc on LOKI's SCSI
-controller. A running SINTRAN uses the discs and the tape.
-
 More in [STORAGE-AND-MEDIA.md](STORAGE-AND-MEDIA.md).
+
+### Start the ND-100 from a disc
+
+At the ND-100's `#` prompt, or with the load switch on the CPU card:
+
+| Disc | Type | Switch position (load and run) |
+|---|---|---|
+| SCSI | `21560&` | 9 (ND-110 and ND-120) |
+| SMD | `21540&` | 12 |
+| Winchester | `20500&` | 13 |
+| Diskette | `1560&` | 14 |
+
+**SCSI starts through the floppy controller's address, 1560.** That is how ND did it: their SCSI card has a floppy
+controller on it too, and that half hands the ND-100 a small program that reads the disc. LOKI does the same. It needs:
+
+- SCSI controller 0 **and** floppy controller 0 in the configuration (`config device add floppy 0`). No diskette is needed,
+  and `1560&` still starts from one.
+- The disc at **SCSI ID 0**. ND's program asks no other.
+- No other card in the machine at 1560 or 144300.
 
 ### Use a Winchester disc in place of the SMD disc
 
