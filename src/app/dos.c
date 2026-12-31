@@ -17,6 +17,7 @@
 #include "ff.h"
 #include "sd_spi.h"
 #include "sd_proto.h"     /* sd_proto_crc_errors() */
+#include "ndm_copy.h"
 #include "ndm_fs.h"       /* shared, ref-counted FAT mount */
 #include "ndm_in_use.h"   /* images attached to a drive stay as they are */
 #include "ndm_media.h"    /* bench: read through a mounted image */
@@ -431,14 +432,65 @@ static void dos_mktape(const char *args)
     printf("created %s, an empty tape of %lu MB\r\n", path, mb);
 }
 
+/* An image in an emulated drive, or the log while it runs, must stay as it is:
+ * whoever has it open would go on writing into space given to other files.
+ * Says so and answers true. Call it with the media lock held, and keep the lock
+ * until the file is changed. */
+static bool refuse_in_use(const char *what, const char *path)
+{
+    char where[16];
+
+    if (ndm_image_in_use(path, true, NULL, where, sizeof(where)))
+        printf("%s: '%s' is in use by drive %s - eject it from the drive first\r\n", what, path, where);
+    else if (ndm_log_in_use(path))
+        printf("%s: '%s' is in use by the log - stop the log first\r\n", what, path);
+    else
+        return false;
+    return true;
+}
+
+/* Ctrl-C and nothing else: a terminal program may send a line feed after the
+ * carriage return, and a copy of minutes must not end on that. */
+#define COPY_STOP_KEY 0x03
+
+typedef struct copy_view
+{
+    absolute_time_t start;
+    uint32_t        next_ms;    /* when to write the line again */
+    bool            shown;
+} copy_view;
+
+/** After every buffer: the progress line once a second, and the stop key. */
+static bool copy_step(void *ctx, uint64_t done, uint64_t total)
+{
+    copy_view *v = ctx;
+    const uint32_t ms = (uint32_t)(absolute_time_diff_us(v->start, get_absolute_time()) / 1000);
+    char line[64];
+    int  c;
+
+    if (ms >= v->next_ms)
+    {
+        ndm_copy_line(line, sizeof(line), done, total, ms);
+        printf("\r%-46s (Ctrl-C stops)", line);
+        fflush(stdout);
+        v->shown   = true;
+        v->next_ms = ms + 1000u;
+    }
+    while ((c = getchar_timeout_us(0)) != PICO_ERROR_TIMEOUT)
+        if (c == COPY_STOP_KEY)
+            return false;
+    vTaskDelay(1);      /* the file transfer (lowest priority) wants a turn too */
+    return true;
+}
+
 static void dos_copy(const char *args)
 {
     char src[128], dst[128];
     FIL fs_in, fs_out;
-    FRESULT fr;
-    UINT rd, wr;
+    FRESULT fr, fc;
     uint64_t total = 0;
-    absolute_time_t t0;
+    copy_view view = { 0 };
+    ndm_copy_end end;
     uint32_t ms;
 
     if (!split2(args, src, sizeof(src), dst, sizeof(dst)))
@@ -462,27 +514,24 @@ static void dos_copy(const char *args)
         return;
     }
 
-    t0 = get_absolute_time();
-    for (;;)
-    {
-        fr = f_read(&fs_in, g_speedbuf, sizeof(g_speedbuf), &rd);
-        if (fr != FR_OK) { print_err("read", fr); break; }
-        if (rd == 0) break;
-
-        fr = f_write(&fs_out, g_speedbuf, rd, &wr);
-        if (fr != FR_OK) { print_err("write", fr); break; }
-        if (wr != rd) { printf("short write - disk full?\r\n"); break; }
-
-        total += wr;
-        vTaskDelay(1);      /* the file transfer (lowest priority) wants a turn too */
-    }
-    ms = (uint32_t)(absolute_time_diff_us(t0, get_absolute_time()) / 1000);
+    view.start   = get_absolute_time();
+    view.next_ms = 1000u;       /* nothing for a file that is done at once */
+    end = ndm_copy_run(&fs_in, &fs_out, g_speedbuf, sizeof(g_speedbuf), copy_step, &view, &total, &fr);
+    ms = (uint32_t)(absolute_time_diff_us(view.start, get_absolute_time()) / 1000);
 
     f_close(&fs_in);
-    f_close(&fs_out);
-
-    if (fr == FR_OK)
+    fc = f_close(&fs_out);
+    if (end == NDM_COPY_DONE && fc != FR_OK)
     {
+        end = NDM_COPY_WRITE_ERROR;
+        fr  = fc;
+    }
+    if (view.shown)
+        printf("\r%-62s\r", "");
+
+    switch (end)
+    {
+    case NDM_COPY_DONE:
         printf("copied ");
         print_size(total);
         if (ms > 0)
@@ -492,24 +541,22 @@ static void dos_copy(const char *args)
             printf("/s)");
         }
         printf("\r\n");
+        return;
+    case NDM_COPY_STOPPED:     printf("copy: stopped after "); print_size(total); printf("\r\n"); break;
+    case NDM_COPY_FULL:        printf("copy: the card is full\r\n"); break;
+    case NDM_COPY_READ_ERROR:  print_err("read", fr); break;
+    case NDM_COPY_WRITE_ERROR: print_err("write", fr); break;
     }
-}
 
-/* An image in an emulated drive, or the log while it runs, must stay as it is:
- * whoever has it open would go on writing into space given to other files.
- * Says so and answers true. Call it with the media lock held, and keep the lock
- * until the file is changed. */
-static bool refuse_in_use(const char *what, const char *path)
-{
-    char where[16];
-
-    if (ndm_image_in_use(path, true, NULL, where, sizeof(where)))
-        printf("%s: '%s' is in use by drive %s - eject it from the drive first\r\n", what, path, where);
-    else if (ndm_log_in_use(path))
-        printf("%s: '%s' is in use by the log - stop the log first\r\n", what, path);
+    /* Half an image under the name of a whole one is a trap. This command made
+     * the file; but it may have been put in a drive since. */
+    ndm_media_lock();
+    fr = refuse_in_use("copy", dst) ? FR_LOCKED : f_unlink(dst);
+    ndm_media_unlock();
+    if (fr == FR_OK)
+        printf("%s is not kept\r\n", dst);
     else
-        return false;
-    return true;
+        printf("%s is there, but not all of it\r\n", dst);
 }
 
 static void dos_rename(const char *args)

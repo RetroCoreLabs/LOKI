@@ -13,6 +13,7 @@
 
 #include "../../src/link/ndm_file_fat.c"        /* its operations are static */
 #include "diskio.h"
+#include "ndm_copy.h"
 
 /* ---- the card, and what the rest of LOKI answers -------------------------- */
 #define SECTORS 32768u                          /* 16 MB */
@@ -153,6 +154,120 @@ static void test_into_itself(bool fat)
     CHECK(f_unlink("/longfolder/b") == FR_OK && f_unlink("/longfolder") == FR_OK && f_unlink("/other") == FR_OK,
           "gone again");
     ndm_fs_unmount();
+}
+
+/* ---- `copy` in dos ---------------------------------------------------------- */
+typedef struct steps
+{
+    unsigned n, stop_at;
+    uint64_t last, total;
+    bool     forward;
+} steps;
+
+static bool step(void *ctx, uint64_t done, uint64_t total)
+{
+    steps *s = ctx;
+
+    s->forward = s->forward && done > s->last;
+    s->last    = done;
+    s->total   = total;
+    return ++s->n != s->stop_at;
+}
+
+static ndm_copy_end copy(const char *from, const char *to, steps *s, unsigned stop_at, uint64_t *done)
+{
+    static uint8_t buf[8192];
+    FIL in, out;
+    FRESULT fr;
+    ndm_copy_end end;
+
+    memset(s, 0, sizeof(*s));
+    s->stop_at = stop_at;
+    s->forward = true;
+    CHECK(f_open(&in, from, FA_READ) == FR_OK && f_open(&out, to, FA_WRITE | FA_CREATE_NEW) == FR_OK, "open");
+    end = ndm_copy_run(&in, &out, buf, sizeof(buf), step, s, done, &fr);
+    CHECK_EQ(fr, FR_OK, "nothing wrong with the card");
+    CHECK(f_close(&in) == FR_OK && f_close(&out) == FR_OK, "closed");
+    return end;
+}
+
+static bool same_bytes(const char *a, const char *b)
+{
+    static uint8_t x[4096], y[4096];
+    FIL  f, g;
+    UINT n = 0u, m = 0u;
+    bool same;
+
+    if (f_open(&f, a, FA_READ) != FR_OK || f_open(&g, b, FA_READ) != FR_OK)
+        return false;
+    same = f_size(&f) == f_size(&g);
+    do
+    {
+        same = same && f_read(&f, x, sizeof(x), &n) == FR_OK && f_read(&g, y, sizeof(y), &m) == FR_OK &&
+               n == m && memcmp(x, y, n) == 0;
+    } while (same && n > 0u);
+    (void)f_close(&f);
+    (void)f_close(&g);
+    return same;
+}
+
+static void test_copy(void)
+{
+    enum { BIG = 9 * 1024 * 1024 + 77 };        /* two do not fit on the card */
+    static uint8_t b[4096];
+    steps    s;
+    FIL      f;
+    UINT     n, i, k;
+    uint64_t done;
+
+    CHECK_EQ(ndm_fs_mount(), FR_OK, "mounted");
+    CHECK_EQ(f_open(&f, "/small", FA_WRITE | FA_CREATE_NEW), FR_OK, "a file");
+    for (k = 0u; k < 5u; k++)
+    {
+        for (i = 0u; i < sizeof(b); i++)
+            b[i] = (uint8_t)(i * 31u + k);
+        CHECK(f_write(&f, b, k < 4u ? 4096u : 77u, &n) == FR_OK, "filled");
+    }
+    CHECK_EQ(f_close(&f), FR_OK, "closed");
+    CHECK_EQ(f_open(&f, "/none", FA_WRITE | FA_CREATE_NEW), FR_OK, "an empty file");
+    CHECK_EQ(f_close(&f), FR_OK, "closed");
+
+    CHECK_EQ(copy("/small", "/small2", &s, 0u, &done), NDM_COPY_DONE, "all of it");
+    CHECK(same_bytes("/small", "/small2"), "the same");
+    CHECK(done == 16461u && s.n == 3u && s.last == done && s.total == done && s.forward, "told after each buffer");
+    CHECK_EQ(copy("/none", "/none2", &s, 0u, &done), NDM_COPY_DONE, "an empty file");
+    CHECK(done == 0u && s.n == 0u && same_bytes("/none", "/none2"), "copied, too");
+    CHECK_EQ(copy("/small", "/small3", &s, 2u, &done), NDM_COPY_STOPPED, "stopped");
+    CHECK(done == 16384u && s.n == 2u && !same_bytes("/small", "/small3"), "after the second buffer");
+
+    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK && f_lseek(&f, BIG) == FR_OK &&
+          f_tell(&f) == BIG && f_close(&f) == FR_OK, "more than half the card");
+    CHECK_EQ(copy("/big", "/big2", &s, 0u, &done), NDM_COPY_FULL, "no room");
+    CHECK(done > 0u && done < BIG && s.total == BIG, "it says how far it came");
+    CHECK(f_unlink("/big") == FR_OK && f_unlink("/big2") == FR_OK && f_unlink("/small") == FR_OK &&
+          f_unlink("/small2") == FR_OK && f_unlink("/small3") == FR_OK && f_unlink("/none") == FR_OK &&
+          f_unlink("/none2") == FR_OK, "gone again");
+    ndm_fs_unmount();
+}
+
+static void test_copy_line(void)
+{
+    const uint64_t mb = 1024u * 1024u;
+    char t[64], small[12];
+
+    ndm_copy_line(t, sizeof(t), 25u * mb / 2u, 75u * mb, 38000u);
+    CHECK_STR_EQ(t, "12.5 of 75.0 MB, 16%, 3 min 10 s left", "a disc");
+    ndm_copy_line(t, sizeof(t), 74u * mb, 75u * mb, 74000u);
+    CHECK_STR_EQ(t, "74.0 of 75.0 MB, 98%, 1 s left", "nearly there");
+    ndm_copy_line(t, sizeof(t), 75u * mb, 75u * mb, 74000u);
+    CHECK_STR_EQ(t, "75.0 of 75.0 MB, 100%, 0 s left", "there");
+    ndm_copy_line(t, sizeof(t), 0u, 0u, 0u);
+    CHECK_STR_EQ(t, "0.0 of 0.0 MB, 100%, 0 s left", "nothing to do");
+    /* The largest file FAT32 holds, at one byte a millisecond less than a day. */
+    ndm_copy_line(t, sizeof(t), 2048u * mb, 4096u * mb - 1u, 86399999u);
+    CHECK_STR_EQ(t, "2048.0 of 4095.9 MB, 50%, 1440 min 0 s left", "large");
+    ndm_copy_line(small, sizeof(small), mb, 75u * mb, 1u);
+    CHECK(strlen(small) == sizeof(small) - 1u, "cut, not past the end");
 }
 
 static void test_card(BYTE type)
@@ -298,7 +413,10 @@ int main(void)
 {
     g_card = malloc((size_t)SECTORS * 512u);
     test_card(FM_FAT);
+    test_copy();
     test_card(FM_EXFAT);
+    test_copy();
+    test_copy_line();
     test_turn();
     free(g_card);
     TD_DONE();

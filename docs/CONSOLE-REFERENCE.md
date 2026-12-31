@@ -70,7 +70,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `cd <path>` | | change directory (`cd ..` = up) |
 | `mkdir <path>` | | make a directory |
 | `mktape <file.tap> <MB>` | | make an empty tape for the SCSI tape drive, 1-500 MB |
-| `copy <src> <dst>` | | copy a file; about 330 KB/s, so 4 minutes for a 75 MB disc, and the console does not answer until it is done |
+| `copy <src> <dst>` | | copy a file; about 330 KB/s, so 4 minutes for a 75 MB disc. Shows how far it is and the time left; Ctrl-C stops it, other keys are ignored. A copy that was stopped or went wrong is not kept |
 | `rename <old> <new>` | | rename, or move to another folder (not an image in a drive: eject it first; not a folder into itself) |
 | `delete <file\|dir>` | | delete (dir must be empty; not an image in a drive: eject it first) |
 | `del` / `erase` / `rm` | | hidden aliases for `delete` |

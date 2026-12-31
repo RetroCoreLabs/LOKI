@@ -511,9 +511,10 @@ target_include_directories(host_media PRIVATE
 target_compile_definitions(host_media PRIVATE NDM_ENABLE_FAT=1 NDM_ENABLE_BUSSIM=1 NDM_ENABLE_DEBUG=1)
 
 # 2c11. The SD card end of those file messages, on the real FatFs with a card
-#       in memory: attached images under every name they have.
+#       in memory: attached images under every name they have. And `copy`.
 ndm_host_test(host_file_fat test_file_fat.c
     ${REPO_ROOT}/src/fs/ndm_in_use.c
+    ${REPO_ROOT}/src/fs/ndm_copy.c
     ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
     ${REPO_ROOT}/external/FatFs/ff.c
