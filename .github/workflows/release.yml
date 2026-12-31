@@ -46,11 +46,6 @@ jobs:
         with:
           name: s3
           path: build
-      - name: Tests on the PC
-        run: |
-          cmake -S test/host -B build-host
-          cmake --build build-host -j 4
-          ctest --test-dir build-host --output-on-failure -j 2
       - name: Pico SDK and compiler
         working-directory: ${{ runner.temp }}
         run: |
@@ -60,6 +55,14 @@ jobs:
           curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/$ARM_GCC/binrel/arm-gnu-toolchain-$ARM_GCC-x86_64-arm-none-eabi.tar.xz" | tar -xJ
           echo "PICO_SDK_PATH=$PWD/pico-sdk" >> "$GITHUB_ENV"
           echo "PICO_TOOLCHAIN_PATH=$PWD/arm-gnu-toolchain-$ARM_GCC-x86_64-arm-none-eabi" >> "$GITHUB_ENV"
+      - name: Tests on the PC
+        # Two of them run the real bus programs of the RP2350, which pioasm translates.
+        run: |
+          cmake -S "$PICO_SDK_PATH/tools/pioasm" -B "$RUNNER_TEMP/pioasm" -DPIOASM_VERSION_STRING="$PICO_SDK_VERSION"
+          cmake --build "$RUNNER_TEMP/pioasm" -j 4
+          cmake -S test/host -B build-host -DNDM_PIOASM="$RUNNER_TEMP/pioasm/pioasm"
+          cmake --build build-host -j 4
+          ctest --test-dir build-host --output-on-failure -j 2
       - name: Firmware
         run: |
           cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Debug \
