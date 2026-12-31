@@ -47,14 +47,14 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `floppy` | | enter the floppy image-swap sub-shell (§6.6) |
 | `floppy <drive> <index\|file\|->` | | swap a floppy in one line (§6.6) |
 | `config ...` | | which devices LOKI is, memory card, images in the drives; `config help` and `config help <word>` give the commands for each job (all of it: [CONFIGURATION.md](CONFIGURATION.md)) |
-| `led auto\|keepalive\|io\|on\|off` | | on-board LED mode (chapter 5) |
+| `led auto\|keepalive\|io\|on\|off` | | on-board LED mode ([Observability](OBSERVABILITY.md)) |
 | `reset` | | reboot into BOOTSEL (USB mass storage) |
 | `chip` | ✓ | RP2350 stepping, E9 status, clocks, SDK, build |
 | `build` | ✓ | build number, modules, compile time |
 | `task` | ✓ | list FreeRTOS tasks (core 0) |
 | `debug` | ✓ | enter bus debug mode (§6.5) |
 | `buspass` | ✓ | how long the bus loop's passes were since it was last asked: count, longest, how many over 1/2/4/8/16 µs. LONGEST WORK is the longest single piece of disc work and where it was (a stage number of `nd_devices.c`); the bus does not wait for it. LONGEST REGISTER ACCESS (build without real bus pins) is a controller's own part of answering the ND-100, which waits 8 µs. LONGEST WAIT OF THE BUS FOR THE CONTROLLERS is how long core 1 waited for the lock it shares with core 0. SD ANSWERS counts the disc accesses done since start, DISC TASK WAKE-UPS how often the task that does the disc work ran |
-| `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) — chapter 3 |
+| `guard on\|off` | ✓ | corruption guard (off = let the DWT watchpoint catch the race) ([Storage](STORAGE-AND-MEDIA.md)) |
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
 | `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link and of each HDLC line, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |
 | `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget` | | the ESP32-S3's network: state, list of networks, join one (asks for the password without showing it; stored only once joined), forget it (built with `NDM_ENABLE_LINK`) |
@@ -81,15 +81,15 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `advanced on\|off` | | toggle diagnostic commands |
 | `exit` | | unmount + leave |
 | `speed [MB]` | ✓ | raw SD/FAT throughput (write+read `IO.DAT`) |
-| `bench [ctrl] [unit] [kb] [iters]` | ✓ | block-cache read A/B (cold/warm/bypass) — chapter 3 |
+| `bench [ctrl] [unit] [kb] [iters]` | ✓ | block-cache read A/B (cold/warm/bypass) ([Storage](STORAGE-AND-MEDIA.md)) |
 | `crc <file>` | ✓ | CRC32 + size of a file (before/after validation) |
-| `soak [min] [ctrl] [unit]` | ✓ | cache R/W integrity soak — chapter 3 |
+| `soak [min] [ctrl] [unit]` | ✓ | cache R/W integrity soak ([Storage](STORAGE-AND-MEDIA.md)) |
 | `dbg` | ✓ | raw dump of root-dir sectors (diagnostic) |
 
 ## 6.5 `debug>` — bus debug mode (`src/dbg/ndm_dbg.c`)
 
 Reached via the advanced `debug` root command, so the whole sub-shell is
-advanced-gated. (Chapters 2 and 5 explain what these do.)
+advanced-gated. ([Testing](TESTING.md) and [Observability](OBSERVABILITY.md) explain what these do.)
 
 | Command | What |
 |---|---|
@@ -103,7 +103,7 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 | `colour on\|off` | ANSI colour on/off |
 | `logpins on\|off` | include pin/irq CHANGE events (noisy) |
 | `log on\|off \| status` | the `/log.txt` full-trace file sink |
-| `iolog on\|off`, `iolog con on\|off` | disk-op trace to file / console (chapter 5) |
+| `iolog on\|off`, `iolog con on\|off` | disk-op trace to file / console ([Observability](OBSERVABILITY.md)) |
 | `theme [reload\|show]` | `/debug.cfg` colour theme |
 | `iox read\|write <addr> [val]` | inject an IOX cycle (octal) |
 | `ident <10-13>` | inject an IDENT |
@@ -112,7 +112,7 @@ advanced-gated. (Chapters 2 and 5 explain what these do.)
 | `disccheck floppy\|smd\|wd\|scsi\|tape <unit> read\|write <first sector> <sectors> [seed] [heads] [sectors per track]` | many sectors through the controller, as an ND-100 driver does it, with the status register read all the time; prints the CRC-32 of the data. Runs beside the console and answers when done; `disccheck stop` ends it |
 | `smdtest [words] [cyl] [head] [sector]` | real SMD DMA READ |
 | `smdwrite [words] [cyl] [head] [sector]` | real SMD DMA WRITE (0x5xxx pattern) |
-| `stress [iters]` | hammer the floppy DMA path (GAP-B regression hunt) |
+| `stress [iters]` | hammer the floppy DMA path as fast as it can |
 | `set <name> <0\|1>`, `int <10-13> [on\|off]`, `dma read\|write <addr8> [words]`, `clear` | signal-level pin/irq/DMA pokes |
 | `exit` | leave debug mode |
 

@@ -18,7 +18,7 @@
 #   cmake --build build-host
 #   ctest --test-dir build-host --output-on-failure
 #
-# See docs/TESTING.md (was HOST-TESTABILITY.md) for the roadmap of what to lift next.
+# See docs/TESTING.md 7.4 for how to add a file.
 
 cmake_minimum_required(VERSION 3.13)
 project(NDModulE_HostTests C)

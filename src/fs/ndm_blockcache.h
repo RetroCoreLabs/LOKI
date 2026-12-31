@@ -1,5 +1,5 @@
 /**************************************************************************
-** PSRAM WRITE-THROUGH BLOCK CACHE (GAP C of DMA-STORAGE-CONCURRENCY.md)  **
+** PSRAM WRITE-THROUGH BLOCK CACHE (docs/STORAGE-AND-MEDIA.md, 3.3)      **
 **                                                                        **
 ** A core-0 layer BELOW the nd_storage_dev seam, transparent to every     **
 ** device driver. It caches fixed-size block "lines" (one ND page each)   **
@@ -17,7 +17,7 @@
 ** storage worker, which handles one queued request at a time (the shared **
 ** nd_storage_queue already serialises ALL controllers onto the single SD **
 ** stack). So the cache needs no locks - a CONSEQUENCE of the one-queue    **
-** invariant (DMA-STORAGE-CONCURRENCY.md 4.1), asserted here, not assumed. **
+** invariant (STORAGE-AND-MEDIA.md, 3.3), asserted here, not assumed.     **
 **                                                                        **
 ** The backing store is injected as a vtable so this compiles + unit-tests **
 ** on the host with a RAM fake (no FatFs); the firmware wires it to        **

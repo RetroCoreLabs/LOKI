@@ -5,8 +5,8 @@
 ** keying, eviction, range-spanning, invalidation) against a RAM-backed   **
 ** fake backing store - no FatFs, no PSRAM (the SRAM-fallback pool). The   **
 ** fake counts its own reads so we can PROVE a cache hit never touches the **
-** backing, and that an eviction forces a refetch. GAP C of               **
-** docs/design/DMA-STORAGE-CONCURRENCY.md (test plan 5.1 item 6).          **
+** backing, and that an eviction forces a refetch. See                      **
+** docs/STORAGE-AND-MEDIA.md, 3.3.                                         **
 ***************************************************************************/
 #include <string.h>
 

@@ -1,9 +1,5 @@
 # Observability
 
-*(Contains the former `docs/design/BUS-DEBUG-LOGGER.md` (removed; in git history). Status: the event pipe, `debug` stream,
-`dash` dashboard, `/log.txt` sink, timekeeping, `iolog` and the LED machine are all
-IMPLEMENTED and live; the ESP32 clock-sync hook and `log.txt` rotation remain design.)*
-
 Observe the ND-bus interface and disk activity from the USB serial terminal, with
 zero cost on the bus path when off.
 
@@ -96,7 +92,7 @@ phase, irq sum, last addr/data/ident), `dump` (stream matching events; any key
 returns), `dash` (the colour dashboard), `test [n]` (inject synthetic events),
 `colour on|off`, `logpins on|off`, `theme [reload|show]`, and the injection /
 device-driver verbs (`iox`, `ident`, `mem`, `set`, `int`, `dma`, `clear`,
-`floppytest`, `smdtest`, `smdwrite`, `stress`) — see chapter 6. Both `debug` and
+`floppytest`, `smdtest`, `smdwrite`, `stress`) — see [the console reference](CONSOLE-REFERENCE.md). Both `debug` and
 `dash` read the SAME `ndm_dbg_state`; the two commands are just two renderings.
 A stream line carries the device tag: `+3.142197  SMD /0  LATCH  0154000 R`.
 
@@ -176,8 +172,8 @@ stays ignorant of the LED (the LED module polls the counter).
 ## 5.7 Timekeeping (`src/app/timekeep.c`)
 
 RP2350 has **no legacy RTC**; time is kept on the **AON timer** (POWMAN,
-`pico_aon_timer`, SDK 2.3.0 calendar API). `tk_set_calendar()` is the single setter
-that both `settime` and a future ESP32 clock-sync call. Commands: `date` / `time`
+`pico_aon_timer`, SDK 2.3.0 calendar API). `tk_set_calendar()` is the single setter;
+`settime` calls it. Commands: `date` / `time`
 (display-only, or "clock not set"), `settime YYYY-MM-DD HH:MM:SS`. Until set, log
 lines fall back to `+<µs-since-boot>` relative stamps (clearly marked). Render: each
 event's `ts_us` → wall clock = `epoch + (ts_us − ref_us)`; µs precision from `ts_us`,

@@ -108,8 +108,6 @@ exclude_docs: |
   /hardware/kicad/rev1/vector-rev1/*
   !/hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/
   /hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/gerbers/
-  # retired notes
-  /docs/OLD/
   # Olimex's files and Raspberry Pi's datasheets, and a scan of an ND manual: links go to GitHub
   /docs/olimex/
   /docs/design/*.pdf

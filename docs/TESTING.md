@@ -1,9 +1,7 @@
 # Testing
 
 The tests (host suite, PIO engine simulation, first hardware tests), the virtual bus harness,
-and how to drive the board and the emulators without asking Ronny.
-
-*(Contains the former `docs/design/HOST-TESTABILITY.md` (removed; in git history) plus the hardware-in-the-loop tools.)*
+and how to drive the board and the emulators from a script.
 
 Goal: unit-test as much of the firmware as possible **on the host**, not on the
 RP2350, and reserve the board for what only the board can prove.
@@ -52,7 +50,7 @@ cmake --build lib/NDDeviceCore/build
 ctest --test-dir lib/NDDeviceCore/build --output-on-failure
 ```
 
-## 7.3 What the firmware host suite covers (41 tests, all `TB_RESULT: PASS`)
+## 7.3 What the firmware host suite covers (all `TB_RESULT: PASS`)
 
 The table lists the older tests; `test/host/CMakeLists.txt` holds every one.
 
@@ -89,80 +87,34 @@ Plus the NDDeviceCore suite (`test_multicontroller.c` enforces the shared-engine
 single-master + no-cross-contamination invariants; `test_smd.c`, `test_floppy_dma.c`,
 etc.).
 
-## 7.4 Roadmap — what to lift next
+## 7.4 What no host test builds
 
-Each item: **extract the pure function** from a file that fuses logic with hardware,
-then host-test the extracted function; the on-device caller must end up calling that
-exact function (else the test proves a copy). Additive — a new `ndm_host_test(...)`
-line. Done so far: the bus protocol decode (→ `nd_bus_slave.c`, ✅), the SD/MMC init
-FSM (→ `sd_proto.c`, ✅ — confirmed byte-identical on real hardware), the `/ndm.cfg`
+To add a file: **take the pure function out** of the file that mixes logic with hardware and
+test that function; the firmware must call the same function (else the test proves a copy).
+It is one new `ndm_host_test(...)` line. Done that way: the bus protocol decode (→ `nd_bus_slave.c`, ✅), the SD/MMC init
+FSM (→ `sd_proto.c`, ✅), the `/ndm.cfg`
 parse (→ `ndm_media_parse.c`, ✅), the debug event format (→ `ndm_dbg_fmt.c`, ✅), the
 interrupt-level pack (→ `nd_intmap.c`, ✅), the block cache (→ `ndm_blockcache.c`, ✅), the
 configuration logic (→ `ndm_config_cmd.c` behind the board table `ndm_config_port.h`, ✅).
 
-**Not built by any host test yet** (counted from `test/host/CMakeLists.txt`, comments left out).
-Each needs the same split: the logic into a file the host builds, the board calls behind a
-table or the existing shim.
+What no host test builds is the code that is mostly hardware, printing or FatFs: the console and its commands
+(`src/app/`), the debug console (`src/dbg/`), the pin, PIO, DMA, flash and PSRAM set-up, the SPI bytes to the SD
+card and the ESP32, and the NDFS commands. Those are tried on the board (§7.6).
 
-| File | Lines | What blocks a host build |
-|---|---|---|
-| `src/dbg/ndm_dbg.c` | 2196 | the debug console: FreeRTOS, printf, the bus capture ring |
-| `src/app/dos.c` | 1129 | the SD card commands: FatFs and the console |
-| `src/ndfs/ndm_ndfs.c` | 871 | NDFS image reading: FatFs files |
-| `src/app/hwtest.c` | 828 | the board self-test: pins and PIO (stays on the board; its checks can be split out) |
-| `src/link/ndm_link_spi.c` | 578 | the ESP32 SPI link: SPI, DMA, GPIO, FreeRTOS |
-| `src/fs/ndm_media.c` | 542 | the image table: FatFs files, a FreeRTOS lock |
-| `src/app/commands.c` | 496 | the console command table: printf and every subsystem |
-| `src/hal/rp2350-card/nd_bus_pio_hw.c` | 407 | PIO and DMA set-up on the chip (board only) |
-| `src/bus/nd_busloop.c` | 368 | the core-1 bus loop: FreeRTOS task body |
-| `src/app/floppy_cmd.c` | 303 | floppy console commands: the media layer and printf |
-| `src/dbg/ndm_dbglog.c` | 285 | the debug log: FreeRTOS, flash settings |
-| `src/bus/nd_memcard_psram.c` | 269 | memory-card words in PSRAM: the QSPI memory |
-| `src/main.c` | 229 | start-up order (board only) |
-| `src/link/ndm_char_ports.c` | 226 | terminal ports over the link: FreeRTOS queues |
-| `src/ndfs/ndm_psram_heap.c` | 210 | a heap in PSRAM: the QSPI memory |
-| `src/bus/nd_watchpoint.c` | 197 | bus watchpoints: the capture ring |
-| `src/fs/sd_spi.c` | 183 | the SPI byte transport for the SD card (board only) |
-| `src/app/console.c` | 165 | the USB console line editor: stdio |
-| `src/app/chipinfo.c` | 162 | chip id and clocks (board only) |
-| `src/app/timekeep.c` | 144 | the clock: the RTC |
-| `src/app/ndm_led.c` | 142 | the status LED: GPIO and a timer |
-| `src/bus/nd_bus_virtual.c` | 126 | the virtual bus backend: FreeRTOS |
-| `src/app/ndm_settings.c` | 113 | debug settings in flash: the flash sector |
-| `src/fs/ff_diskio.c` | 108 | FatFs disc glue (board only) |
-| `src/hal/rig-tang/bus_hal.c`, `src/hal/rp2350-card/bus_hal.c` | 117 | board pin tables |
-| `src/fs/ndm_fs.c` | 54 | SD card mount |
-| `src/bus/ndm_buscmd.c` | 40 | a console command |
-| `src/app/buildinfo.c` | 36 | the build stamp |
+Two of the functions taken out:
 
-The "what blocks" column is read from each file's `#include` lines, not from a build attempt.
-
-Two results from that work, carried over from the removed `HOST-TESTABILITY.md`:
-
-- **The bus protocol decode** (item 1) was moved out of the hand-written `gpio_sample()` in
-  `nd_bus_gpio.c` into `src/bus/nd_bus_slave.c`, a port of the checked `NDBus.cpp` /
+- **The bus protocol decode** is `src/bus/nd_bus_slave.c`, a port of the checked `NDBus.cpp` /
   `ND_BUS_SLAVE.v` handshake (a multi-edge state machine that fetches read data at BINACK, not
-  a single `classify()`). The move fixed three bugs the old `gpio_sample()` had: the bus
-  inversion was missing, the direction came from `/BINPUT` instead of the address LSB, and the
-  IDENT level was taken with `& 0x3F` instead of the 004/011/022/043 table. Tested by
-  `host_bus_slave` and `host_bus_integration`. The input-latch capture timing (address phase vs
-  data phase) is still `TODO(hw)` for the rig.
-- **The SD init state machine** (item 2) was lifted unchanged into `src/fs/sd_proto.c` behind a
-  byte-transport table, tested by `host_sd_proto` against a scripted fake card. On the A2 bench
-  board (2026-07-30) `dos` then reported CARD SDHC/SDXC, CAPACITY 29.72 GB (62333952 sectors),
-  FAT32 mounted with the right label, serial and free/total — the real SPI path works end to
-  end. The board's SD is SPI 1-bit only (see the `sd_spi.h` header).
+  one look at the lines). Tested by `host_bus_slave` and `host_bus_integration`.
+- **The SD init state machine** is `src/fs/sd_proto.c` behind a byte-transport table, tested by
+  `host_sd_proto` against a scripted fake card. The board's SD is SPI 1-bit only (see the `sd_spi.h` header).
 
 ### The nd-120 seam gate
 
 The C device cores are also run against the real CPU-side bus RTL: in the nd-120 repo,
 `Verilog/ND-BUS-DEVICES/BUS-IF/gate/` drives `ND_BUS_SLAVE.v` from the CPU side and bridges its
-device side to a real `nd_lineprinter` core. Its README states "`make` prints
-`TB_RESULT: PASS` (6/6)" and that the gate is not registered in nd-120's test registry. First
-commit `56512bb` (branch `nd-bus-seam-gate` in the removed July handoff note).
-Remaining: a full virtual-bus loop on the host (the task body is still FreeRTOS-bound;
-its core `sample() → nd_devices_dispatch() → drive()` could run as a plain drain loop
-over a scripted transport, extending `host_dispatch`).
+device side to a real `nd_lineprinter` core. `make` there prints `TB_RESULT: PASS`. It is not part of nd-120's
+test list.
 
 ## 7.5 Guard rails
 
@@ -175,25 +127,25 @@ over a scripted transport, extending `host_dispatch`).
 
 ## 7.6 Hardware-in-the-loop (HIL)
 
-A green host + Verilator result does NOT imply a green HIL result (the cross-core race
-in GAP B, chapter 3, is exactly the kind of bug only HIL exposes). On the board:
+A green host + Verilator result does NOT imply a green HIL result (the cross-core timing of
+the two processors shows only on the chip). On the board:
 
-- **The integrity `soak`** (`dos soak [min] [ctrl] [unit]`, chapter 3) — the strongest
+- **The integrity `soak`** (`dos soak [min] [ctrl] [unit]`) — the strongest
   HIL check: baseline whole-file CRC, a churned+restored scratch window with per-op
   coherency + periodic durability re-reads, eviction double-read consistency, then a
   final CRC that must equal the baseline (file byte-identical). **10 min on the 75 MB
   SMD image = 30 998 writes / 92 994 reads, 0 fails, CRC `a0127939` == `a0127939`.**
-- **The cache `bench`** (`dos bench`, chapter 3) — cold/warm/bypass timing;
+- **The cache `bench`** (`dos bench`) — cold/warm/bypass timing;
   warm 20.3 MB/s vs bypass 1.8 MB/s = 11.2×.
 - **The concurrency soak** — interleaved `smdtest`/`floppytest`/`smdwrite` for ≥10 min
-  through the one shared bus master (GAP A); 12-min run clean, GUARD clean, core-1
+  through the one shared bus master; 12-min run clean, GUARD clean, core-1
   heartbeat monotonic.
-- **The GAP-B `stress`** — tight floppy-DMA re-launch, tens of millions of iterations,
+- **`stress`** — tight floppy-DMA re-launch, tens of millions of iterations,
   GUARD clean, DWT watchpoint on `_head/_tail` silent.
 
 The general HIL loop is: flash `build/ndmodule.uf2` (BOOTSEL / `picotool load -fx`),
 drive the console over USB-CDC, and watch `info` (heartbeat, GUARD, WATCHPT, FAULT,
-`BCACHE`). **Never reset a running board without permission** — ask for BOOTSEL.
+`BCACHE`).
 
 ## 7.7 How the PIO bus engine test works (`host_pio_bus`)
 
@@ -256,7 +208,7 @@ the driver takes time itself; in the test one pass happens in an instant.
 ### Delays
 
 Each chip delay is a range, minimum to maximum, from the datasheets
-(`docs/HARDWARE.md (was CHIP-SELECTION.md)`), or assumed where the table has no figure; the list is at the
+(`docs/HARDWARE.md`), or assumed where the table has no figure; the list is at the
 top of `test_pio_bus.c`. A run fixes each delay once (`world_reset()`): all minimum, all maximum,
 the middle, or each drawn at random from a seed. The phase of the system clock against the bus is
 moved as well. The same holds for the machine side: how long the bus control unit, memory and
@@ -320,20 +272,18 @@ change of a bus line goes through it) and run that one case.
 
 A test that passes proves little until it has been seen to fail on a known fault. So 23 copies of
 the code were made, each with one fault put in on purpose, and the test was run on each. All 23
-made it fail (last run against commit `1b5ce86`, before the driver was moved by interrupts). On
-2026-12-29 each of the five interrupt causes was taken away in turn: each made a test fail. The same day,
-after the split in bus side and disc side, seven more faults: DMA words not started by the interrupt, no
+made it fail. (They were run before the driver was moved by interrupts.) Then each of the five
+interrupt causes was taken away in turn: each made a test fail. And seven more faults: DMA words not started by the interrupt, no
 device reset in the interrupt, interrupt lines not asked for, reads to the wrong controller, terminals on
-one line, a dropped DMA word that never ends, no lock in the disc side: each made `host_pio_devices` fail. Nothing in the repo is broken: the copies were
-thrown away.
+one line, a dropped DMA word that never ends, no lock in the disc side: each made `host_pio_devices` fail.
 
 | # | Where | Fault put in | Check that fails |
 |---|---|---|---|
 | 1 | `ndb_cgate` | `wait 0 irq next 5` replaced by `nop`: C's commands are not held back during our DMA cycle | interlock |
 | 2 | `ndb_dma_cycle` | `wait 0 irq next 6` replaced by `nop`: the cycle does not wait for a running command | interlock |
-| 3 | `ndb_ichain` | `jmp pin edge` changed to `jmp edge`: the wish applied at once, no BAPR edge waited for | DMA corners, slave (*) |
-| 4 | `ndb_ichain` | `jmp pin bapr_low` replaced by `nop`: applied all through the BAPR pulse, not at its edge | IDENT race, slow bus (*) |
-| 5 | `ndb_ichain` | `pull noblock` + `mov x, osr` in the edge wait replaced by `nop`s: a wish is taken only while BAPR is low | DMA corners, slave (*) |
+| 3 | `ndb_ichain` | `jmp pin edge` changed to `jmp edge`: the wish applied at once, no BAPR edge waited for | DMA corners, slave |
+| 4 | `ndb_ichain` | `jmp pin bapr_low` replaced by `nop`: applied all through the BAPR pulse, not at its edge | IDENT race, slow bus |
+| 5 | `ndb_ichain` | `pull noblock` + `mov x, osr` in the edge wait replaced by `nop`s: a wish is taken only while BAPR is low | DMA corners, slave |
 | 6 | `ndb_dbus` | `irq clear 7` replaced by `nop` | DMA corners |
 | 7 | `ndb_dbus` | the wait before reading U1 cut from `[5]` to `[1]` | DMA corners |
 | 8 | `ndb_dma_cycle` | `irq next set 1` replaced by `nop`: a read never clocks the word in | DMA corners |
@@ -346,25 +296,17 @@ thrown away.
 | 15 | `queue_answer()` | with a DMA word queued, the answer is put behind it | slave |
 | 16 | `SL_IOX_ADDR` | the check "BIOXE low through the read and now" switched off | too slow (read) |
 | 17 | `SL_IDENT_ADDR` | the answer started in the same pass as the mask write | slave |
-| 18 | `SL_IDENT_ADDR` | a search that is not ours is opened at the next BAPR edge (`chain_apply(false)`) instead of at once (`chain_open_now()`) | slave (*) |
+| 18 | `SL_IDENT_ADDR` | a search that is not ours is opened at the next BAPR edge (`chain_apply(false)`) instead of at once (`chain_open_now()`) | slave |
 | 19 | `script_finished()` | `engine_reset()` removed: a hanging answer is never taken back | hung answer |
 | 20 | `iox_look_again()` | the latches are not read again while BIOXE stays low | slave |
 | 21 | `dma_service()` | the BERROR flag ignored | DMA timeout |
 | 22 | `SL_IDENT_ADDR` | the device's dropped request is not taken out of the interrupt mask | slave |
 | 23 | `SL_IOX_DATA` | the check "BIOXE still low" switched off | too slow (write) |
 
-(*) Rows 3, 4, 5 and 18 were rewritten when the chain rule changed from "block after 320 ns of a
-quiet bus" to "change only at a BAPR~ falling edge", and were run against that change; the other
-rows are from the run against `1b5ce86`.
-
 To repeat one: make the change in `src/bus/nd_bus_engine.pio` or `src/bus/nd_bus_pio.c`, run
 `ctest --test-dir build-host -R host_pio_bus --output-on-failure`, expect `TB_RESULT: FAIL`, and
-undo the change with `git checkout`. There is no script for this in the repo. When the programs
-or the driver change, do it again for the lines that changed. It pays: seven faults put in while
-this test was written were NOT caught at first. For five of them the test was missing a case,
-which was added (the forced latch read in `test_interlock`, the slow card in `test_ident_race`,
-the two placed cases in `test_cpu_gives_up`). For the other two the code they removed turned out
-to do nothing, and it was taken out.
+undo the change. There is no script for this. When the programs or the driver change, do it again
+for the lines that changed.
 
 ### What this test does not prove
 
@@ -373,22 +315,20 @@ to do nothing, and it was taken out.
   between the simulator and the chip would not show here.
 - **The bus model is built on assumed figures** wherever ND gives none: how soon the grant follows
   BMEM, how long memory holds read data, how soon a search follows its BAPR. They are listed in
-  `docs/PIO-BUS-ENGINE.md` under "What the models assume" and "Open points".
+  `docs/PIO-BUS-ENGINE.md` under "What the models assume" and "Limits, and what is not measured".
 - **`nd_bus_pio_hw.c` is compiled, never executed.** It sets up the real pins and state machines.
   Its pin mappings were written to match `pio_setup()` in the test, by hand; nothing checks that
   they do.
 - The test only shows what happens for a given time per interrupt; 0.5 µs is assumed.
-  **A pass of the bus loop, measured on the first rev1 board, 2026-12-28** (console `buspass`; build without
+  **A pass of the bus loop, measured on the first rev1 board** (console `buspass`; build without
   real bus pins, so the time to read the PIO is not in it): about 1.9 µs on average and 2.8 µs at most, also
   during SD card and FTP work. **During disc commands**
   (256 words, 20 commands of each kind): at most 9.5 µs with a floppy, 11.9 µs for an SMD read and
   10.3 µs for an SMD write, one such pass per command: the one in which the command is started. Of
-  that, about 2.3 µs is the log of the simulated bus, which the real bus does not have. The end of a
-  disc read, 30 µs of work in one step before, now takes 2 µs: the controllers in NDDeviceCore turn
-  the bytes around one word at a time, as the words pass. The longest single
-  piece of disc work has its own line in `buspass` since 2026-12-29: at most 4.8 µs with a floppy and 3.5 µs
-  with the SMD. The bus does not wait for it. The Winchester, measured
-  the same day over the simulated bus: no register access longer than 4.2 µs while it read and wrote.
+  that, about 2.3 µs is the log of the simulated bus, which the real bus does not have. The longest single
+  piece of disc work has its own line in `buspass`: at most 4.8 µs with a floppy and 3.5 µs
+  with the SMD. The bus does not wait for it. The Winchester
+  over the simulated bus: no register access longer than 4.2 µs while it read and wrote.
 - **No analogue effects.** Lines switch at once after their delay: no ringing, no slow edges, no
   reflections from the backplane.
 - **One CPU model.** Its timing ranges are wide, but it is one reading of the ND-100 bus.
@@ -406,8 +346,7 @@ nothing about hardware. What comes after it is in §7.8.
 ## 7.8 The first tests of the PIO bus engine on hardware
 
 §7.7 is a simulation. This section is the order in which the engine meets hardware: what each
-step needs, what to look at, and what it can and cannot show. **None of it has been done
-(2026-12-02).** Stop at the first thing that is wrong; a later step does not make up for an
+step needs, what to look at, and what it can and cannot show. **None of it has been done.** Stop at the first thing that is wrong; a later step does not make up for an
 earlier one.
 
 ### Where things stand
@@ -415,10 +354,9 @@ earlier one.
 | Thing | State |
 |---|---|
 | Firmware with the engine | builds without warnings with `-DNDM_BUS_PIO=ON`, and with `-DNDM_DMA_VIA_PINS=ON` on top. Never run. |
-| Olimex RP2350-PICO2-BB48R | on the bench (`docs/FACTS-AND-SOURCES.md`, bench section) |
-| Reading the counters | **missing.** `nd_bus_pio_get_stats()` and `nd_busloop_pass_max_us()` exist, but no console command prints them. Step 1 needs one. |
-| Tang Nano 20K rig | 33 wires (nd-120 repo, `Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md` and `wiredef.json`, the same pin pairs as `docs/design/nd120_tang20k_rig.cst` here). nd-120 now has a rig top with the CPU core and a model of LOKI's glue chips (`nd120_rig_card.v`, `make RIG=1`, `gowin_build.ps1 -Rig`); nothing is wired or run on hardware yet. `docs/design/nd120_tang20k_rig.v` here is a skeleton without a CPU. |
-| LOKI rev1 board | not made: the PCB still has to be brought in line with the schematic |
+| Reading the counters | `buspass` on the console prints the passes of the bus loop. **No command prints the driver's counters** (`nd_bus_pio_get_stats()`). |
+| Tang Nano 20K rig | 33 wires (nd-120 repo, `Verilog/fpga/tang-nano-20k/rig/WIRING-AND-BRINGUP-PLAN.md` and `wiredef.json`, the same pin pairs as `docs/design/nd120_tang20k_rig.cst` here). nd-120 has a rig top with the CPU core and a model of LOKI's glue chips (`nd120_rig_card.v`, `make RIG=1`, `gowin_build.ps1 -Rig`); nothing is wired or run on hardware yet. `docs/design/nd120_tang20k_rig.v` here has the latches only, no CPU. |
+| LOKI rev1 board | made, with both modules running in it, no bus attached. The first power-up is [Bring-up rev1](BRINGUP-REV1.md) |
 
 ### Step 1 - the module alone
 
@@ -441,7 +379,7 @@ Set-up:
 |---|---|---|
 | 1 | Reset, and record the output pins until the console prompt | No output pin makes a pulse on the way. At rest: GPIO41-45 high (BAPR, BDRY, BINPUT, BDAP, BREQ released), GPIO32 high (BD drivers off), GPIO26-28 high (input latches off DBUS), GPIO29-31 low, GPIO46 and GPIO47 low (both chains pass), GPIO12-19 not driven. GPIO3 high all the time, before the engine runs (the module's 2.2 kΩ) and after (the engine rests it high): no edge on it at reset or start. GPIO40 (`OE_INT`) high, then low 50 µs after the engine starts. |
 | 2 | In the same recording, the moment the engine starts | One `ndb_dbus` operation, the driver writing "no interrupt" into U16: DBUS is driven for about 5 steps with two LOW pulses of one step each on `LE_INT`; then GPIO26 low for 7 steps, GPIO26-28 all high for 2 steps, GPIO27 low for 7 steps. (Counts read from the listing in `nd_bus_engine.pio`.) |
-| 3 | Read `nd_busloop_pass_max_us()` after a minute | Under 2. It counts whole microseconds, so 1 or 2 is good. The answers no longer depend on it, only on the longest piece of device work (`docs/PIO-BUS-ENGINE.md`, "The interrupts"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
+| 3 | `buspass` after a minute | Around 2 µs. The answers no longer depend on it, only on the longest piece of device work (`docs/PIO-BUS-ENGINE.md`, "The interrupts"). Idle is the best case: the figure has to be read again in step 2 with devices busy. |
 
 More than this cannot be started on a module alone. In a build with a real-pins backend the
 bus loop does not serve the console's `iox` and `ident` (it polls the pins instead of the virtual
@@ -466,20 +404,14 @@ What has to exist first:
 
 1. **The rig itself.** The gateware (nd-120 repo) with the ND-120 and a model of LOKI's glue
    chips, and the wires, checked with the wiring test of the plan named above.
-2. **A model of the board as it is now.** Since 2026-12-02 the skeleton here
-   (`nd120_tang20k_rig.v` and `.cst`) and the wire list in nd-120 (`wiredef.json`, now 33 wires: /OE_INT on ball 80 to GPIO40 was added after this list was written)
-   have the bus inputs inverted (at the module 1 = asserted, as behind the 74LVC14A),
-   `LE_INT` on GPIO3 and a wire for BERROR (ball 85 to GPIO39). Still missing for the engine:
-   the latch clock as `BAPR_IN xor CAPTURE`, with CAPTURE = bit 5 of U16; and wires for
-   `OE_INT` (GPIO40) and the two chain enables (GPIO46, GPIO47), with a card modelled behind
-   LOKI if the chains are to be tested. That is three signals for the one spare ball left
-   (80): to be decided.
+2. **The chains are not on the rig.** The two chain enables (GPIO46, GPIO47) have no wire, because no
+   ball is left on the Tang, so blocking and passing on IDENT and GRANT cannot be tested there.
 3. **The bus at its real speed.** Every time in the programs is a count of 6.67 ns steps. If the
    ND-120 on the Tang runs slower than the real 39.3216 MHz, the search comes later after its
    BAPR. `ndb_ichain` no longer minds that (it changes the chain only at a BAPR edge; simulated
    with the search 0.8 µs and 1.2 µs after BAPR), but the other counts in the programs still assume
    the real speed. The polled backend (`nd_bus_gpio.c`) is the one for a slow-clocked rig.
-4. **Two things the ND-120 Verilog will do** (read from its sources, 2026-12-02; they are in the
+4. **Two things the ND-120 Verilog will do** (read from its sources; they are in the
    FPGA model, whether the real board does the same is not known):
    - In a DMA read the model takes the word off BD one clock (25 ns) after BDRY falls; the real
      board is designed to hold it while BDAP is low. LOKI clocks the word in up to 119 ns after
@@ -500,7 +432,7 @@ Order on the rig, each with the counters read before and after:
 | 5 | A whole transfer (a floppy or disk block) | data identical; no counter of the last row moves |
 | 6 | A DMA transfer while the CPU does IOX to LOKI | both right |
 | 7 | An address nobody answers, so the CPU's bus timer fires in our DMA cycle | `dma_berror` +1, everything released, next word clean |
-| - | In all of them | `stale_cycles`, `cmd_timeouts`, `script_aborts` and `dma_stuck` stay 0, and `nd_busloop_pass_max_us()` stays under 2 |
+| - | In all of them | `stale_cycles`, `cmd_timeouts`, `script_aborts` and `dma_stuck` stay 0, and the longest pass in `buspass` stays about as in step 1 |
 
 ### Step 3 - the LOKI board on the bench, no machine
 
@@ -508,17 +440,17 @@ Order on the rig, each with the counters read before and after:
 
 - Each bus driver into the load of a terminated line (control lines 90 Ω to +5 V and 195 Ω to
   GND, BD 110 Ω and 165 Ω: both ends of the backplane together): low level 0.5 V or less, and
-  the edges. The figures and the reasons are in `docs/BUS-INTERFACE-HW.md (was BUS-DRIVE-REVIEW.md)`.
+  the edges. The figures and the reasons are in `docs/BUS-INTERFACE-HW.md`.
 - The latch clock: U1-U3 take BD on a BAPR edge and on a CAPTURE strobe, and on nothing else.
 - Both chain gates: pass with the enable low, block with it high, and pass while the RP2350 is
-  in reset or has no firmware (U14 runs on the backplane's +5 V, `docs/HARDWARE.md (was CHIP-SELECTION.md)`).
+  in reset or has no firmware (U14 runs on the backplane's +5 V, `docs/HARDWARE.md`).
 - The rest level of `LE_INT` and of every enable while the RP2350 is in reset: no bus driver on.
 - Then steps 1 and 2 of this section again, now through the real chips.
 
 ### Step 4 - a real machine
 
 1. LOKI goes in as the **last card of both chains**, with no card behind it. A grant or a
-   search cut short (open points 3 and 4) then hurts nobody, and a fault in a chain gate cannot
+   search cut short (limits 3 and 4 in `docs/PIO-BUS-ENGINE.md`) then hurts nobody, and a fault in a chain gate cannot
    take another card's interrupt away.
 2. No LOKI device on an address or ident code that a card in the machine already uses: two
    cards answering one IOX fight on BD and BDRY.
@@ -618,25 +550,21 @@ The self-test wipes the card's memory. It:
   PSRAM, and a read of a word with one bad bit;
 - says whether its own code runs from SRAM.
 
-It ends with `TB_RESULT: PASS` or `TB_RESULT: FAIL`. Run on the first rev1 board 2026-12-29 (normal build, code in flash except the bus side): PASS;
+It ends with `TB_RESULT: PASS` or `TB_RESULT: FAIL`. Run on the first rev1 board (normal build, code in flash except the bus side): PASS;
 the times are in [PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md).
 
 **Not done:** a real bus. The PIO backend answers memory cycles in the simulation only (`host_pio_bus`,
-`host_pio_devices`), and the core has no RTL-equivalence gate in nd-120 yet. The core's
+`host_pio_devices`), and the core is not compared with the Verilog card in nd-120. The core's
 host test is NDDeviceCore `test_memcard` (123 checks, the same expected values as the Verilog
 card's testbench).
 
 ## 2. Bus harness
 
-*(Was `docs/firmware/02-bus-harness.md`.)*
-
-*(Contains the former `docs/design/VIRTUAL-BUS-HARNESS.md` (removed; in git history). Status: Phases A–D DONE and
-validated on hardware; Phase E gpio backend is the unvalidated real-pins stage.)*
+The virtual back end runs on the board. The two real-pins back ends have not been run on hardware.
 
 Goal: drive the ND-bus *from the console side* so the whole stack — bus decode →
-device core (NDDeviceCore) → response — runs and is observable **before a single
-physical pin is wired**, and so the same harness later becomes the RTL-equivalence
-driver.
+device core (NDDeviceCore) → response — runs and can be watched **without a
+single physical pin**.
 
 ### 2.1 What is validated
 
@@ -667,7 +595,7 @@ it is on real pins or injected state.
                                                  r = dispatch(t)          <-- NDDeviceCore
                                                  transport->drive(r)
                         +-----------------------------+-----------------------------+
-              virtual backend (built)                             gpio backend (Phase E)
+              virtual backend                                     real-pins back ends   
               sample: injected cycle                              sample: PIO/GPIO pin decode
               drive:  capture -> logger/dash                      drive:  PIO/GPIO
 ```
@@ -706,8 +634,7 @@ typedef struct nd_bus_transport {
 **Decision:** `sample()` presents an ALREADY-DECODED cycle (transaction-level). The
 gpio backend does the pin-decode internally; the virtual backend gets the cycle
 pre-made from the reverse channel. This keeps device dispatch identical for both and
-is what makes console validation practical. A signal-accurate mode can still be
-added under the same seam later.
+is what makes checks from the console practical.
 
 #### The virtual backend (`src/bus/nd_bus_virtual.c`)
 
@@ -715,17 +642,16 @@ added under the same seam later.
   channel fills; returns `BUS_NONE` when empty.
 - `drive()` folds the response into the SAME shared state the logger uses and emits
   the matching `ndm_dbg_emit(...)` events so `/log.txt` + `dash` show the real
-  device output. This SUBSUMED the earlier cosmetic `dbg_bus_sim_exec` simulator:
-  the harness drives the *real* device and then logs what it actually did.
+  device output: the harness drives the *real* device and then logs what it actually did.
 
 #### The real-pins backend (`src/bus/nd_bus_gpio.c`, `NDM_ENABLE_BUSGPIO`)
 
 Samples the physical pins and drives the 74LVC574 latches through the ownership
 arbiter (`nd_bus_arbiter.c`), which gates `/BD_OE_BUS`. Uses the portable decode in
-`nd_bus_slave.c` (a byte-verified port of `NDBus.cpp` / `ND_BUS_SLAVE.v`) and the
+`nd_bus_slave.c` (a port of `NDBus.cpp` / `ND_BUS_SLAVE.v`) and the
 DMA master in `nd_bus_master.c`. **UNVALIDATED against real hardware** — defaults
-off; only the physical input-latch capture timing remains `TODO(hw)`. Host-tested
-over a latch model (see chapter 7).
+off. Host-tested
+over a latch model (§7.4).
 
 #### The PIO backend (`src/bus/nd_bus_engine.pio`, `src/bus/nd_bus_pio.c`, `NDM_BUS_PIO`)
 
@@ -734,7 +660,7 @@ DMA cycle, the answers to IOX and IDENT, the two daisy chains. C (`nd_bus_pio.c`
 only decides and queues, using the same `nd_bus_slave.c` and `nd_bus_ident_gate.c`.
 The backend meant for a real ND-100; the polled one above is too slow for its 8 µs
 bus timer. Simulated on the host (`host_pio_bus`), **not run on hardware**. Design,
-numbers and open points: `docs/PIO-BUS-ENGINE.md`.
+numbers and limits: `docs/PIO-BUS-ENGINE.md`.
 
 ### 2.3 Device dispatch (the real NDDeviceCore API)
 
@@ -747,24 +673,24 @@ device table (`src/bus/nd_devices.c`), each device with its claimed IOX range:
   BUS_IOX_WRITE: d->vt->write(d, addr, wdata)
   BUS_IDENT    : walk devices; first nonzero d->vt->ident(d, level) -> r.ident_code
   BUS_DMA      : hand to the device's nd_bus_hal (dma_start / dma_poll loop) over
-                 the shared bus master; memory is nd_ndmem now, real ND mem later
+                 the shared bus master; memory is nd_ndmem, or ND memory over the pins
   every tick   : r.int_bits |= d->vt->tick(d)  -> drive BINT10-13
 ```
 
 Registration mirrors the C# oracle: each core (line printer, terminal, floppy, SMD,
 …) is constructed with its thumbwheel/ident and IOX range and added to the registry.
 Storage-backed devices get their blocks from `ndm_media` via the `nd_storage` seam
-(chapters 3–4), so an injected DMA read actually pulls from the attached image.
+([Storage](STORAGE-AND-MEDIA.md)), so an injected DMA read actually pulls from the attached image.
 
 The registry also exposes the interrupt-aggregation and IDENT-answering logic that
-`host_dispatch` / `host_bus_integration` prove on the host (chapter 7).
+`host_dispatch` / `host_bus_integration` prove on the host (§7.3).
 
 ### 2.4 Injection from the console
 
 Two fidelities:
 
-- **signal-level** (`set <pin> <0|1>`, `int <lvl>`) — poke individual pins; kept
-  for corner cases and a future signal-accurate virtual mode.
+- **signal-level** (`set <pin> <0|1>`, `int <lvl>`) — poke individual pins, for
+  corner cases.
 - **transaction-level** (the practical path) — inject a whole cycle in one command,
   in the `debug>` sub-shell:
 
@@ -779,8 +705,8 @@ Each builds a `bus_cycle`, pushes it to the virtual backend's queue; the bus loo
 samples it, dispatches to the real device, drives the response, and the logger shows
 the full round-trip. A device's interrupt appears on the next tick and can be
 answered with `ident`. The higher-level device drivers add `floppytest`, `smdtest`,
-`smdwrite`, `stress` (chapter 6) which build the whole register/DMA sequence.
-`disccheck` (chapter 6) reads or writes a whole disc or diskette the same way and gives the CRC-32 to compare with
+`smdwrite`, `stress` which build the whole register/DMA sequence.
+`disccheck` reads or writes a whole disc or diskette the same way and gives the CRC-32 to compare with
 the image on the PC. It runs beside the console, so a `copy` or a network transfer can go on at the same time;
 `buspass` then shows the longest single access to the SD card.
 
@@ -796,22 +722,7 @@ Results on the Olimex board, with the images on the SD card. Every read gave the
 The register accesses come from the board's other processor, not over the bus pins; the longest one took 4 us of the 8 us
 an ND-100 allows. This says nothing about the bus pins.
 
-### 2.5 Bring-up phases
-
-```
-  A  transport seam + virtual backend + device table + dispatch, on core 0.
-     Register ONE device (line printer, TX-only). Inject `iox write`; see it in log.
-  B  IDENT + interrupt round-trip (device raises int -> tick drives BINT -> ident
-     answers). Validate the interrupt path.
-  C  A storage device (floppy) with DMA via nd_bus_hal + ndm_media; inject
-     `dma read`; confirm bytes come from the attached image.
-  D  Move the loop to core 1 (virtual still). Multicore-safe the queues + logger.
-  E  gpio backend (real pins). Physical bring-up; no change above the seam.
-```
-
-Phases A–C need no hardware beyond the board.
-
-#### The thread checker (Linux or WSL)
+### 2.5 The thread checker (Linux or WSL)
 
 `host_two_cores` finds a wrong result only if two accesses meet at the wrong moment. The compiler's thread
 checker reports every use of shared data without the lock, whether it went wrong or not:
@@ -824,91 +735,68 @@ NDM_TWO_CORES_S=20 setarch -R <build folder>/host_two_cores
 
 It must report nothing. Places that look at a flag without the lock on purpose say so in the code
 (`ND_UNLOCKED_LOOK`, `nd_look_flag()`; `__atomic` in the lock itself). With the lock taken out it reported
-over a hundred places (2026-12-29).
+over a hundred places.
 
-#### Phase D: DONE (validated on hardware, 2026-07-19)
-
-> **⚠ SUPERSEDED same day:** the sample→dispatch→drive→tick loop first ran
-> bare-metal on core 1 (`multicore_launch_core1_with_stack`); it was PIVOTED to a
-> FreeRTOS task pinned to core 1 (`busloop_task`, `xTaskCreateAffinitySet`). See
-> chapter 1 for the reasoning. The cross-core plumbing below carried over verbatim.
-
-Cross-core plumbing (still current):
+### 2.6 What goes between the cores
 
 - **All core0↔core1 channels are lock-free SPSC rings (`nd_spsc.h`), NOT pico
   `queue_t`** — mandated by `include/FreeRTOSConfig.h`. `queue_t` takes a hardware
   spinlock + `save_and_disable_interrupts()` per op; on the core-1 hot path that
-  both blows the budget AND deadlocks against core 0's spinlocks. The deadlock was
-  observed live (first build's `queue_t` inject ring delivered zero cycles;
-  `sampled` stuck at 0); `nd_spsc` fixed it instantly. Channels: inject (0→1),
+  both blows the budget AND deadlocks against core 0's spinlocks (seen on the board). Channels: inject (0→1),
   char-out + storage-req (1→0), storage-rsp (0→1), and the `ndm_dbg` event pipe for
   CORE-1 emits (1→0, branched on `get_core_num()`; core-0 emits keep the local
   `queue_t`, now single-core-safe).
 - **Core 1 never calls FreeRTOS, FatFs/SD, printf/newlib, or malloc.** Storage and
   printed characters marshal to core 0 via `nd_core1_bridge`; the core-0 service
-  task does the actual I/O (chapter 3).
+  task does the actual I/O.
 
 Validated: `iox write` injects reach core 1 (`sampled` advances), the LP char bridge
 prints `[LP]`, IDENT/IRQ round-trips log, and `floppytest` DMA pulls real sector data
 across the storage bridge — all with the loop on core 1.
 
-### 2.6 RTL-equivalence tie-in
+### 2.7 The same cycles against the Verilog
 
-The `bus_cycle` stream is exactly the stimulus the RTL gate needs. Feeding the same
+The `bus_cycle` stream is what a comparison with the Verilog needs. Feeding the same
 sequence to (a) this dispatch over the C `nd_device` and (b) the Verilator ND-120,
-then diffing `bus_response`, is the equivalence check. The virtual backend is that
-harness's driver — built once, used for both console validation and the gate. (The
-Verilator side is nd-120 territory; see the device-validation roadmap.)
+then diffing `bus_response`, is the equivalence check. The
+Verilog side is in the nd-120 repository.
 
-### 2.7 Bus scenarios doc — keep it in sync
+### 2.8 The bus scenarios page
 
 `docs/BUS-SCENARIOS.md` documents, per scenario (IOX read/write, IDENT,
 interrupt, DMA read/write), how the bus interface handles each, with mermaid
 sequence + flowchart diagrams, grounded in `nd_bus_slave.c`, `nd_bus_master.c`,
-`nd_bus_arbiter.c`, `nd_bus_gpio.c`, `nd_busloop.c`. **Any change to bus-scenario
-behaviour in those files MUST update BUS-SCENARIOS.md in the same change** — a stale
-diagram is a trap the next reader will believe.
+`nd_bus_arbiter.c`, `nd_bus_gpio.c`, `nd_busloop.c`. A change to that
+behaviour goes together with a change to the page.
 
-## DRIVING-THE-RIG — how an agent runs things WITHOUT asking Ronny
+## Driving the board and the emulators
 
-*(Was `docs/DRIVING-THE-RIG.md`.)*
-
-Ronny's standing complaint: "you dont need me, you can talk to the board." Ask for hands only
-for physical actions (BOOTSEL, cables, power, holding a terminal open). Everything below an
-agent can and should do itself. Recipes here were used successfully in real sessions (dated);
-if one stops working, debug it — don't fall back to asking Ronny to type for you.
-
-### Build + flash from the CLI (no VS Code needed)
+### Build and flash from the command line
 
 ```powershell
-# ARM firmware (throwaway build dir; the user's own build/ is theirs)
-& "$env:USERPROFILE/.pico-sdk/cmake/v3.28.6/bin/cmake.exe" -S . -B build-arm -G Ninja `
+& "$env:USERPROFILE/.pico-sdk/cmake/v3.28.6/bin/cmake.exe" -S . -B build -G Ninja `
     -DCMAKE_MAKE_PROGRAM="$env:USERPROFILE/.pico-sdk/ninja/v1.13.2/ninja.exe"
-& "$env:USERPROFILE/.pico-sdk/ninja/v1.13.2/ninja.exe" -C build-arm     # -> build-arm/ndmodule.uf2
-
-# Flash (ONLY after Ronny has released the board/console)
-picotool load -fx build-arm/ndmodule.uf2
+& "$env:USERPROFILE/.pico-sdk/ninja/v1.13.2/ninja.exe" -C build     # -> build/ndmodule.uf2
+picotool load -fx build/ndmodule.uf2                                # resets the board and loads
 ```
 
-Host tests: see CLAUDE.md (NDDeviceCore ctest + `test/host` ctest, `TB_RESULT: PASS` gated).
+The host tests: §7.2.
 
-### The Olimex console (COM7)
+### The console from a script
 
-The `ndm` console on COM7 is fully scriptable over serial — HIL stress runs (thousands of
-`floppytest` / `mem write` commands), `bench`, `soak`, `crc`, `iolog` were all driven this way
-in the 2026-07/08 sessions. Practical notes:
+The console on USB can be driven over the serial port by a script: thousands of `floppytest` commands,
+`bench`, `soak`, `crc`. To know:
 
-- Only one holder of COM7 at a time — if it doesn't answer, Ronny's terminal has it; ask him to
-  disconnect (he'll say "i disconnected"), never force it.
-- Diagnostic commands are behind `advanced on` (off by default; reset turns it off again).
-- Big transfers: raw media reads run ~0.7 MB/s — a whole-file CRC of the 75 MB SMD image takes
-  ~100 s per pass; size timeouts accordingly.
-- Sustained rapid scripted output can stall USB CDC — pace commands rather than firehosing.
+- One program at a time can hold the port.
+- The diagnostic commands need `advanced on`. A reset turns it off again.
+- Reading an image file runs at about 0.7 MB/s: a CRC of a 75 MB SMD image takes about 100 s.
+- Send one command, wait for the prompt, send the next. A long stream of commands without a pause can
+  stall the USB port.
 
-### Driving nd100x headless (the DISC-TEMA harness, verified 2026-08-02)
+### nd100x without a window
 
 nd100x has a `--pipe` mode (stdin keyboard, unbuffered stdout) that reaches Terminal 1 — the
-TPE console, which the telnet server does NOT expose. Verified recipe (bash):
+TPE console, which the telnet server does not have. DISC-TEMA as an example (bash):
 
 ```bash
 cd <your nd100x checkout>   # https://github.com/RetroCoreLabs/nd100x
@@ -921,8 +809,7 @@ cd <your nd100x checkout>   # https://github.com/RetroCoreLabs/nd100x
   prompts Disc name → Unit (octal) → spare-track warning (YES).
 - For a clean unit-0 run attach ONLY `--smd0` (other units attached give spurious "Unit n
   ready" errors).
-- Dead ends already tried — don't repeat them: plain stdin without `--pipe`, the telnet server
-  (secondary terminals only), and the retrocore MCP `cli_run` for this purpose (hung).
+- Plain stdin without `--pipe` does not work.
 
 ### LOKI's disc controllers in nd100x, under ND's own programs
 
@@ -984,15 +871,3 @@ SINTRAN III K boots and lists its files. SINTRAN III M boots from a
 Winchester disc and SINTRAN III K from a SCSI disc; files of 336 to 735 KB written there, read again after a restart
 and copied once more are equal to the originals, also with `LOKI_DISC_WAIT=5000 LOKI_DISC_PAUSE=263750`. This shows the
 controllers' behaviour, not the board's timing nor the bus pins.
-
-### SINTRAN / RetroCore machines
-
-Use the **retroterm MCP** (`terminal_open` → `terminal_send`/`terminal_waitfor`/
-`terminal_readscreen`) — never hand-roll TCP/telnet. `terminal_connlist` already has the
-machines (D100, D102, 5000 CPU, OPCOM...). Session IDs persist across calls; open once. On a
-fresh SINTRAN connection send ESC first; log in with ONE send: `SYSTEM\r\r`.
-
-### Verilog gates
-
-You do NOT run these — ask Ronny or the Verilog agent (see `CLAUDE.md (was AGENT-BOUNDARIES.md)`).
-Name the exact targets when asking, e.g. `make test-smd test-smd-iox test-smd-p2 test-smd-ecc`.

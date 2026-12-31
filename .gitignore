@@ -29,3 +29,6 @@ hardware/kicad/rev1/vector-rev1/*.csv
 hardware/kicad/rev1/vector-rev1/*.png
 hardware/kicad/rev1/vector-rev1/PROMPT-*.md
 hardware/kicad/rev1/vector-rev1/schematic-views/
+
+# Working rules of a checkout, not part of the project
+/CLAUDE.md

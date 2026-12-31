@@ -230,21 +230,21 @@ Details: [Bus protocol](docs/BUS-PROTOCOL.md) and [Firmware architecture](docs/A
 
 | Document | What it covers |
 |---|---|
-| [Firmware architecture](docs/ARCHITECTURE.md) | design idea, cores and tasks, CMake source sets, the bare-metal-to-FreeRTOS change and why |
+| [Firmware architecture](docs/ARCHITECTURE.md) | design idea, cores and tasks, CMake source sets, crash reports |
 | [Bus protocol](docs/BUS-PROTOCOL.md) | ND-100 bus phases, IOX, IDENT, DMA; links to the C-connector signal reference in NDInsight |
 | [Bus scenarios](docs/BUS-SCENARIOS.md) | what the card does in every kind of bus cycle |
 | [Bus interface hardware](docs/BUS-INTERFACE-HW.md) | glue logic, latches, drive review, DBUS bit order, IDENT and E9 decisions |
 | [PIO bus engine](docs/PIO-BUS-ENGINE.md) | the PIO engine, the ownership arbiter, the gpio back end |
-| [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM, future cards |
+| [Hardware](docs/HARDWARE.md) | board rev1: files to order, chips and why, pin list, connectors, mechanics, BOM |
 | [Cost](docs/COST.md) | what a batch of five rev1 boards costs at JLCPCB: the quote, every fee and every part |
-| [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, SMD/ECC target |
+| [Storage and media](docs/STORAGE-AND-MEDIA.md) | SD card, DMA and cache, media manager, NDFS, what ND's disc test asks of the SMD controller |
 | [Configuration](docs/CONFIGURATION.md) | devices, thumbwheels, memory card, disc images; kept in flash and on the SD card |
 | [Observability](docs/OBSERVABILITY.md) | debug stream, dashboard, log file, timekeeping, LEDs |
 | [Console reference](docs/CONSOLE-REFERENCE.md) | every console command |
 | [Testing](docs/TESTING.md) | host tests, bus harness, hardware tests, driving the board |
 | [First-board bring-up](docs/BRINGUP-REV1.md) | power-up checklist for a new board and the `hwtest` bench tests |
 | [Tang rig](docs/TANG-RIG.md) | the Tang Nano 20K bring-up rig |
-| [Facts and sources](docs/FACTS-AND-SOURCES.md) | checked facts with their proof, the bench, where outside sources live |
+| [Facts and sources](docs/FACTS-AND-SOURCES.md) | checked facts with their proof, where outside sources live |
 | [KiCad projects](hardware/kicad/README.md) | how the KiCad folders are laid out |
 
 Reference material (ND manuals, backplane photos, datasheets) lives in the NDInsight repository —
@@ -257,6 +257,8 @@ see [Facts and sources](docs/FACTS-AND-SOURCES.md).
 | [NDDeviceCore](https://github.com/RetroCoreLabs/NDDeviceCore) | portable device cores (submodule at `lib/NDDeviceCore`) |
 | [norskdata-ndfs](https://github.com/RetroCoreLabs/norskdata-ndfs) | ND filesystem library (submodule at `lib/norskdata-ndfs`) |
 | [nd-120](https://github.com/RetroCoreLabs/nd-120) | ND-120 CPU in Verilog, the Verilator gates that prove the cores, and the Tang rig gateware |
+| [ODIN](https://github.com/RetroCoreLabs/ODIN) | the CPU card: the ND-120 in an FPGA, for slot 1 |
+| [Bifrost](https://github.com/RetroCoreLabs/Bifrost) | a four-slot ND-100 backplane |
 | RetroWire | the wiring helper for the Tang rig's 33 wires |
 
 ## Documentation site
@@ -280,8 +282,8 @@ On Windows the two programs are in `..\loki-site-venv\Scripts\`.
 
 ## Contributing
 
-Issues and pull requests are welcome. Rules for work in this repository are in `CLAUDE.md`
-(device cores stay free of pico-sdk and FreeRTOS; no bus pin or default is changed without saying so).
+Issues and pull requests are welcome. The device cores in `lib/NDDeviceCore` stay free of
+pico-sdk, FreeRTOS and stdio, and a change to a bus pin, a polarity or a default is named in the pull request.
 
 ## Licence
 

@@ -40,11 +40,11 @@ checking), not bare metal.
 |---|---|---|
 | 1 | PIO, bus protocol, the register side of the `nd_device` cores, every DMA word | A FreeRTOS task, PINNED to core 1 at top priority and never-blocking, so it OWNS core 1. Avoids the kernel on the hot path (latency) — a *choice* for the 8 µs deadline, not a hard limit. |
 | 1, interrupts | the PIO bus engine's C state machine (`nd_bus_pio_event`): every answer to the ND-100 | Priority 0, above FreeRTOS: calls nothing of it. Does every register access, IDENT, DMA word and master clear itself, whatever core 0 is doing; waits only for `nd_dev_lock` (below) |
-| 0, task `discs` | the work of the controllers: commands, sectors, characters, HDLC frames (`nd_devices_tick_step()`) | Since 2026-12-29. Woken by a register write, an ended DMA request or an SD answer, and every 1 ms. At most 600 µs of each ms, so the SD card and the console get their turn |
+| 0, task `discs` | the work of the controllers: commands, sectors, characters, HDLC frames (`nd_devices_tick_step()`) | Woken by a register write, an ended DMA request or an SD answer, and every 1 ms. At most 600 µs of each ms, so the SD card and the console get their turn |
 | 0 | FreeRTOS: console/menu, SD, USB CDC, config, media images, LEDs, diagnostics | Everything with slack. |
 | — | lock-free SPSC ring (`src/bus/nd_spsc.h`) between them | **Not** a FreeRTOS queue and **not** a pico `queue_t` — a kernel/spinlock on the 8 µs hot path costs latency. |
 
-**Core 1 and the PIO own the ND bus, core 0 does the work of the controllers** (Ronny, 2026-12-29).
+**Core 1 and the PIO own the ND bus, core 0 does the work of the controllers.**
 They share the controllers' data in SRAM; there are no messages between them for a register access. The
 address picks the controller from a table with one look (`g_dev_at` in `nd_devices.c`), and its register
 function runs at once on core 1.
@@ -75,40 +75,22 @@ Because the bus task is top-priority and pinned, nothing else is scheduled on co
 1, so it is never descheduled and meets 8 µs with margin.
 
 > **Do NOT cite "the 100 ns IDENT window" as a hard deadline** — it is a *soft
-> target*; earlier docs were wrong by ~80×. The only hard core-level limit is the
+> target*. The only hard core-level limit is the
 > 8 µs cycle.
 
-### The pivot (history, kept on purpose)
+### Why a pinned task and not a bare core
 
-> **PIVOTED 2026-07-19: the bus loop used to be bare-metal on core 1
-> (`configNUMBER_OF_CORES 1`, `multicore_launch_core1_with_stack`).** That was an
-> attempt to dodge kernel latency on the 8 µs deadline, but it bought no timing
-> benefit it could cash (PIO owns the truly tight windows) and cost the whole
-> cross-core tax — SPSC bridges, a `queue_t` core-1 deadlock, and an unexplained
-> memory-corruption hang. Moving to a pinned SMP task deleted that tax and closed
-> the hang. The "core 1 is bare-metal / never calls FreeRTOS" text in older
-> commits is history; the pinned task simply *avoids* the kernel on the hot path as
-> a latency choice.
+Core 1 could run without FreeRTOS. It would gain no time: the PIO owns the tight windows, and a task at top
+priority on its own core is never put aside. It would lose the managed stack with its overflow check
+(`configCHECK_FOR_STACK_OVERFLOW=2`). The task avoids the kernel on the hot path all the same, because a
+kernel lock costs time there.
 
-The bare-metal experiment is what proved the tax was real, and two lessons carried
-over verbatim to the SMP design:
+**Do not use a pico `queue_t` between the cores.** It takes a hardware spinlock and disables interrupts on
+every operation, and that made core 1 and core 0 wait for each other for ever on the board. The rings in
+`src/bus/nd_spsc.h` take no lock; their `__dmb()` barriers are needed, a plain volatile ring is not enough
+between the cores of the M33.
 
-- **`queue_t` does NOT work as a core0→core1 transport here.** The first build used
-  a pico `queue_t` for the inject ring; core 1 received ZERO cycles (`sampled`
-  stuck at 0). A `queue_t` (hardware spinlock + `save_and_disable_interrupts()` per
-  op) deadlocked core 1 against core 0's spinlocks. Switching to a lock-free SPSC
-  ring (`src/bus/nd_spsc.h`, `__dmb()` barriers — a plain volatile ring is not
-  enough cross-core on the M33) fixed delivery instantly.
-- **The core-1 hang was NOT stack-depth overflow.** With a 4 KB stack core 1
-  locked up faulting on a trivial vtable call (`floppy_tick` = `return
-  interrupt_bits`) — the signature of a corrupted `.bss`/vtable, i.e. memory
-  corruption, not a hang. A stack canary showed only ~208 bytes ever used, so
-  enlarging the stack merely *relocated* the stack away from a layout-sensitive
-  out-of-bounds writer. A FreeRTOS-managed task stack with
-  `configCHECK_FOR_STACK_OVERFLOW=2` sidesteps this class entirely. (The corruptor
-  is believed dead on SMP — see chapter 3, GAP B.)
-
-### The core-1 SRAM rule (for a future gpio backend)
+### The core-1 SRAM rule
 
 The hot core-1 loop is timing-critical against real ND-bus handshakes, so it must
 not stall on flash-XIP cache misses (a QSPI fetch is hundreds of ns) and must
@@ -144,8 +126,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 ```
 Flash: the VS Code "Run Project" task (picotool `load -fx`) or "Flash" task
 (openocd); or directly `picotool load -fx build/ndmodule.uf2` (force-reboots into
-BOOTSEL, loads, executes). **Never kill a running build/app or reset the board
-without explicit permission** — ask for BOOTSEL / relaunch instead.
+BOOTSEL, loads, executes).
 
 ## 1.4 Compile-time configuration (CMake options, not `#ifdef` ladders)
 
@@ -159,7 +140,7 @@ which selects whole **source sets** — `#ifdef` is reserved for small tweaks on
 | `NDM_ENABLE_DOS` | ON | `dos` shell (requires FAT) |
 | `NDM_ENABLE_DEBUG` | ON | bus debug logger + core1→core0 event queue |
 | `NDM_ENABLE_BUSSIM` | ON | virtual bus harness: inject cycles → real cores, **no pins** |
-| `NDM_ENABLE_BUSGPIO` | OFF | Phase E real-pins backend, polled — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM). For the slow Tang rig |
+| `NDM_ENABLE_BUSGPIO` | OFF | real-pins backend, polled — **UNVALIDATED**, drives physical ND-bus pins (requires BUSSIM). For the slow Tang rig |
 | `NDM_BUS_PIO` | OFF | real-pins backend through the PIO bus engine — **simulated only, UNVALIDATED on hardware** (requires BUSSIM; an alternative to BUSGPIO). See `docs/PIO-BUS-ENGINE.md` |
 | `NDM_ENABLE_NDFS` | ON | embed `norskdata-ndfs`: `ndfs <file>` (requires FAT) |
 | `NDM_DMA_VIA_MASTER` | OFF | device DMA via `nd_bus_master` against a virtual bus controller (requires FAT + BUSSIM) |
@@ -168,9 +149,9 @@ which selects whole **source sets** — `#ifdef` is reserved for small tweaks on
 
 The physical bus stage defaults **off** — a default build drives no bus pin (bus
 contention is rated *Critical*). Bring-up "stages" are compile-time flags, not
-separate executables (see chapter 2).
+separate programs ([Testing](TESTING.md)).
 
-**Why CMake picks source sets instead of `#ifdef`** (moved from the README): two
+**Why CMake picks source sets instead of `#ifdef`**: two
 implementations of one header is **not** duplication — the interface is shared, the
 implementations differ because the *hardware* differs. With both HALs in one file behind
 `#ifdef`, the unbuilt path never compiles, so it rots silently. Source lists are explicit,
@@ -187,17 +168,15 @@ lib ndmodule_core            built once, linked by the firmware
 src/main.c   ->   ONE firmware:  ndmodule  ->  ndmodule.uf2
 ```
 
-**The bring-up stages** (moved from the README). Bus contention is rated *Critical*, so
-nothing drives the bus until capture is proven. The old bring-up programs became stages of
-the one `ndmodule` firmware (Ronny's decision, 2026-07-18). The stage names below are the
-original plan; there is no CMake option called `gpio-walk` or `sniff` — today the stages map
-onto `NDM_ENABLE_BUSSIM` (no pins), `NDM_ENABLE_BUSGPIO` and `NDM_BUS_PIO` (real pins):
+**Bring-up in stages.** Bus contention is rated *Critical*, so nothing drives the bus until capture is
+proven. All stages are the one `ndmodule` firmware, with `NDM_ENABLE_BUSSIM` (no pins),
+`NDM_ENABLE_BUSGPIO` or `NDM_BUS_PIO` (real pins):
 
 | Stage | Proves |
 |---|---|
 | default (bus off) | LED + USB CDC + FreeRTOS boots; prints the RP2350 chip stepping (E9); console, `dos`, `date`, `debug`, `led` |
-| gpio-walk | latch `/OE` `/LE` strobes, on a scope |
-| sniff | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
+| pins one by one | latch `/OE` `/LE` strobes, on a scope |
+| listen only | `IN PINS,12` capture from core 1, **all drivers disabled**, decoded over USB (the `debug` logger is the read-out) |
 | full bus | device cores: IOX + IDENT + interrupt on the real bus |
 
 Both 1- and 2-core builds are supported by the RP2350 SMP port of FreeRTOS; this project
@@ -249,22 +228,10 @@ both the LIVE scratch (this boot) and the previous-boot `LASTBOOT` line; a froze
 core 1 is a **HANG**, not a fault (no scratch code) — the core-1 heartbeat in
 `info` is the tripwire for that.
 
-## 1.8 What the original design study still says
+## 1.8 Bus sequences and drive rules
 
-The firmware notes of the original controller design (`docs/design/CONTROLLER-DESIGN.md`, deleted
-in commit `e11eda8`; read it with `git show e11eda8^:docs/design/CONTROLLER-DESIGN.md`) were
-written before the board and the PIO engine existed. Most of it is now covered by newer documents:
-
-| Topic in the old notes | Now in |
-|---|---|
-| Chips, drivers, pull resistors | [HARDWARE.md](HARDWARE.md) (chips §1–11, GPIO map), [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md) |
-| PIO state machines, tag bits, DMA drain, timing of IOX and DMA cycles | [PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md) |
-| IOX, IDENT and DMA cycle handlers, bus phases, several devices at once | [BUS-SCENARIOS.md](BUS-SCENARIOS.md), [BUS-PROTOCOL.md](BUS-PROTOCOL.md) |
-| IDENT timing and the CPLD question | [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "IDENT: no CPLD" |
-| LED design with a 74HC595 | not built; rev1 has no 74HC595 |
-| Memory emulation | `NDM_ENABLE_MEMCARD`: LOKI's own controllers reach it directly; the ND-100's memory cycles are answered by the PIO engine ([PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md)), simulated only |
-
-What follows is the part that still holds and that code comments point to.
+The steps behind the bus protocol, which comments in the code point to. The cycles themselves are in
+[BUS-SCENARIOS.md](BUS-SCENARIOS.md) and [BUS-PROTOCOL.md](BUS-PROTOCOL.md).
 
 ### Read Sequence
 
@@ -306,11 +273,8 @@ The bit-banged backend (`src/bus/nd_bus_gpio.c`) does exactly these steps; the P
 
 ### Critical Issues Summary
 
-The old design's risk table, with its IDENT row corrected:
-
 | Issue | Severity | Answer |
 |---|---|---|
-| ~~IDENT 100 ns timing~~ | ~~Critical~~ | **Superseded: a soft target, no CPLD** — see [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "IDENT: no CPLD" |
 | Bus contention damage | **Critical** | every driver is off by default (pull resistors), one drive path; a default build drives no bus pin (§1.4) |
 | Bus phase races | High | one owner of the bus at a time (the arbiter in `src/bus/nd_bus_arbiter.h`) |
 | Several devices on one card | High | one bus-loop task, one drive path |

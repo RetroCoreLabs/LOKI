@@ -327,14 +327,14 @@ reads `/loki.cfg` into SAVED; `config save` then keeps it.
 the sector above it when one is changed. Writing
 flash stops the QSPI bus that the flash and the PSRAM share; for the erase
 time LOKI answers nothing on the ND bus. The erase time on this board has NOT
-been measured; the whole `config save` command took about 0.1 s on the rev1 board (2026-12-29). Both
+been measured; the whole `config save` command took about 0.1 s on the rev1 board. Both
 run the write with the other core held off (`flash_safe_execute`), and `config save` reads the record back.
 
 **Not while the ND-100 uses LOKI's memory.** With a `memory` line in the running configuration, both
 first watch that memory for one second. If anything reads or writes it, nothing is written: `config save` says
 so, and `config save force` saves anyway. The board has no wire that says the ND-100 is running, so a
 program that leaves LOKI's memory alone for that second is not noticed. Tried on the rev1 board with
-disc transfers going into that memory (2026-12-29), not yet with an ND-100.
+disc transfers going into that memory, not with an ND-100.
 
 Code: `src/config/ndm_config.{c,h}` (text form, checks; host-tested by
 `host_config`), `src/config/ndm_config_cmd.c` (boot order and the `config`

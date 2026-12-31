@@ -1,10 +1,9 @@
-# LOKI companion link — RP2350 ↔ ESP32-S3 over SPI (DRAFT v1)
+# LOKI companion link — RP2350 ↔ ESP32-S3 over SPI
 
-Status 2026-12-16: **draft**. The RP2350 side exists as a stub (`src/link/`, build option
-`NDM_ENABLE_LINK`, default OFF): SPI0 master with DMA, REQ/RDY handshake, and a host-tested
-frame/retransmission core. **First run on a rev1 board 2026-12-28**: link up at 9.375 MHz, 0 bad frames in
-48 exchanges, reset through `ESP_RESET_n` works (console `link`, `link reset`). Wi-Fi, terminal and HDLC
-traffic have not been run on hardware.
+**Status:** runs on the rev1 board: the link itself (9.375 MHz, no damaged frames), the ESP32's Wi-Fi set from
+LOKI's console, FTP to the SD card, updates of both programs, and the telnet login. HDLC traffic is
+host-tested only. The code is `src/link/`, build option `NDM_ENABLE_LINK` (off by default, on in the released
+program).
 
 ## 1. What the link is for
 
@@ -14,9 +13,9 @@ USB console); the ESP never sees the bus and the RP2350 never sees TCP.
 
 | ESP32 job | Network side | Over the link to the RP2350 |
 |---|---|---|
-| **Terminal server** | telnet (port 23), later SSH: login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
+| **Terminal server** | telnet (port 23): login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
 | **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
-| **FTP (a later step)** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
+| **FTP** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
 | **Clock, status** | NTP; push events to connected clients | `CLOCK_SET`, `BUS_MASTER_CLEAR` |
 
 **The ESP is a raw transport only.** It runs no XMSG node, no LAPB and no COSMOS: HDLC frames pass
@@ -121,8 +120,7 @@ a window of two keeps the link busy.
   frame, number our own frames from 1 again, tell the application (it starts again with `HELLO`).
   After both chips boot, the first exchange only swaps sessions; the `HELLO`s go in the second.
 - **The same session number twice.** A chip that restarts can draw the number it had before; the peer
-  would then not see the restart, and both ends would repeat for ever (seen on the rev1 board,
-  2026-12-28). So: if the first valid frame a chip receives after its start already carries its own
+  would then not see the restart, and both ends would repeat for ever (seen on the rev1 board). So: if the first valid frame a chip receives after its start already carries its own
   number in `ACK_SESSION`, it takes the next number.
 
 Host test (`test/host/test_link_proto.c`): clean link, a link with about 1 frame in 7 corrupted in
@@ -236,8 +234,7 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
   `CHAR_CLOSE` reason 1). Output is picked up when the link task runs (at least every 20 ms).
 - Tests: `test/host/test_link_char.c` (messages, credit, 3 ports end to end over corrupted
   frames) and `test/host/test_term_backend.c` (held output, other lines not blocked, master
-  clear, console takeover). The printer and paper tape are not in the port table yet. Nothing
-  has run on hardware; there is no ESP firmware yet.
+  clear, console takeover). The printer and paper tape are not in the port table.
 
 ### 6.4 HDLC (§8)
 
@@ -317,7 +314,7 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
   `/loki-esp.bin`). Only an ESP that already runs a LOKI program can be updated this way.
 - To pack it: run `esp32/loki-esp/build.ps1`, copy `loki-esp.ino.bin` to `build/loki-esp.bin`, configure
   with `-DNDM_ENABLE_LINK=ON -DNDM_ESP_IMAGE=build/loki-esp.bin`.
-- Run on the first rev1 board, 2026-12-28: 923,664 bytes in 7.5 s and 11.5 s; a program with one
+- Run on the first rev1 board: 923,664 bytes in 7.5 s and 11.5 s; a program with one
   changed bit was refused; the RP2350 taken away at 50 % left the old program running; taken away right
   after the update, the ESP went back to its old program by itself. NOT RUN: `link update sd` with a card.
 
@@ -348,7 +345,7 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
   ESP keeps it in its NVS, not encrypted.
 - Console: `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget`;
   `ping <address or name>` (4 pings, one a second, each waits 1 s for its answer).
-- Run on the first rev1 board, 2026-12-28: scan, a refused join (code 15, nothing stored), a join, and after
+- Run on the first rev1 board: scan, a refused join (code 15, nothing stored), a join, and after
   a restart of the ESP the network was up again by itself in 3.6 s; telnet answered on port 23 both times.
   `ping`: an address, a name, an unknown name, an address nobody has, ESC, ten in a row, and with the
   network still down after a restart: each gave the right answer.
@@ -413,7 +410,7 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 
 ## 7. Terminal server
 
-- The ESP listens for telnet on port 23 (later also SSH). After login (users and PBKDF2 passwords,
+- The ESP listens for telnet on port 23. After login (users and PBKDF2 passwords,
   libxmsg's login code) it shows a small menu:
   - `TERMINALS`: the list from `CHAR_LIST`, e.g. `  1) TERM 1  terminal  IOX 000300  free`;
   - `CONNECT <n>`, or just `<n>`: `CHAR_OPEN`; on success raw bytes flow until **Ctrl-]** (back
@@ -487,14 +484,13 @@ password and the files travel unencrypted**; use it on a network you trust.
 - Dates: LOKI's card code has no clock, so files LOKI writes are dated 1 June 2025.
 - Code: `src/net/ndm_ftp.c` (host test `host_ftp`: login, commands, transfers with damaged frames,
   restarts, stalled and vanished programs), `esp32/loki-esp/ftp.cpp` (the sockets).
-- Run on the first rev1 board, 2026-12-28, with `curl`: files of 0 bytes, 1 byte and 3 MB came back the
+- Run on the first rev1 board, with `curl`: files of 0 bytes, 1 byte and 3 MB came back the
   same; about 200 KB/s up and 190 KB/s down; ten ways to harm an attached image were refused; 200 floppy
   reads through the emulated controller during copies were all right. The bus loop's longest pass
   was the same with and without copying (2.8 µs; no real bus pins in that build).
 
-Not built: **encrypted transfer.** SFTP runs on the SSH server whose size is measured in §11, which also
-gives an encrypted terminal; to check first: whether LibSSH-ESP32 has the server side of SFTP, and the
-RAM one session needs. FTPS needs TLS and a certificate of our own, which clients will warn about.
+Not built: **encrypted transfer.** SFTP would need an SSH server on the ESP (its size: §11). FTPS needs TLS and a certificate
+of our own, which clients will warn about.
 
 ## 10. Start-up and reset
 
@@ -509,9 +505,9 @@ RAM one session needs. FTPS needs TLS and a certificate of our own, which client
 
 ## 11. ESP32 firmware
 
-- Home: **inside the LOKI repository** (decided). libxmsg is a submodule at `lib/libxmsg`; the ESP
+- Home: **inside the LOKI repository**; libxmsg is a submodule at `lib/libxmsg`; the ESP
   uses only libhdlc's RFC 1662 coder and libxmsg's user store and login dialogue from it, no XMSG.
-- Portable parts written and tested on the PC (plain C11, no ESP-IDF):
+- Portable parts, tested on the PC (plain C11, no ESP-IDF):
 
   | File | What it does | Host test |
   |---|---|---|
@@ -531,69 +527,26 @@ RAM one session needs. FTPS needs TLS and a certificate of our own, which client
   - `net.cpp`: telnet port 23 into the terminal server; per HDLC channel a listener (one peer at
     a time) or a dial-out (300 ms connect timeout, retried every 10 s).
   - `users.cpp`: users in NVS, admin/admin on a new board (must be changed at first login),
-    PBKDF2 2000 rounds through mbedTLS, as XMSGGW.
+    PBKDF2 2000 rounds through mbedTLS.
   - `console.cpp`: USB serial setup: `STATUS`, `WIFI` (names with spaces in double quotes), `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
     | DIAL <host> <port> | ESCAPE ALL|NONE`, `USERS`, `USER ADD|DEL|PASSWORD`, `RESTART`.
-  - Size of the first build: program 918 343 bytes (46 % of the app slot), static RAM
-    157 748 bytes (48 %). The four HDLC routes take 74 272 bytes of that whether a channel is on or
+  - The four HDLC routes take 74 272 bytes of static RAM whether a channel is on or
     not (frame queues of 4 × 2048 bytes each way); the terminal server 16 744 bytes.
-  - **Nothing of it has run on a board yet.** NOT VERIFIED: the SPI slave timing against the
-    RP2350, Wi-Fi, the socket write behaviour when a client stalls, the login time on the S3.
-  - Not done yet: `HDLC_CONFIG` from LOKI's console (routes are set on the ESP's console only), SSH,
+  - Not built: `HDLC_CONFIG` from LOKI's console (routes are set on the ESP's console only), SSH,
     the one-TCP-port-per-line option.
-- **S3 board settings used for the size builds below** (XMSGGW was built only as a size reference;
-  the LOKI firmware does not use its code) (Arduino ESP32 core 3.3.12, board "LOLIN S3 Mini"):
-
-  | Setting | Value | fqbn option | Why |
-  |---|---|---|---|
-  | USB Mode | **USB-OTG (TinyUSB)** | `USBMode=default` | the S3 mini defaults to "Hardware CDC and JTAG" (`HWCDC`); XMSGGW's USB console uses TinyUSB's `USBCDC` (`onEvent`, line coding/state callbacks), as on the S2 mini, and does not build against `HWCDC` |
-  | USB CDC On Boot | **Enabled** | `CDCOnBoot=cdc` | default is Disabled, which makes `Serial` a UART; the S2 mini has it enabled |
-  | Partition Scheme | **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)** | `PartitionScheme=min_spiffs` | room for XMSGGW + SSH with OTA kept (below) |
-
-  `arduino-cli compile --fqbn esp32:esp32:lolin_s3_mini:PartitionScheme=min_spiffs,CDCOnBoot=cdc,USBMode=default .`
 - `spi_slave_initialize(SPI2_HOST, …)`: MOSI IO11, MISO IO13, SCLK IO12, CS IO10, mode 0,
   `queue_size = 2`, `SPI_DMA_CH_AUTO`, two 512-byte `MALLOC_CAP_DMA`, word-aligned buffers.
   `post_setup_cb` sets IO8 (RDY) high, `post_trans_cb` sets it low, both in IRAM. IO7 (REQ): rising
   edge interrupt wakes the link task. The frame/delivery core `src/link/ndm_link_proto.c` is plain
   C11 and builds unchanged in the ESP project.
-- **Room: measured 2026-12-16** by test builds for the LOLIN S3 Mini (core 3.3.12, settings above,
-  app slot 1 966 080 bytes). The SSH server is LibSSH-ESP32 5.10.0 (libssh on the core's mbedTLS),
-  built with a complete server path: Ed25519 host key, key exchange, password login, shell channel.
+- **Room for an SSH server.** A test build with LibSSH-ESP32 5.10.0 (Ed25519 host key, key exchange, password
+  login, one shell) added about 320 KB of program and 1.4 KB of static RAM; an app slot is 1 966 080 bytes.
+  libssh is LGPL-2.1.
 
-  | Build | Flash | Static RAM |
-  |---|---|---|
-  | Wi-Fi + TCP server (small baseline) | 860 310 B (43.8 %) | 45 820 B |
-  | Same + SSH server | 1 180 174 B (60.0 %) | 47 260 B |
-  | XMSGGW as it is (Wi-Fi, telnet, FTP, libxmsg, COSMOS) | 1 119 027 B (56.9 %) | 87 140 B |
-  | **XMSGGW + SSH server, one image** | **1 430 955 B (72.8 %)** | **88 564 B (27 %)** |
+## 12. Limits, and what is not measured
 
-  - SSH costs ≈ 312 KB of flash inside XMSGGW (320 KB alone; ≈ 8 KB is shared) and ≈ 1.4 KB of
-    static RAM.
-  - The LOKI firmware carries none of XMSGGW's XMSG, COSMOS or FTP code, so it will be well below
-    the XMSGGW + SSH figure; its own size is measured once the sketch exists. "Huge APP" (3 MB, no OTA) remains as a
-    fallback.
-  - Not measured yet (needs the module on the bench): RAM per SSH session at run time, key-exchange
-    time, throughput. 2 MB PSRAM as on the S2 mini, more internal RAM (512 KB against 320 KB) and
-    two cores; allow fewer SSH sessions at once than telnet's 8, by measurement.
-  - Licence: libssh is LGPL-2.1. Linking it statically is fine as long as users can rebuild with a
-    changed libssh, which full public source allows; say so in the ESP firmware's README.
-  - The test sketches and build outputs are working files, not in the repository.
-
-## 12. Phases
-
-1. Link up on the board: ESP slave, `HELLO`/`PING`/`CLOCK_SET`, measure the SPI clock.
-2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
-3. HDLC TCP route (server and client), `HDLC_*`.
-4. `FILE_*` and FTP to the SD card, with the in-use rule (§9): done.
-5. Updates from GitHub releases, only when asked (§6.9): done.
-6. SSH in front of the same console, and SFTP on it (size checked on the S3, §11; run-time RAM still to measure).
-
-## 13. Open points
-
-- Highest reliable SPI clock on the real board.
-- The RetroCore ND-100 emulator's TCP framing: confirm it is exactly HDLCGW's (flags, escape, FCS).
-- Whether the ESP should only connect out when the ND side has enabled the emulated controller.
-- CRC in hardware (RP2350 DMA sniffer, `esp_rom_crc32_le`) once both ends work in software.
-- Whether the RP2350 should reset a silent ESP automatically, and after how long.
-- During `link update` the RP2350 counted 9 handshake timeouts (no frame lost or damaged). Cause not
-  established; the ESP writing its flash at that moment is only a guess.
+- The highest SPI clock that works on the board.
+- HDLC over TCP against a real peer.
+- An ESP that has stopped answering is not reset by the RP2350: `link reset` on the console does it.
+- During `link update` the RP2350 counted 9 handshake timeouts; no frame was lost or damaged. The cause is
+  not known.

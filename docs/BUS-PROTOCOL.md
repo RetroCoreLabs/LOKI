@@ -1,12 +1,10 @@
 # The ND-100 bus protocol — phases, IOX, IDENT, DMA
 
-**Status: reference, verified against RTL (2026-07-23).** This document describes the
+Checked against the nd-120 Verilog. This document describes the
 NORD-100 (ND-100/110/120) I/O bus exactly as the emulation implements and proves it: the
 IOX/IDENT slave handshake, the DMA bus-master request/grant/transfer sequence, and every
 signal — each claim cited to a real source. Where a fact is a build-time parameter or an
 open question in the source, it is marked as such. **Nothing here is assumed.**
-
-This doc: `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)`
 
 ## Sources (all primary)
 
@@ -106,15 +104,14 @@ non-CPU agent, and its meaning depends on the cycle:
   on the bus — wait for me"*, then waits for BINACK [SLAVE:33 "we have input data for the CPU";
   NDBus:138,215 "Tell cpu this address is READ ... then wait for the BINACK"; MANUAL:445].
   **Not in an IDENT cycle** — see §5.2. (The emulator sources cited here use BINPUT/BINACK for
-  IDENT as well; ND's figures and the 3207 do not, and since 2026-12-01 neither does
+  IDENT as well; ND's figures and the 3207 do not, and neither does
   `nd_bus_slave.c`.)
 - **DMA (master role):** the DMA master drives BINPUT in the **address phase** to tell memory
   the transfer direction — **low = memory write, high = memory read** [MASTER:87,206]. It
   carries no meaning once BAPR goes inactive [MASTER:42-44, confirmed against Figure V.4.2].
 
-> **Firmware gotcha:** `nd_bus_gpio.c` currently reads `/BINPUT` as an input to classify CPU
-> read-vs-write. That is wrong for the slave role: IOX direction comes from the **address LSB**
-> (§4), not BINPUT.
+> Do not read `/BINPUT` to tell a CPU read from a write: IOX direction comes from the **address LSB**
+> (§4).
 
 ---
 
@@ -211,9 +208,9 @@ BIOXE [NDBus:94, SLAVE:155]:
 
 > **Where this differs from the emulator sources.** `NDBus.cpp:135-142,229-235` and
 > `ND_BUS_SLAVE.v:160-166` assert BINPUT in step 3 and only drive BDRY (with BDAP) on BINACK
-> falling, as for an IOX read. `nd_bus_slave.c` did the same until 2026-12-01. A real ND-100 CPU
+> falling, as for an IOX read. A real ND-100 CPU
 > takes the code at BDRY ("AT THE RECEPTION OF BDRY": BD → DBR → A); whether it would answer
-> BINACK to a BINPUT in an IDENT cycle is not known, so the slave no longer depends on it.
+> BINACK to a BINPUT in an IDENT cycle is not known, so `nd_bus_slave.c` does not depend on it.
 
 ### 5.3 Daisy chain and side effects
 
@@ -318,7 +315,7 @@ DMA (master):  BREQ↓  →  wait BMEM↓ (freezes requests) + INGRANT
                BDRY↓ release strobes → BDRY↑ release bus, dma_ack (one word)
 ```
 
-### 6.6 Build-time parameters and one open question (not assumptions — from the RTL)
+### 6.6 Build-time parameters of the Verilog master, and one open question
 
 `ND_DMA_MASTER.v` exposes these, with the correct default marked in the source:
 

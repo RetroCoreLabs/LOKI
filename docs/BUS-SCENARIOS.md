@@ -1,13 +1,12 @@
 # ND-100 Bus Scenarios — how the RP2350 card handles each cycle
 
-This document explains, **from the Pi Pico's (RP2350) point of view**, how the NDModulE
+This document explains, **from the Pi Pico's (RP2350) point of view**, how LOKI's
 bus interface handles every kind of ND-100 bus cycle. Each scenario carries a
 `sequenceDiagram` (the signal/message exchange) and a `flowchart TD` (the decision /
 edge-handling flow).
 
 Everything here is grounded in the actual firmware source. Where a claim is inference
-rather than something the code states, it is tagged **[ASSUMPTION]**. When code and a
-design doc disagree, the **code wins** and the discrepancy is noted.
+rather than something the code states, it is tagged **[ASSUMPTION]**.
 
 Primary sources (read for this doc):
 
@@ -18,7 +17,7 @@ Primary sources (read for this doc):
 - `src/bus/nd_bus_master_hal.c` — virtual BCU+memory co-sim that drives `nd_bus_master`.
 - `src/bus/nd_busloop.c` — the core-1 loop that ties it together.
 - `src/hal/rp2350-card/nd_bus_pins.h` — the GPIO pin map + latch/driver front-end.
-- `docs/BUS-PROTOCOL.md (was ND-100-BUS-PROTOCOL.md)` — the wire-protocol reference the C ports cite.
+- `docs/BUS-PROTOCOL.md` — the wire-protocol reference the C ports cite.
 
 **Who calls the handshake.** The polled backend (`nd_bus_gpio.c`) calls it from the bus loop. The PIO
 engine (`nd_bus_pio.c`) calls it from interrupts, one step each. A register access, an IDENT, the next
@@ -112,7 +111,7 @@ Front-end hardware (from `nd_bus_pins.h` + `nd_bus_gpio.c`):
 - **Output latches + driver**: 3× 74LVC574 loaded via `LE_OUT_0..2`, then the 74LVT16245 drivers (U4, U5) are
   enabled by **`/BD_OE_BUS`** (`bd_drive24()`; LOW = we drive the bus).
 - **Trigger sniffs**: GPIO20-23 = BAPR/BIOXE/BDAP/BDRY, contiguous with DBUS (GPIO12-19)
-  so a future `IN PINS, 12` reads data+triggers atomically (`nd_bus_pins.h` banner invariant).
+  so one PIO `IN PINS, 12` reads data+triggers atomically (`nd_bus_pins.h` banner invariant).
 
 ---
 
@@ -161,22 +160,17 @@ flowchart TD
     ARB -->|"bd_oe_enable gated to ONE owner"| OUTLAT
 ```
 
-**Integration reality (code-grounded, flag it):**
+**What runs in which build:**
 
-- In the default build the loop runs the **virtual** transport (`NDM_ENABLE_BUSSIM`):
-  `nd_busloop.c` calls `t->sample()` → `nd_devices_dispatch()` → `t->drive()` with **no
-  pins**. The real-pins slave backend (`nd_bus_gpio_poll()`) is compiled only under
-  `NDM_ENABLE_BUSGPIO` (default OFF, **UNVALIDATED**).
-- The DMA master is reached through the **`nd_bus_hal` seam**. `nd_bus_master_hal.c` is the
-  *virtual* master transport: it co-simulates `nd_bus_master` against a fake BCU + the
-  `nd_ndmem` window, selected by `NDM_DMA_VIA_MASTER`. There is **no real-pins DMA master
-  backend yet** (the header calls it "a later backend behind the same seam").
-- **[DISCREPANCY]** `nd_bus_arbiter` is currently only referenced by its own unit tests
-  (`test/host/test_bus_arbiter*.c`) — grep of the tree shows **no production caller** in
-  `nd_busloop.c`, `nd_bus_gpio.c`, or `nd_bus_master_hal.c`. It is a proven golden model of
-  the interlock, but the bit-banged gpio backend drives BD directly without consulting it.
-  The arbiter section below therefore describes the **designed** interlock (also the PIO
-  plan in `PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)`), not a currently-wired runtime path.
+- The default build runs the **virtual** transport (`NDM_ENABLE_BUSSIM`): `nd_busloop.c` calls
+  `t->sample()` → `nd_devices_dispatch()` → `t->drive()` with **no pins**.
+- Two back ends drive real pins, one at a time, both off by default and not run on hardware: the polled one
+  (`nd_bus_gpio_poll()`, `NDM_ENABLE_BUSGPIO`) and the PIO engine (`NDM_BUS_PIO`).
+- The DMA master is reached through the **`nd_bus_hal` seam**: against a model of the bus control unit and
+  memory (`nd_bus_master_hal.c`, `NDM_DMA_VIA_MASTER`), or on the pins with `NDM_DMA_VIA_PINS`
+  (`nd_bus_gpio_dma_hal()` in the polled back end, the DMA programs in the PIO engine).
+- `nd_bus_arbiter` is the interlock of the polled back end, called in every `nd_bus_gpio_poll()`. The PIO
+  engine has its own ([PIO bus engine](PIO-BUS-ENGINE.md), "Who may use DBUS when").
 
 ---
 
@@ -236,8 +230,8 @@ flowchart TD
 never asserted and BD stays released (`0xFFFFFF`) → CPU reads 0. Confirmed by the test
 `bus_master_sim.h: bms_iox_read(expect_claimed=false)` which asserts BINPUT/BDRY never fire.
 
-**When a cycle is ours, and when it ends (changed 2026-12-01).** The diagrams above show a
-claimed address. At `bapr_fall` the slave now sets:
+**When a cycle is ours, and when it ends.** The diagrams above show a
+claimed address. At `bapr_fall` the slave sets:
 
 - `bus_claimed` = a device claims the address **and BMEM is high**. BMEM low at BAPR is a
   memory cycle (CPU or a DMA master, our own included); its address is never an IOX address,
@@ -247,10 +241,8 @@ claimed address. At `bapr_fall` the slave now sets:
 `phase` returns to IDLE when BIOXE goes high, when an IDENT search ends, or at the next BAPR
 that is not for us. An IDENT search that is not ours never reaches the slave on the real pins
 (the chain gate hides it); `nd_bus_gpio.c` reports it with `nd_bus_slave_cycle_not_ours()`, which
-matters when the level code is also an IOX address we claim. Before, `phase` was set on every
-BAPR and cleared only by BIOXE going high,
-so after any memory cycle or IDENT it stayed set; the arbiter (§9) reads `phase != IDLE` as
-`slave_active` and would never have handed the bus to the DMA master.
+matters when the level code is also an IOX address we claim. The arbiter (§9) reads `phase != IDLE` as
+`slave_active` and keeps the bus from the DMA master for as long.
 
 ---
 
@@ -260,7 +252,7 @@ Address LSB=1 → write. The write data is on BD at BIOXE; the controller **take
 we assert BDRY (accepted) at once — no BINACK is involved (that is the read/ident path).
 The write is done in the register before the answer, so a read right after it sees it. If the word starts
 a command, the controller only **notes** the command, and the disc task on core 0 carries it out
-(`nd_devices.c`, "BUS SIDE AND DISC SIDE"; changed 2026-12-29). Source:
+(`nd_devices.c`, "BUS SIDE AND DISC SIDE"). Source:
 `nd_bus_slave.c` `bapr_fall` (:55, phase=WRITE), `bioxe_fall` WRITE branch (:118-122),
 `bioxe_rise` (:150).
 
@@ -299,11 +291,9 @@ flowchart TD
     REL --> PUB["latch prev, publish"]
 ```
 
-> **[ASSUMPTION / open hardware item]** On the real pins, whether the input latches re-capture
-> BD at the BIOXE data phase (needed to get the *write data*, distinct from the address struck
-> at BAPR) is explicitly flagged as an unresolved hardware-design question in
-> `nd_bus_gpio.c:213-219` (`TODO(hw)`) — the handshake *logic* is correct regardless, but the
-> moment `bd_read24()` reflects address-vs-data must be validated on the Tang-20K rig.
+> **On the real pins** the input latches take the *address* when BAPR falls. The write data comes later on the
+> same wires, so the firmware clocks the latches once more in the data phase with `CAP_STROBE`, after it has
+> read the address out: `BUS-INTERFACE-HW.md`, "Capturing the data word". Host-tested, not run on hardware.
 
 ---
 
@@ -311,16 +301,16 @@ flowchart TD
 
 After we raise an interrupt, the CPU polls IDENT down the daisy chain. The **level is encoded
 in the address** captured at BAPR (004/011/022/043 → 10/11/12/13), decoded by a **table, never
-a mask** (`nd_bus_slave.c`; the banner calls the `& 0x3F` approach a former bug). If a
+a mask** (`nd_bus_slave.c`). If a
 device answers with a nonzero ident code we put it on BD and assert BDRY at once, and release
 both when the search ends. Source: the `outident_fall` and `outident_rise` handlers.
 
-> **No BINPUT and no BINACK in an IDENT cycle (changed 2026-12-01).** Neither is in ND's IDENT
-> figures (ND-06.016.01 Fig. IV.2.3, IV.2.5) and ND's own 3207 controller uses neither. The
-> slave used to assert BINPUT and wait for BINACK before BDRY, as `NDBus.cpp` and
-> `ND_BUS_SLAVE.v` do; on a CPU that sends no BINACK in an IDENT it would never have answered.
+> **No BINPUT and no BINACK in an IDENT cycle.** Neither is in ND's IDENT
+> figures (ND-06.016.01 Fig. IV.2.3, IV.2.5) and ND's own 3207 controller uses neither. `NDBus.cpp`
+> and `ND_BUS_SLAVE.v` in nd-120 do assert BINPUT and wait for BINACK; a CPU that sends no BINACK in an
+> IDENT would never get an answer that way.
 > On the real pins the search only reaches the slave if it is ours: see the IDENT chain gate,
-> `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "IDENT cycle".
+> `BUS-INTERFACE-HW.md` "IDENT cycle".
 
 > **TWO distinct octal codes ride one IDENT cycle — do not conflate them.**
 >
@@ -393,10 +383,10 @@ IOX read path), so a level code that is also a claimed IOX address cannot start 
 The scripted sequence in `bus_master_sim.h: bms_ident()` shows the exact edge order.
 
 > **[open hardware item]** On real pins, answering an IDENT means blocking the IDENT daisy
-> chain (`OE_DAISY_IDENT`) so the search does not also go on to the next slot. Since 2026-12-01
+> chain (`OE_DAISY_IDENT`) so the search does not also go on to the next slot.
 > `nd_bus_gpio.c` does this through `nd_bus_ident_gate` (block before the interrupt line is
 > asserted, freeze at BAPR, pass on what is not ours). The timing is still that of the polled
-> bit-bang backend and has not been run on hardware: `BUS-INTERFACE-HW.md (was BUS-GLUE-LOGIC.md)` "IDENT cycle".
+> bit-bang backend and has not been run on hardware: `BUS-INTERFACE-HW.md` "IDENT cycle".
 
 ---
 
@@ -407,13 +397,12 @@ Interrupts are **orthogonal** to bus ownership: BINT10-13 are their own open-dra
 int_pending` passthrough). The core-1 loop watches the aggregate interrupt bits each iteration
 and reports changes; the level→bus drive is `nd_bus_gpio_set_int()`.
 
-**The four levels are NOT dedicated GPIO** (changed 2026-07-28, commit 1894caa): the backend
+**The four levels are NOT dedicated GPIO**: the backend
 keeps a 4-bit mask (bit n = level 10+n), writes it onto the shared **DBUS**, and pulses
-**LE_INT** (GPIO3 on LOKI rev1; GPIO39 until 2026-12-01) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
+**LE_INT** (GPIO3 on LOKI rev1) to capture it into a 4th **74LVC574** latch, whose outputs drive BINT10..13
 through the open-drain buffers. Each flush drives DBUS then returns it to input so it cannot
 fight a later read / BD-drive. This matches the latched-interrupt design in
-`docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)` §2a and the Tang rig (and frees GPIO40/2/3, formerly the
-dedicated BINT pins).
+`docs/PIO-BUS-ENGINE.md` §2a and the Tang rig.
 
 Source: `nd_busloop.c:222-235` (`nd_devices_int_bits()`, change detection; the level→sum/level
 map is now `nd_intmap_sum`/`nd_intmap_lowest_level`), `nd_bus_gpio.c:107-140`
@@ -473,12 +462,12 @@ with BDRY. Source: `nd_bus_master.c` states
 IDLE(:94)→REQ(:106)→ADDR(:123)→DATA(:144, read branch :149-159)→END(:168).
 
 > **Memory-side capture constraint (awareness, not a change to this firmware).** The doc treats
-> the BCU + ND memory as a black box, but any future *memory-side* model must respect one hard
+> the BCU + ND memory as a black box, but a *memory-side* model must respect one hard
 > rule: ND memory latches the bus address on a **single sysclk-sampled rising edge of BCGNT50,
 > once per grant** — **not** on a level (`MEM_ADDR_44.v:90-113`, AM29C821 `USE_SYSCLK`; the same
-> holds for `MEM_DATA_46.v`). A transparent / level-sensitive latch was a real RTL bug: because
-> BCGNT50 stays high across the address→data transition on BD, a level latch captured the DATA
-> word into the address register (fixed 8-JUL-2026). Our `nd_bus_master_hal.c` model already
+> holds for `MEM_DATA_46.v`). A transparent / level-sensitive latch does not work: because
+> BCGNT50 stays high across the address→data transition on BD, a level latch takes the DATA
+> word into the address register. Our `nd_bus_master_hal.c` model already
 > samples on an edge; this note is a constraint for anyone extending it.
 
 ```mermaid
@@ -790,17 +779,9 @@ cannot be answered (we hold the bus). Rather than driving into a collision, that
 both `!master_active` *and* `!master_want_bus`) so a slave cycle cannot slip in mid-transfer
 between granted words.
 
-In the **PIO realisation** (`docs/PIO-BUS-ENGINE.md (was PIO-BUS-ARBITER.md)`) this becomes a hardware
+In the **PIO realisation** (`docs/PIO-BUS-ENGINE.md`) this becomes a hardware
 interlock: the drive state machine stalls on the arbiter SM's IRQ flag, so it *physically*
 cannot enable the 74LVT16245 BD drivers without the grant.
-
-> **[DISCREPANCY — must flag]** As of the current tree the arbiter is a **host-tested golden
-> model only**: grep finds callers only in `test/host/test_bus_arbiter.c` and
-> `test/host/test_bus_arbiter_integration.c`. It is **not yet wired** into `nd_busloop.c`,
-> `nd_bus_gpio.c`, or `nd_bus_master_hal.c`. The virtual build never has both roles live
-> simultaneously (the slave and the DMA-master HAL run in separate paths / builds), so the
-> interlock is proven in test but not yet a runtime gate on hardware. The PIO SM_ARB interlock
-> is the planned integration.
 
 ---
 
@@ -812,22 +793,7 @@ cannot enable the 74LVT16245 BD drivers without the grant.
 | IOX write | `nd_bus_slave` | `bapr_fall` WRITE, `bioxe_fall` WRITE, `bioxe_rise` | same |
 | IDENT | `nd_bus_slave` | `outident_fall` (table decode, code + BDRY), `outident_rise` | same |
 | Interrupt assert | `nd_busloop` + `nd_bus_gpio` | `nd_devices_int_bits`, `nd_bus_gpio_set_int` (mask → LE_INT latch) | BINT via LE_INT latch (open-drain), ungated by arbiter |
-| DMA read | `nd_bus_master` | REQ→ADDR→DATA(read)→END | `nd_bus_master_hal` co-sim (NDM_DMA_VIA_MASTER); no real-pins master yet |
+| DMA read | `nd_bus_master` | REQ→ADDR→DATA(read)→END | `nd_bus_master_hal` model (NDM_DMA_VIA_MASTER) / the pins (NDM_DMA_VIA_PINS, not run on hardware) |
 | DMA write | `nd_bus_master` | REQ→ADDR(drive wdata)→DATA(write)→END | same |
 | Memory read / write to our RAM | `nd_bus_pio` | `mem_cycle_new`, `SL_MEM_ADDR`, `SL_MEM_DATA`, `SL_MEM_ANSWER`, `nds_mem_*` | PIO backend only (`NDM_BUS_PIO`), simulated |
-| Ownership | `nd_bus_arbiter` | `nd_bus_arbiter_step` owner gating | host tests only (not yet a runtime gate) |
-
----
-
-### Flagged items recap
-
-- **[DISCREPANCY]** `nd_bus_arbiter` has no production caller yet (host-tested golden model /
-  PIO plan only). Sections 2 and 9.
-- **[ASSUMPTION / open hw]** Input-latch re-capture at the BIOXE data phase (write data vs
-  address) — `nd_bus_gpio.c:213-219 TODO(hw)`. Section 4.
-- **[ASSUMPTION / open hw]** IDENT daisy-capture + ident-drive timing left as bring-up TODO —
-  `nd_bus_gpio.c` banner. Section 5.
-- **[ASSUMPTION]** The exact loop→`nd_bus_gpio_set_int()` call site isn't in `nd_busloop.c`;
-  under BUSSIM there are no interrupt pins. Section 6.
-- The real-pins **DMA master** backend does not exist yet — only the virtual
-  `nd_bus_master_hal` co-sim. Sections 2, 7, 8.
+| Ownership | `nd_bus_arbiter` | `nd_bus_arbiter_step` owner gating | `nd_bus_gpio_poll` (BUSGPIO); the PIO engine has its own |

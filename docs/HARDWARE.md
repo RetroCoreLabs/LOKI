@@ -1,20 +1,14 @@
 # LOKI hardware — board rev1
 
 The board rev1: the files to order from, every chip and why it was chosen, the GPIO map,
-the connectors, the logic-analyser header, mechanics and routing, the module facts, ideas for future
-cards (CPU mode, LOKI-CPU, a backplane), and what still has to be measured on real hardware.
+the connectors, the logic-analyser header, mechanics and routing, the module facts, the boards LOKI works
+with (the CPU card ODIN and the backplane Bifrost), and what still has to be measured on real hardware.
 
 ## Board documents
 
-Made 2026-12-15 from `hardware/kicad/rev1/LOKI.kicad_pcb` (re-placed and re-routed 2026-12-15; both modules on sockets: Olimex on J2 and J3, ESP32-S3 mini on J4 and J5; planes 1 mm inside
-the edges; silkscreen text 1.0 mm) with KiCad 9.0.
-
-> **Regenerated 2026-12-15.** The board was re-placed and re-routed on
-> 2026-12-15 for the 2026-11-30 schematic changes: the bus drivers were too weak for the backplane's termination and were replaced (control lines and
-> BINT10-13 by N-MOSFETs Q1-Q9, BD0-23 by two 74LVT16245B, U14 by a 74AHCT125 on 5V_BUS), BERROR is now read
-> on GPIO39 (LE_INT moved to GPIO3), and LED4/R37/J9 and U6/U13 are gone. The PCB, gerbers, drill files, placement file, BOM
-> and interactive BOM are all from that board (DRC 0 violations, 0 warnings, 0 unconnected, schematic parity
-> clean). Details: [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "LOKI rev1 - bus drive review".
+Made from `hardware/kicad/rev1/LOKI.kicad_pcb` with KiCad 9.0. Both modules sit in sockets: the Olimex in J2
+and J3, the ESP32-S3 mini in J4 and J5. Design rules check: 0 violations, 0 warnings, 0 unconnected, board and
+schematic agree.
 
 | Document | What it is |
 |---|---|
@@ -80,8 +74,7 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 | Copper to board edge | 0.63 mm (J7 mounting pads), 0.93 mm (a via), 1.0 mm (inner planes, all four sides) | 0.2 mm |
 | Silkscreen text height / line | 1.0 / 0.15 mm | 1.0 / 0.15 mm |
 
-  Holes: 862 of 0.35 mm, 214 of 1.0 mm, 2 of 2.85 mm (not plated). Limits re-read 2026-12-15 from
-  `jlcpcb.com/capabilities` (4 layers, 1 oz): unchanged.
+  Holes: 862 of 0.35 mm, 214 of 1.0 mm, 2 of 2.85 mm (not plated). 
 
 ## Before ordering
 
@@ -95,15 +88,14 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
    - Each socket has its own row in the placement file, at the middle of its body, and each pair is one
      line of two in `bom-jlcpcb.csv`. They are through-hole: JLCPCB charges for those separately.
    - The modules themselves (outlines MOD1 and MOD2 on the board) are bought separately and are in no list.
-   - **J10**: holes only, no part (J9 is removed in the 2026-11-30 schematic). **J8** (logic analyser header) is fitted; untick it at JLCPCB to
+   - **J10**: holes only, no part **J8** (logic analyser header) is fitted; untick it at JLCPCB to
      leave it off.
-3. **Rotation and position checked against JLCPCB's own part models (2026-12-26).** The first
-   `positions.csv` was KiCad's placement with JLCPCB's column names, and JLCPCB's preview showed most
-   chips and connectors turned or off their pads. It was regenerated from the board with the corrections
+3. **Rotation and position checked against JLCPCB's own part models.** KiCad and JLCPCB do not agree
+   on where a part's zero angle is, so `positions.csv` holds KiCad's placement with the corrections
    found by TDV2USB's
    [`jlcpcb_placement_check.py`](https://github.com/RetroCoreLabs/TDV2USB/blob/master/hardware/kicad/tools/jlcpcb_placement_check.py)
    (how it works: TDV2USB `docs/JLCPCB-PLACEMENT.md`), which lays JLCPCB's footprint for each LCSC number
-   on the board's pads and matches every pin by number. The check now exits 0: all 110 parts on their
+   on the board's pads and matches every pin by number. The check passes: all 110 parts on their
    pads, pin 1 on pin 1.
 
    | Parts | LCSC | JLCPCB footprint | Correction to KiCad's row |
@@ -122,42 +114,35 @@ Folder `hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/`:
 
    - **J6:** the board has the Molex 53261 land pattern, the part is the Megastar ZX-MX1.25-4PWT (see
      item 4). At X 104.55 the four signal pins land exactly; the two retention tabs sit 0.4 mm toward
-     the back, inside LOKI's larger tab pads. ODIN rev1 has the Megastar pattern itself; LOKI rev2
-     should take it over.
+     the back, inside LOKI's larger tab pads.
    - **LED1-LED3** (C2297, C2296): the check reports JLCPCB's pin 1 on the board's pin 2. JLCPCB's
      `LED0805-R-RD` footprint numbers its pads the other way round (its pad 2 is the cathode); the
      cathode lands on the board's pad 1, GND. Correct as it is; check the cathode mark in the preview.
-   - The file before the check is kept nowhere in the repository on purpose: do not use an older
-     `positions.csv` from a fork or a download made before 2026-12-26.
    - Still look at every chip's pin 1 mark in JLCPCB's preview before paying.
-4. **Stock**, read from JLCPCB's parts list on 2026-11-28 for the 27 lines of that day; the parts added
-   since (74LVT16245B, DMG1012T, 74AHCT125, 74LVC1G86, 100 k, 100 pF) were checked when chosen. Not
-   re-read when the 31-line `bom-jlcpcb.csv` of 2026-12-15 was made. Stock moves; the order page has the last word. The parts that were short were swapped
-   the same day:
+4. **Stock moves; the order page has the last word.** Parts with another maker's part that fits the same
+   footprint:
 
-   | Part | Was | Now | JLCPCB stock |
-   |---|---|---|---|
-   | U12 74LVC07A (since 2026-11-30 U12 is a 74LVC14A, chips §6; this row is history) | Nexperia 74LVC07AD,118 (C6049) | TI SN74LVC07ADR (**C7659**) | 2748 |
-   | U1–U3, U7–U9, U16 74LVC574A | Nexperia 74LVC574AD,118 (C6097) | TI SN74LVC574ADWR (**C2677739**) | 5410 |
-   | J2, J3 socket 1×27 | XKB X6511FV-27-C85D32 (C2883744) | YIXINYING YXY-PM2.54-1X27PIN-DIP-H8.5Y (**C56435451**) | 115 |
-   | J6 UART header 1.25 mm | Molex 53261-0471 (C240847) | Megastar ZX-MX1.25-4PWT (**C7430470**) | 57755 |
-   | J4, J5 socket 2×8 (new) | – | BOOMELE 2.54-2*8P (**C30734**) | 38228 |
+   | Part | In the parts list | Also fits |
+   |---|---|---|
+   | U1–U3, U7–U9, U16 74LVC574A | TI SN74LVC574ADWR (**C2677739**) | Nexperia 74LVC574AD,118 (C6097) |
+   | J2, J3 socket 1×27 | YIXINYING YXY-PM2.54-1X27PIN-DIP-H8.5Y (**C56435451**) | XKB X6511FV-27-C85D32 (C2883744) |
+   | J6 UART header 1.25 mm | Megastar ZX-MX1.25-4PWT (**C7430470**) | Molex 53261-0471 (C240847) |
+   | J4, J5 socket 2×8 | BOOMELE 2.54-2*8P (**C30734**) | – |
 
-   - Same packages and pinouts, so no footprint changed for U12, the 574s, J2 and J3 (the new 1×27 socket:
-     2.54 mm pitch, 8.5 mm high, 0.64 × 0.40 mm pins in our 1.0 mm holes).
+   - The 1×27 socket: 2.54 mm pitch, 8.5 mm high, 0.64 × 0.40 mm pins in our 1.0 mm holes.
    - J6 keeps the Molex PicoBlade 53261-0471 footprint. The Megastar datasheet's layout against it: pitch
      1.25 mm both, signal pads 0.70 × 1.70 mm on our 0.8 × 1.6 mm, mounting pads 1.8 × 2.5 mm inside ours
      along the row and 94 % covered across it. Compared on paper, not test-fitted.
-   - Thinnest stock: the 1×27 socket (115, 10 needed) and F2 (C315893: 552, 5 needed).
-5. **JLCPCB's own KiCad plugins** (Fabrication Toolkit and JLCPCB Tools are installed for KiCad 9) make the
+   - The parts with the least stock were the 1×27 socket and F2 (C315893).
+5. **JLCPCB's own KiCad plugins** (Fabrication Toolkit and JLCPCB Tools) make the
    same set of files and apply their rotation corrections. They read the LCSC number from the board's
-   footprints; every footprint now carries the same number as its symbol.
+   footprints; every footprint carries the same number as its symbol.
 
 ## J1: the backplane connector
 
 J1 is the HCTL `HC-CZ254-3-32-W-12.89-G0-M` (LCSC C53054908, DIN 41612 type C, 96 pins, male, right-angle,
-brass contacts with gold flash, 3 A), chosen 2026-11-28 in place of the TE 5650473-5 (C305950) at under a
-third of the price ($1.72 each at LCSC's list price for five, against $6.04 each on JLCPCB's order page).
+brass contacts with gold flash, 3 A). The TE 5650473-5 (C305950) does the same at more than three times the
+price.
 Its datasheet's recommended board layout against our footprint `DIN41612_R_3x32_Male_Horizontal_THT`:
 
 | Dimension | HCTL datasheet | LOKI footprint |
@@ -181,16 +166,14 @@ Its datasheet's recommended board layout against our footprint `DIN41612_R_3x32_
 
 ## LOKI rev1 — the chips, why each was chosen, and the options
 
-*(Was `docs/hardware/CHIP-SELECTION.md`.)*
-
-Every active part on the LOKI rev1 schematic (`hardware/kicad/rev1`, state of 2026-11-30): what it
+Every active part on the LOKI rev1 schematic (`hardware/kicad/rev1`): what it
 does, why this part, the numbers that decided it, and what else could do the job. Passive parts,
 connectors and LEDs are not covered.
 
-- The bus drive changes of 2026-11-30 are argued in detail, with sources, in
+- Why the bus drivers are what they are is argued in detail, with sources, in
   [`docs/BUS-INTERFACE-HW.md`](BUS-INTERFACE-HW.md). This document summarises them.
 - **"Datasheet"** after a number means it was read from the maker's datasheet during the review
-  (every chip in sections 1–11 was checked on 2026-11-30; the datasheet and revision are named
+  (every chip in sections 1–11; the datasheet and revision are named
   above each table);
   everything else is stated as general knowledge of the part family and should be checked before it
   is relied on.
@@ -331,8 +314,7 @@ and USB.
 - LVC at 3.3 V: inputs accept 5 V (the BD lines are 5 V TTL levels), outputs at 3.3 V straight into
   the RP2350.
 - Flow-through pinout (D on one side, Q on the other) routes cleanly.
-- **TI SN74LVC574ADWR** instead of Nexperia 74LVC574AD (C6097) because Nexperia stock was short
-  (2026-11-28: 20 of the 35 needed; TI 5 410).
+- **TI SN74LVC574ADWR**; Nexperia's 74LVC574AD (C6097) fits the same footprint.
 
 Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
 
@@ -362,7 +344,7 @@ Datasheet numbers (TI SCAS301R) and what they mean on LOKI:
 ### 4. BD bus drivers — Nexperia 74LVT16245B (U4 BD0–15, U5 BD16–23)
 
 **Does:** drives BD0–23 from the output latches, enabled by BD_OE_BUS_n (R3, 4.7 k pull-up = off at
-power-up). **B side = latches (OBUF), A side = bus (BD), DIR tied to GND (B→A)** since 2026-12-15: the
+power-up). **B side = latches (OBUF), A side = bus (BD), DIR tied to GND (B→A)**: the
 two ports are identical in this part (same 64 mA drive, 5 V tolerance, IOFF, Nexperia datasheet), and
 this way round the bit order on the board runs straight from U7–U9 through U4/U5 to J1 with no
 crossing (A side wired to the latches reversed it twice). U5's unused second half: 2OE high, 2DIR GND.
@@ -377,7 +359,6 @@ crossing (A side wired to the latches reversed it twice). U5's unused second hal
 - No bus hold (the B version, not LVTH), so the receive side does not eat into the 0.8 mA per slot.
 - **Limit to respect:** 32 mA continuous, 64 mA only at ≤ 50 % duty — BD is driven only during
   LOKI's own cycles.
-- Stock 2026-11-30: 2 074 (C458772).
 
 Datasheet numbers (Nexperia 74LVT16245B Rev. 14) and what they mean on LOKI:
 
@@ -472,7 +453,7 @@ Datasheet numbers (Nexperia 74LVC14A Rev. 11, February 2024) and what they mean 
 | Abs. max. currents | ±50 mA per output, 100 mA through VCC or GND, Ptot 500 mW (SO14) | far under |
 
 **Known gap:** neither Nexperia nor TI (which removed the claim) specifies a power-off leakage (IOFF)
-for the 74LVC14A. Accepted 2026-11-30.
+for the 74LVC14A. Accepted for rev1.
 
 **Options**
 
@@ -526,7 +507,6 @@ CPU's bus control unit drives it, LOKI reads it.
   4.5 V/10 Ω: on 5 + 7 ns, off 27 + 12 ns. Release (~40 ns) is slower than the old buffer; ND gives
   no limit.
 - No shared ground pin: each MOSFET has its own source to the plane.
-- Stock 2026-11-30: 14 350 (C20512).
 
 Datasheet numbers (Diodes DMG1012T, DS31783 Rev. 8-2) and what they mean on LOKI:
 
@@ -568,12 +548,12 @@ to answer an IDENT or take a DMA grant itself. R1/R2 (4.7 k to GND) hold /OE low
 
 **Why this part** (datasheet)
 - On **5V_BUS**: outputs swing to 5 V, so R23/R24 and a downstream card's 1 k pull-up (the 3207 has
-  one) no longer feed current into LOKI's 3.3 V rail.
+  one) feed no current into LOKI's 3.3 V rail.
 - TTL inputs (VIH 2.0 V), so the RP2350's 3.3 V /OE signals work.
 - Powered from the backplane: the chains pass even with F1 open, the RP2350 not booted or the Olimex
   unplugged. ND: an empty slot breaks both chains.
 - VCC 4.5–5.5 V, so it cannot run from 5V_LOCAL (behind D1's drop); IOL/IOH 8 mA, VOL ≤ 0.44 V.
-- Same pinout and footprint as the 74LVC125A it replaced. Stock 2026-11-30: 5 259.
+- Same pinout and footprint as the 74LVC125A.
 
 Datasheet numbers (TI SN74AHCT125) and what they mean on LOKI:
 
@@ -691,7 +671,7 @@ same latches with the data word. Background and firmware rules:
   work; the XOR costs nothing more and does not depend on that.
 - A single gate in a 5-pin package, fast enough to sit in the one time-critical path on the board.
 
-Datasheet numbers (TI SN74LVC1G86, SCES222R, the part fitted since 2026-12-15) and what they mean
+Datasheet numbers (TI SN74LVC1G86, SCES222R) and what they mean
 on LOKI:
 
 | Rating | Value | On LOKI |
@@ -704,17 +684,11 @@ on LOKI:
 | Propagation delay at 3.3 V | 1.3–5 ns at 50 pF (0.6–4 ns at 15 pF) | Address path: U10 ≤ 6.4 ns + U19 ≤ 5 ns + 2 ns latch hold = 13.4 ns after BAPR falls; the CPU holds the address about 25 ns |
 | Pinout (5-pin) | 1 A, 2 B, 3 GND, 4 Y, 5 VCC | A and B are interchangeable for an XOR |
 
-Changed 2026-12-15 from Nexperia 74LVC1G86GW,125 (C12513): web search reported only 15 left at LCSC
-(it showed 3 313 on 2026-11-30). TI SN74LVC1G86DCKR (C52350, extended part): 2 953 reported on
-JLCPCB's part page and 43 850 at LCSC on 2026-12-15, as reported by web search; confirm on the order
-page. Same SC-70-5 footprint and pinout, so the board does not change; the timing above was already
-taken from the TI sheet.
-
 **Options**
 
 | Option | Kind | For / against |
 |---|---|---|
-| Nexperia 74LVC1G86GW,125 (C12513) | Drop-in (same SC-70-5 footprint) | The first choice; stock ran low (15 reported 2026-12-15) |
+| Nexperia 74LVC1G86GW,125 (C12513) | Drop-in (same SC-70-5 footprint) | Same pinout |
 | TI SN74LVC1G86DBVR (C402161, SOT-23-5) | Redesign (footprint) | Bigger, easier by hand; no stock figure shown |
 | 74LVC1G32 (OR) | Drop-in | Also works, because BAPR is always released before the data phase; no margin if it ever were not |
 | 3 × 74LVC16374 + 74LVC138 + clock mux | Redesign | Address and data in separate registers, data captured on the strobe edge in hardware; about four more packages. See the "not built" section of BUS-INTERFACE-HW.md |
@@ -740,7 +714,7 @@ disagree, check the schematic and fix the one that is wrong.
 | 0 | `INT_BB48R` | S3 mini IO7 (J4 B5) | R21 4.7 k down | RP2350 → S3 "I have data" |
 | 1 | `INT_FROM_ESP` | S3 mini, through R32 470 Ω | R22 4.7 k down | S3 → RP2350 |
 | 2 | `ESP_RESET_n` | S3 mini EN, through R30 1 k | – (Olimex 2.2 k up) | resets the companion |
-| 3 | `LE_INT` | U16 clock | – (Olimex 2.2 k up; R10 removed 2026-12-15) | strobes the BINT10–13 mask and the CAPTURE bit into U16 |
+| 3 | `LE_INT` | U16 clock | – (Olimex 2.2 k up) | strobes the BINT10–13 mask and the CAPTURE bit into U16 |
 | 4–7 | `SPI_MISO`, `SPI_CSn`, `SPI_SCK`, `SPI_MOSI` | S3 mini (MISO through R31 470 Ω) | – | SPI0 to the companion |
 | 8–11 | – | module: PSRAM CS, SD CS/CLK/CMD | – | not connected on LOKI |
 | 12–19 | `DBUS0`–`DBUS7` | U1–U3 Q, U7–U9 D, U16 D | – | the shared 8-bit latch bus |
@@ -764,9 +738,9 @@ disagree, check the schematic and fix the one that is wrong.
 The resistor values are the schematic's. Every pull-down on an RP2350 pin is 4.7 kΩ because of
 erratum RP2350-E9 (see [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "IDENT: no CPLD, BD drive,
 RP2350-E9"). On GPIO2 and GPIO3 the Olimex module has its own 2.2 kΩ pull-ups (I²C). A pull-down
-could not hold `LE_INT` low against it, so R10 was removed on 2026-12-15 and `LE_INT` rests high;
+could not hold `LE_INT` low against it, so it has none and `LE_INT` rests high;
 `OE_INT_n` keeps U16's outputs off through a reset. Details in
-[BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "Pin swap: LE_INT and BERROR".
+[BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md), "Pin swap".
 
 ## Signal polarity
 
@@ -785,11 +759,10 @@ could not hold `LE_INT` low against it, so R10 was removed on 2026-12-15 and `LE
 
 Timing diagrams in these documents show the **bus side** (active low), as the ND manuals do.
 
-## Design changes since the original controller design
+## Design changes
 
-The original design was a single document (`docs/design/CONTROLLER-DESIGN.md`, deleted in commit
-`e11eda8`; read it with `git show e11eda8^:docs/design/CONTROLLER-DESIGN.md`). These are the
-changes made to the board since then, newest first. The GPIO map above is the result.
+The larger changes made to the board before it was ordered, newest first. The GPIO map above is the result.
+Older photographs and drawings can show the earlier state.
 
 | When | Change | Why | Where |
 |---|---|---|---|
@@ -798,14 +771,12 @@ changes made to the board since then, newest first. The GPIO map above is the re
 | by 2026-12-01 | U19 (74LVC1G86) clocks the input latches with `BAPR_IN` XOR `CAP_STROBE` | the latches could only capture the address, never the data word | chips §11 |
 | 2026-11-28 | GPIO40 = `OE_INT_n`, the /OE of the interrupt latch U16, with R11 pull-up | a 74LVC574 powers up with random contents; with its outputs off until firmware has cleared the mask, no interrupt is asserted at power-up | GPIO map |
 | 2026-11-28 | Both modules socketed (Olimex on J2/J3, S3 mini on J4/J5); companion is the LOLIN S3 mini, not a Raspberry Pi Zero | JLCPCB fits everything else | chips §1–2 |
-| 2026-07-28 (commit `1894caa`) | BINT10–13 are latched: firmware writes a 4-bit mask on DBUS and pulses `LE_INT` into a fourth 74LVC574 (U16) | frees the four GPIOs that drove BINT10–13 directly | [PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md) §2a, [BUS-SCENARIOS.md](BUS-SCENARIOS.md) §6 |
-| from 2026-07-17 | Every pull-down on an RP2350 pin is 4.7 kΩ, not 10 kΩ | erratum RP2350-E9 on the A2 chip measured on the bench board | [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md) |
+| 2026-07-28 | BINT10–13 are latched: firmware writes a 4-bit mask on DBUS and pulses `LE_INT` into a fourth 74LVC574 (U16) | frees the four GPIOs that drove BINT10–13 directly | [PIO-BUS-ENGINE.md](PIO-BUS-ENGINE.md) §2a, [BUS-SCENARIOS.md](BUS-SCENARIOS.md) §6 |
+| from 2026-07-17 | Every pull-down on an RP2350 pin is 4.7 kΩ, not 10 kΩ | erratum RP2350-E9 in A2 silicon | [BUS-INTERFACE-HW.md](BUS-INTERFACE-HW.md) |
 
-## RetroCoreLabs card connector conventions (decision 2026-11-27)
+## RetroCoreLabs card connector conventions
 
-*(Was `hardware/kicad/rev1/vector-rev1/CONNECTOR-CONVENTIONS.md`.)*
-
-Applies to every RCL card: LOKI, LOKI-CPU, the control-panel board and anything later.
+Applies to every RetroCore Labs card: LOKI, ODIN and the control-panel board.
 The goal is that any two cards (or a CYD) can be joined with a stock straight cable.
 
 ### 1. UART / console — CYD "P1" pinout, seen from the card itself
@@ -821,11 +792,11 @@ Reference: ESP32 Cheap Yellow Display P1
 | 4 | GND | ground |
 
 - Connector: 4-pin 1.25 mm Molex PicoBlade or compatible, SMD right-angle (LOKI: Megastar ZX-MX1.25-4PWT,
-  LCSC C7430470, on the Molex 53261-0471 footprint; the Molex part, C240847, was out of stock).
+  LCSC C7430470, on the Molex 53261-0471 footprint).
 - Logic: 3.3 V.
 - **Straight 1:1 cable, no crossover anywhere** (not on the board, not in the cable). Two cards with
   this pinout therefore meet TX-to-TX; **one end swaps TX/RX in software**:
-  - the *host* card (LOKI, LOKI-CPU) swaps; the *peripheral* (CYD, panel board) keeps its native
+  - the *host* card (LOKI, ODIN) swaps; the *peripheral* (CYD, panel board) keeps its native
     mapping — the CYD's GPIO1/GPIO3 are hard-wired to its CH340, so the CYD must not swap;
   - ESP32-S3: `uart_set_pin(port, tx_io, rx_io, …)` with the two IOs exchanged (GPIO matrix);
   - RP2350: PIO UART on any two pins; Tang FPGA: pin constraint / RTL parameter / register.
@@ -858,7 +829,7 @@ Default firmware for LOKI talking to a CYD: swap (IO44 = TX, IO43 = RX).
 
 ### 3. Pmod (Digilent 12-pin) — compatibility note
 
-Your FPGA Pmods use the Digilent Pmod Interface Specification: 2×6 pin header, 2.54 mm (100 mil).
+FPGA boards' Pmod modules use the Digilent Pmod Interface Specification: 2×6 pin header, 2.54 mm (100 mil).
 
 | Pin | Top row | Pin | Bottom row |
 |---|---|---|---|
@@ -873,14 +844,12 @@ The signal meaning of IO1–IO8 depends on the Pmod type (SPI type 2/2A, UART ty
 GPIO type 1). A host connector built to this pinout with GPIO-matrix-capable pins (ESP32-S3) can serve
 any type in firmware.
 
-#### LOKI rev1: J10 "ESP32 DEBUG" — debug breakout, holes only (DNP, 2026-11-28)
+#### LOKI rev1: J10 "ESP32 DEBUG" — debug breakout, holes only (DNP)
 
-> **Decision 2026-11-28: J10 is a debug breakout, not a Pmod port.** In the crate the C connector is
-> at the bottom, and the component side faces right. LOKI's bottom edge therefore points **down**,
-> into the bottom support, so a Pmod module plugged into J10 can never be used in the crate. A Pmod
-> socket will most likely never be fitted. The holes stay because the 8 spare ESP32-S3 signals + GND/3V3
-> are useful for bench debugging (scope probe, Dupont pins). The Pmod pin order is kept only so a Pmod
-> *can* be used on the bench. See `HARDWARE.md`.
+J10 is a debug breakout, not a Pmod port. In the crate LOKI's bottom edge points **down**, into the bottom
+support, so a Pmod module plugged into J10 can never be used there. The holes bring out the 8 spare ESP32-S3
+signals with GND and 3V3 for work on the bench (scope probe, Dupont pins). They are in Pmod pin order, so a
+Pmod *can* be used on the bench. See "mechanical orientation in the ND-100 crate" below.
 
 - **Footprint:** plain 2×6 2.54 mm holes, `Connector_PinHeader_2.54mm:PinHeader_2x06_P2.54mm_Vertical`.
   It sits right of the ESP32-S3 mini, between the ESP and the bus connector: pin 1 at x 150.5, y 142.0,
@@ -912,8 +881,6 @@ Pins 1–8 = CH0–7, 9/10 = GND, 11–18 = CH8–15, 19/20 = GND. Full descript
 signal-integrity notes and JLC/hand-solder options: `HARDWARE.md`.
 
 ## J_LA — optional logic-analyzer probe header (LOKI rev1)
-
-*(Was `hardware/kicad/rev1/vector-rev1/J_LA-LOGIC-ANALYZER.md`.)*
 
 Schematic reference **J8** (value "J_LA Logic16 probe (shrouded 2x10)"), Backplane sheet. Board: next
 to J1, pin 1 at (181.2, 63.0) mm, between the bus data latches (U4–U6) and J1. Top silkscreen "J_LA"
@@ -958,14 +925,14 @@ header in, 0.1" single-row pins out labelled CH0–15/GND) so the Logic16 lead h
 channel. The Logic16's individual 0.1" lead sockets also fit inside the shroud directly, but then the
 keying no longer protects you; check pin 1.
 
-- **CH0–CH8 are invisible to the RP2350:** BREQ and BINT10–13 are only driven by LOKI (MOSFETs Q5-Q9, since 2026-11-30), so
+- **CH0–CH8 are invisible to the RP2350:** BREQ and BINT10–13 are only driven by LOKI (MOSFETs Q5-Q9), so
   the wired-OR bus level from other cards is never read back. OUTIDENT/OUTGRANT are LOKI's daisy-chain
   outputs (U14). INCONTR→OUTCONTR is a pass-through (R25).
 - **CH9–CH15 are also seen by the RP2350** (as `*_IN` after the receivers). Use them to line up the
   two captures in time.
 - All are **bus level, active-low**: low = asserted.
 - Not included: BD0–BD23. LOKI firmware logs the data when it latches it. For raw traffic between
-  other cards, use a backplane extender card (future).
+  other cards, use a backplane extender card.
 
 ### Saleae Logic16 setup
 
@@ -1017,18 +984,16 @@ The part is in the schematic with full ordering data, so either way works:
   Check it against the neighbouring card slot in the crate. With the cable plugged in, the debug card
   may need an empty slot next to it, or a right-angle box header on that one board.
 
-## LOKI rev1 — mechanical orientation in the ND-100 crate (noted 2026-11-28)
+## LOKI rev1 — mechanical orientation in the ND-100 crate
 
-*(Was `hardware/kicad/rev1/vector-rev1/LOKI-MECHANICAL.md`.)*
-
-### What we know (observed by Ronny on the machine)
+### Where the card sits
 
 - The **C connector is at the bottom of the backplane** (lowest of the A/B/C positions).
 - Cards are inserted **with the component side facing right** (seen from the front of the crate).
 - LOKI connects to **C only**. It is 100 × 100 mm, much smaller than an original ND card (367 × 280 mm,
   A + B + C, with a metal U-frame that goes 3–4 mm into the card guides). LOKI is deliberately kept small
   and cheap: no A/B connectors, no ejector levers, no U-frame. It must just be light enough not to fall
-  out. Some support may be added in a later revision.
+  out.
 
 ### What that means for the board (KiCad top view = component side)
 
@@ -1043,14 +1008,14 @@ The part is in the schematic with full ordering data, so either way works:
 
 1. **J10 is a debug breakout, not a Pmod port.** Near the bottom edge, a right-angle Pmod socket would
    point down into the bottom support, so a plugged-in Pmod can never work in the crate, and none will
-   be fitted. J10 was therefore changed to a plain 2×6 hole footprint labelled **"ESP32 DEBUG"** and
-   moved up, so its pads end about 6.3 mm from the bottom edge, outside the 5 mm clear strip. The 8 spare ESP32-S3 signals plus GND/3V3
+   be fitted. J10 is therefore a plain 2×6 hole footprint labelled **"ESP32 DEBUG"**, placed
+   so that its pads end about 6.3 mm from the bottom edge, outside the 5 mm clear strip. The 8 spare ESP32-S3 signals plus GND/3V3
    remain for bench debugging (scope probe, Dupont pins). The Pmod pin order is kept only as a convention.
 2. **Board edges match the original card, at both ends of the connector** (see the next section).
 3. **Nothing may stick out past the top or bottom edge.** Whichever of the two ends up in a card guide,
    anything that must stick out of the board in its own plane belongs on the front edge.
 
-### Edge distances and clear strips (decided 2026-11-28)
+### Edge distances and clear strips
 
 Measured on a photo of an original card (ND 3010 floppy / terminal interface, component side). The row
 of C-connector solder pins was used as the ruler (32 pins at 2.54 mm pitch = 8.37 px/mm in the board
@@ -1068,32 +1033,29 @@ shifts it by about 1.9 mm in that photo. Annotated measurement: `c-connector-bot
   The only exception is J1 itself, exactly as on the original card. This makes the card usable whether
   C turns out to be the top or the bottom connector of the backplane. On the original card the nearest
   chips are about 5.7 mm from the edge.
-- **Consequences for the placement** (picture: `loki-placement-after-move.png`; options considered:
-  `esp32-placement-options.png`):
+- **Consequences for the placement:**
   - The latch block (U1–U9) starts 5 mm below the top edge.
-  - The Olimex sits 3.9 mm lower than before.
   - The ESP32-S3 module sits directly below the Olimex and ends 5 mm above the bottom edge.
-  - The small parts that used to sit between the Olimex and the ESP32 (C2–C7, R21, R22, R30–R32, D4)
-    are now **under the Olimex module**, between its two socket rows, each next to its pin. On standard
+  - The small parts of the two modules (C2–C7, R21, R22, R30–R32, D4)
+    are **under the Olimex module**, between its two socket rows, each next to its pin. On standard
     8.5 mm sockets the module clears the board by about 11 mm, and it unplugs. For that reason the
     courtyards cover only the two socket strips. The sockets are two parts: **J2** = row EXT1 (module
     pins 1–27, the row next to the ESP32) and **J3** = row EXT2 (module pins 28–54, the row next to the
     latches). Their pads keep the module's pin numbers. The module's outline, pin-1 mark and 3D model
     are a board-only footprint, MOD1.
-  - The ESP32-S3 mini is socketed the same way since 2026-11-28, so that JLCPCB can fit everything but
+  - The ESP32-S3 mini is socketed the same way, so that JLCPCB can fit everything but
     the two modules: **J4** = rows A+B (the two rows next to the bottom edge) and **J5** = rows C+D (the
-    two rows next to the Olimex), each a 2×8 socket 8.5 mm high, on the same 32 holes as before (no pad
-    moved, no track changed). Pads keep the module's names A1–D8. The module's outline and pin-1 mark
-    are the board-only footprint MOD2; the old part A1 is gone.
+    two rows next to the Olimex), each a 2×8 socket 8.5 mm high. Pads keep the module's names A1–D8. The module's outline and pin-1 mark
+    are the board-only footprint MOD2.
 - **Drill holes:** every through-hole pad is 1.0 mm (J1 solder pins and all 0.64 mm square header pins),
   and J1's mounting holes are 2.85 mm. J2 and J3 were checked against Olimex's own board file
   (`docs/olimex/PICO2-BB48_Rev_A.kicad_pcb`): 27 + 27 pins, 2.54 mm pitch, rows 15.24 mm apart, 1.0 mm drill.
-- **Still worth a caliper check before ordering:** on a real card, measure from the end of the C
-  connector's plastic body to the card edge. Expected: about 2.5 mm. Also measure the depth of the guide groove.
+- **Not measured on a real card:** the distance from the end of the C connector's plastic body to the card edge
+  (expected about 2.5 mm) and the depth of the guide groove.
 
-### Routing (rev1, routed 2026-11-28)
+### Routing (rev1)
 
-Picture: `loki-routed.png` (front copper red, back copper blue). KiCad's design rules check with
+The [interactive BOM](hardware/loki-rev1-ibom.html) shows every track. KiCad's design rules check with
 schematic parity on the routed board: **0 unconnected, 0 errors, 0 warnings**, both planes filled.
 
 #### Layers and rules
@@ -1106,34 +1068,27 @@ schematic parity on the routed board: **0 unconnected, 0 errors, 0 warnings**, b
 | B.Cu | Signals, mostly the runs up and down, and the 5 V trunk |
 
 Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with a 0.35 mm drill,
-0.2 mm copper to board edge. The board has 8.0 m of track (4.2 m front, 3.8 m back) and 502 vias:
-411 on signals, 61 from GND pads and 30 from +3V3 pads into the planes.
+0.2 mm copper to board edge. The board has 9.8 m of track and 862 vias.
 
-> **2026-12-15: the board was re-placed and routed again for the new bus drivers** (2× TSSOP-48
-> 74LVT16245B, 9 SOT-523 MOSFETs, U19, U6/U13/LED4/R37/J9 gone). What changed against the description
-> below:
-> - **Data path in columns:** U7–U9 output latches (x 137) → U4/U5 drivers (x 153) → U1–U3 input latches
->   (x 170) → J8 → J1. U8 and U9 swapped places (U8 = OBUF1 feeds U4's lower half), U2 and U3 swapped
->   (U2 = BD8–15 sits in the middle), so every bus runs in order with no crossing.
-> - **BD0–15 are laid by hand:** front copper from U4 to the input latch, one via beside each D pin,
->   back copper under the latch body, two lines through each gap of J8, then into J1 (even bits to the
->   C pin, odd bits through the C/B gap below their row to the A pin). OBUF0–23 and BD16–23's fan-out
->   are also by hand; everything else by the grid search with rip-up.
-> - **Q1–Q9 / R38–R42 / R17–R20** sit below J8's shroud (y 92–103); their designators are replaced by the
->   labels "Q1-5 R38-42", "Q6-9 R17-20" and "R25" at the board's rear edge.
-> - **Decoupling:** each 74LVC574A has its own 100 nF, but C10 (U1) sits below U1 and C11 (U3) beside U5;
->   both reach their chip through the planes (about 14 and 19 mm away). U2, U4, U5, U7–U9, U19 have theirs
->   next to the chip.
-> - **Edges:** no part pad in the 5 mm strips (U1's courtyard reaches 0.27 mm into the top strip, its body
->   does not). Nearest copper 2.8 mm from the top edge (a via), track centres ≥ 2.9 mm from the bottom.
->   **Behind J1** the 5 V trunk is still the only back-copper run beyond x 196.7, but signal tracks now
->   use the front copper behind the A column up to x 197.7 (2.3 mm from the rear edge): needed to reach
->   the A-column control pins.
-> - **Numbers:** 9.8 m of track, 862 vias (the old board: 8.0 m, 502). KiCad DRC with schematic parity:
->   0 errors, 0 warnings, 0 unconnected, 0 parity differences, both planes filled.
-> - The manufacturing files in the repo (Gerber, drill, BOM, CPL, iBOM) were generated again from this
->   board on 2026-12-15; the CPL was checked against JLCPCB's footprints and corrected on 2026-12-26
->   ("Before ordering", item 3).
+#### Placement of the data path
+
+- **Data path in columns:** U7–U9 output latches (x 137) → U4/U5 drivers (x 153) → U1–U3 input latches
+  (x 170) → J8 → J1. U8 (OBUF1) feeds U4's lower half and U2 (BD8–15)
+  sits in the middle, so every bus runs in order with no crossing.
+- **BD0–15 are laid by hand:** front copper from U4 to the input latch, one via beside each D pin,
+  back copper under the latch body, two lines through each gap of J8, then into J1 (even bits to the
+  C pin, odd bits through the C/B gap below their row to the A pin). OBUF0–23 and BD16–23's fan-out
+  are also by hand; everything else was routed by a program.
+- **Q1–Q9 / R38–R42 / R17–R20** sit below J8's shroud (y 92–103); their designators are replaced by the
+  labels "Q1-5 R38-42", "Q6-9 R17-20" and "R25" at the board's rear edge.
+- **Decoupling:** each 74LVC574A has its own 100 nF, but C10 (U1) sits below U1 and C11 (U3) beside U5;
+  both reach their chip through the planes (about 14 and 19 mm away). U2, U4, U5, U7–U9, U19 have theirs
+  next to the chip.
+- **Edges:** no part pad in the 5 mm strips (U1's courtyard reaches 0.27 mm into the top strip, its body
+  does not). Nearest copper 2.8 mm from the top edge (a via), track centres ≥ 2.9 mm from the bottom.
+  **Behind J1** the 5 V trunk is the only back-copper run beyond x 196.7; signal tracks
+  use the front copper behind the A column up to x 197.7 (2.3 mm from the rear edge): needed to reach
+  the A-column control pins.
 
 #### Where copper is kept away from the edges
 
@@ -1145,20 +1100,17 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 | Front | Project rule only (0.2 mm) | Nearest track is 1.5 mm from the edge |
 | All four, inner layers | Plane outlines drawn 1.0 mm inside the board edge | GND (In1) and +3V3 (In2) copper ends 1.0 mm from every edge |
 
-- The two planes used to reach 0.2 mm from the edge, which is JLCPCB's minimum. Since 2026-11-28 their
-  outlines are the board outline pulled in by 1.0 mm (x 101.2–199.0, y 51.74–148.2), so routing the
-  outline or a card guide rubbing the edge cannot reach plane copper. No pad or via lost its plane.
-- Silkscreen: every text is at least 1.0 mm high with a 0.15 mm line (60 labels were 0.8–0.9 mm). Four
-  keep 0.8 mm wide characters to fit where they are: the J9 pin labels GND, GP3, 3V3 and "R1 R2 R23 R24".
-
+- The planes end 1.0 mm inside the board outline (x 101.2–199.0, y 51.74–148.2), so routing the outline or a
+  card guide rubbing the edge cannot reach plane copper.
+- Silkscreen: every text is at least 1.0 mm high with a 0.15 mm line.
 - The bottom margin is 2.9 mm and not 3.0 mm because of the **ESP32 antenna keep-out** (x 128.9–139.3,
   y 117.6–144.8, no copper on any layer). Everything that goes from the ESP32 to J10 has to pass
   between that keep-out and the bottom strip, a channel 1.5 mm high. It carries eight tracks:
   seven of the eight debug lines plus ESP_3V3 (five on the front, three on the back, 0.32 mm apart).
   The eighth debug line (IO5) goes round the top of the keep-out. One more track row was needed than
   a 3.0 mm margin leaves.
-- These margins are for the copper only. The 5 mm strips without parts are unchanged.
-- If the guide groove turns out deeper than about 2.5 mm (the caliper check above), the bottom
+- These margins are for the copper only. The 5 mm strips carry no parts either.
+- If the guide groove turns out deeper than about 2.5 mm (see above), the bottom
   channel is the place to look first.
 
 #### Supplies
@@ -1189,16 +1141,6 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 
 - **Data bus DBUS0–7:** vertical trunks on the back under the two latch columns (U7/U9/U8 and
   U1/U3/U2), with a short front track and a via at each latch pin.
-- **BD0–23** (J1 → J8 → the 74LVC245 drivers of the routed board → input latches) and **OBUF** (output latches → those drivers) run
-  mostly left–right on the front and cross the data-bus trunks there.
-- Signal and supply tracks are 1.34 times as long in total as the shortest straight-line trees
-  between their pads (about 7.9 m against 5.9 m).
-- **Two long ways round:** `OBUF2_5` (U9.14 – U6.7) is 71 mm against 23 mm straight, and `OBUF2_6`
-  (U9.13 – U6.8) is 77 mm against 23 mm, 4 vias each. They go around U3, because the space under
-  U3 is taken by BD16–23 on the front and the data bus on the back. This does not matter at ND bus
-  speeds. Shortening them means moving parts (more room between the latch columns).
-- Most vias on one net: OUTIDENT_BUS 13, BDRY_BUS 11.
-- Seven right-angle bends remain; there are no sharper ones.
 
 #### Copper under parts
 
@@ -1207,517 +1149,23 @@ Rules as in the project file: 0.15 mm track, 0.15 mm clearance, vias 0.6 mm with
 - The 5 V trunk runs on the back under the body of **J1**.
 - The drawings of these three parts were not checked for areas where copper is not allowed.
 
-#### How it was routed
-
-With a scripted grid search (0.3175 mm grid, rip-up and re-route), not by hand: ground and supply
-pads first, then the supplies, then the data bus, BD, OBUF and the rest, then passes that take each
-net up and lay it again shorter with fewer vias. Every track was measured against the rules as it was
-laid, and KiCad's own check decided at the end. The tracks were not reviewed one by one by hand.
-
-## LOKI CPU mode — feasibility with one RP2350-PICO2-BB48R
-
-*(Was `hardware/kicad/rev1/vector-rev1/CPU-MODE-ANALYSIS.md`.)*
-
-Status: analysis / proposal (not yet in the schematic). Source of bus facts:
-[ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) in NDInsight (ND-120 3202D CPU card traces). Current LOKI wiring taken
-from the rev1 netlist (`hardware/kicad/rev1/vector-rev1/LOKI.net`).
-
-> **Written before the 2026-11-30 drive review and the 2026-12-01 pin swap; not updated since.**
-> Read it with these changes in mind: GPIO3 is now `LE_INT`; J5 is now a socket for the S3 mini;
-> U17, U18 and U19 are now the two ESD arrays and the latch clock gate; and a 74LVC07 cannot hold a
-> line low against the backplane termination (about 49 mA needed, chips §7), so the open-drain
-> drivers proposed here would be MOSFETs as on rev1. On rev1 itself the control lines go
-> GPIO → U12 ('14) → MOSFET.
-
-### 1. What "CPU mode" has to be
-
-A test-rig bus master that replaces the ND-100/120 CPU card in slot 1 so that LOKI device cards can
-be exercised without a real CPU. It must:
-
-- generate **IOX/IOXT** read/write cycles and **IDENT PLxx** cycles,
-- act as the **BCU**: grant DMA (BREQ → OUTGRANT chain), optionally generate **refresh** (BREF),
-- **watch interrupts** BINT10–13, 15,
-- do **master clear** (BMCL) at start-up,
-- optionally **answer memory cycles** itself when no ND memory card is fitted (DMA targets).
-
-Out of scope: running SINTRAN / executing ND instructions, cycle-exact timing, the front-panel
-lines (LOAD, STOP, CONTINUE, RESTART, PANREQ), BMINH power sequencing.
-
-### 2. Signal inventory (CPU card's view) vs. what LOKI rev1 has
-
-| Signal | J1 pin | CPU must | LOKI rev1 today | Gap |
-|---|---|---|---|---|
-| BD0–23 | A/C/B 3–10 | drive addr+data, read data | 3× in-latch, 3× out-latch, 3× 245 | none |
-| BAPR | A20 | drive + read back | GPIO41 → '14 + MOSFET, GPIO20 ← '14 | none |
-| BDAP | C18 | drive (mem write) + read | GPIO44 → '14 + MOSFET, GPIO22 ← '14 | none |
-| BDRY | A19 | read (and drive as memory) | GPIO42 → '14 + MOSFET, GPIO23 ← '14 | none |
-| BINPUT | A18 | read (and drive) | GPIO43 → '14 + MOSFET, GPIO36 ← '14 | none |
-| **BIOXE** | C19 | **drive** | input only (GPIO21) | **driver** |
-| **BINACK** | B19 | **drive** | input only (GPIO34) | **driver** |
-| **BMEM** | C20 | **drive** | input only (GPIO33) | **driver** |
-| **BMCL** | B20 | **drive** (reset) | input only (GPIO35) | **driver** |
-| **BREF** | A12 | drive (only if ND DRAM cards fitted) | not connected | **driver** |
-| **RUN** | B14 | drive (status, optional) | not connected | driver (optional) |
-| **OUTIDENT** | C22 | **originate** IDENT chain | U14 pass-through only | **generator** |
-| **OUTGRANT** | C23 | **originate** GRANT chain | U14 pass-through only | **generator** |
-| **BREQ** | C12 | **read** | output only (GPIO45 → '14 + MOSFET) | **input** |
-| **BINT10–13** | A15, C15, A16, C16 | **read** | output only (U16 → '06) | **4 inputs** |
-| **BINT15** | C17 | read | not connected | **input** |
-| BPERR | B18 | read (memory error, optional) | not connected | input (optional) |
-| INIDENT / INGRANT | A22 / A23 | not used in slot 1 | inputs | — |
-| LOAD/STOP/CONTINUE/RESTART/PANREQ | B12–B16, A17 | panel inputs | not connected | out of scope |
-
-**Missing: 6 open-drain drivers, 2 chain generators, 7 inputs = 15 signals.**
-
-### 3. GPIO budget
-
-All 48 GPIOs are allocated or owned by the module (rev1 netlist):
-
-- 8 internal data bus (DBUS0–7), 7 latch/OE strobes, 5 bus inputs + 6 more inputs via U11,
-  5 open-drain outputs, 2 daisy OE, LE/OE for the interrupt latch, 7 for the ESP32 link/reset.
-- GPIO8 = module PSRAM CS, GPIO9/10/11/24 = module microSD, GPIO25 = module status LED.
-- GPIO3 = MODE jumper.
-
-So 15 extra **direct** GPIOs are impossible. The way LOKI already solves this for BD0–23 and BINT —
-put slow/strobe signals on **latches hanging off the 8-bit internal bus DBUS** — also solves CPU mode.
-
-### 4. Proposed design (fits one BB48R)
-
-Three extra chips, all part numbers already in the rev1 BOM (no new LCSC numbers):
-
-| New | Part (LCSC) | Function |
-|---|---|---|
-| **U17** | 74LVC574 (same as U1) | **CPU control latch**, D = DBUS0–7, CLK = `LE_CTL` |
-| **U18** | 74LVC245 (C6080, DIR fixed B→A) | **CPU status buffer**, A side → DBUS0–7, /OE = `OE_STAT_n` |
-| **U19** | open-drain drivers (proposed as a 74LVC07, C6049: too weak, see the note above) | 6 open-drain bus drivers fed from U17 |
-| (U14) | existing 74LVC125, 2 spare gates | OUTIDENT / OUTGRANT generators |
-
-#### U17 control latch → bus
-
-| Bit | Net | Driver | Bus |
-|---|---|---|---|
-| Q0 | CTL_BIOXE_n | U19 | /BIOXE (C19) |
-| Q1 | CTL_BINACK_n | U19 | /BINACK (B19) |
-| Q2 | CTL_BMEM_n | U19 | /BMEM (C20) |
-| Q3 | CTL_BREF_n | U19 | /BREF (A12) |
-| Q4 | CTL_BMCL_n | U19 | /BMCL (B20) |
-| Q5 | CTL_RUN_n | U19 | /RUN (B14) |
-| Q6 | GEN_IDENT_n | U14 spare gate /OE, A = GND | /OUTIDENT (C22) |
-| Q7 | GEN_GRANT_n | U14 spare gate /OE, A = GND | /OUTGRANT (C23) |
-
-Firmware disables the existing pass-through gates (`OE_DAISY_IDENT_n`, `OE_DAISY_GRANT_n` high) in CPU
-mode, so only the generator gate drives OUTIDENT/OUTGRANT (point-to-point, R23/R24 pull them high when
-released).
-
-#### U18 status buffer ← bus
-
-| Bit | Input |
-|---|---|
-| 0 | /BREQ (C12) |
-| 1–4 | /BINT10, /BINT11, /BINT12, /BINT13 |
-| 5 | /BINT15 (C17) |
-| 6 | /BPERR (B18) |
-| 7 | MODE strap (J5) |
-
-LVC inputs are 5 V tolerant, as for the existing 245s. Bonus: in device mode LOKI can also *monitor*
-BREQ/BINT (useful for diagnostics).
-
-#### Hardware interlock and GPIOs
-
-- **J5 MODE jumper drives U17 /OE directly** (10 k pull-up; jumper fitted = CPU mode = outputs
-  enabled). With the jumper open, U17 can never drive anything, whatever the firmware does — a real
-  ND crate is protected from a CPU-mode bug.
-- Pull-ups on the six U19 inputs and the two U14 /OE inputs keep every new driver released while U17
-  is disabled or at power-up (~8 resistors, or two 4× arrays).
-- The MODE strap is read through U18 bit 7, which **frees GPIO3**.
-- New strobes: `OE_STAT_n` on **GPIO3** (module 2.2 k pull-up keeps U18 off at boot) and `LE_CTL` on
-  **GPIO25** (the module LED acts as a weak pull-down, so CLK idles low; the LED flickers on writes).
-- **Net GPIO cost: 0** beyond GPIO3 + GPIO25.
-
-### 5. Timing reality
-
-The handshake inputs (BDRY, BINPUT, BAPR, BDAP) and BAPR/BDAP/BDRY/BINPUT outputs stay on direct
-GPIOs, so PIO can react to them in tens of ns. BIOXE/BINACK/BMEM/BREF/IDENT/GRANT go through U17, so
-each change is one DBUS write (~20–40 ns at 150 MHz PIO), time-shared with the BD data path.
-
-Estimated IOX output cycle: 3 address writes + 3 data writes + 2 control writes + BDRY wait →
-roughly 0.5–1.5 µs, versus 200–320 ns on a real ND-100. That is protocol-correct and well inside the
-8 µs bus timeout, but **not cycle-exact** — acceptable for a test bench driver. A refresh cycle every
-15 µs (only needed with real ND DRAM cards) costs a few % of bus time.
-
-### 6. Things CPU mode needs outside LOKI
-
-- **Bus pull-ups/termination.** On a real system the CPU card carries the pull-ups for BREQ, BINT,
-  LOAD/STOP/… and (per the 3202D traces) the 4.7 k BD pull-up networks. A LOKI in slot 1 does not
-  have them. Put them on the **test backplane** (it is a separate PCB in the plan anyway), rather than
-  as a fitted/unfitted option on LOKI — that keeps one LOKI BOM for JLCPCB.
-  **Correction (2026-11-30):** ND's "ND-100-BUS termination" sheet (General Product Information,
-  30 June 1988; typed out in NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) puts
-  the bus termination on the **backplane**, at both ends: BD0–23 220 Ω to +5V / 330 Ω to GND
-  (idle 3.0 V); 20 control lines 180/390 Ω to +5V (idle 3.4 V); BREF, BDRY, BINACK, BMCL, BMEM,
-  BMINH 180/390 Ω to +5V standby; PA0–3 and the three daisy-chain pairs not terminated. So the
-  pull-ups that hold the bus up are not a CPU-card feature; the 3202D's own pull-ups (read from its
-  traces) sit in parallel with them. A test backplane built to that sheet (as ND-Schematics'
-  4-slot `324409` backwiring is) already gives CPU mode its termination, and every driver on the
-  bus must then sink about 50 mA per control line / 40 mA per BD line at a valid LOW.
-- **Memory.** With no ND memory card, the CPU-mode LOKI must answer DMA memory cycles itself (BMEM +
-  BDRY + data) — possible with the existing device-mode response path, firmware only.
-- Front panel signals are not supported (would need another '245 and pull-ups).
-
-### 7. Cost on the board
-
-| Item | Amount |
-|---|---|
-| ICs | +2 SOIC-20, +1 SOIC-14 (all existing LCSC parts) |
-| Passives | +3 × 100 nF, ~9 resistors |
-| Area | ≈ 420 mm² incl. courtyards (fits the empty top-left area of the 99.8 × 99.8 mm board) |
-| Routing | DBUS to 2 more chips (9 loads total), ~14 more J1 nets (A12, B14, B18, C17 new; BIOXE, BINACK, BMEM, BMCL, BREQ, BINT10–13 get a second connection) |
-| Layers | realistic on 4 layers; very tight on 2 |
-| Firmware | PIO cycle generator, software BCU (BREQ → GRANT), refresh timer, IDENT sequencer |
-
-### 8. Verdict
-
-**Possible with one BB48R.** The 8-bit internal bus already used for BD and BINT can carry the
-missing control and status signals through one more latch and one more buffer. The cost is three
-cheap ICs already in the BOM, about a dozen passives, GPIO3 + GPIO25, a hardware interlock via the
-MODE jumper, and a bus-master firmware that is slower than a real ND CPU but protocol-correct.
-
-What it is not: a drop-in ND-100 CPU replacement — no instruction execution, no panel, not
-cycle-exact, and it relies on the test backplane for bus termination.
-
-Decision points:
-1. Add CPU mode to rev1 (U17/U18/U19 + interlock), or keep rev1 controller-only and reserve the
-   space/pins for rev2?
-2. Is refresh (BREF) needed, i.e. will the test rig contain real ND DRAM memory cards?
-3. Will the test backplane carry the bus pull-ups/termination? (A backplane built to ND's 1988
-   termination sheet does - see the correction in §6.)
-
----
-
-## Part 2 — Which board should be the CPU? (dual LOKI vs. Olimex CPU card vs. Tang CPU card)
-
-### 9. What a CPU card is, electrically (ND-120 3202D, from the C-connector reference)
-
-The CPU card is the **mirror image** of a controller: what is an input on LOKI is an output on the
-CPU card, and it also carries the bus **pull-ups** that controllers rely on. (Correction 2026-11-30:
-what controllers rely on is the **backplane** termination at both ends of the bus, per ND's 1988
-"ND-100-BUS termination" sheet - see §6. The CPU-card pull-ups below are in parallel with it. In the
-table, PANREQ (A17) is named SEMRQ and BPERR (B18) BPARERR on that sheet; the A17 name is an open
-disagreement between ND's 1980 and 1988 tables.)
-
-| Group | Signals | CPU card drive / receive |
-|---|---|---|
-| Data/address | BD0–23 | tri-state push-pull out (74AS648), latched in (74ALS534); **4.7 k pull-ups ×24 on the CPU card** |
-| Open-collector outputs | BAPR, BINPUT, BDAP, BMEM, BREF, BMCL, RUN, BMINH, PANREQ | open drain ('07 / '06 / '38 style on ND's cards; MOSFETs on LOKI, chips §7) |
-| Tri-state push-pull outputs | BIOXE, BINACK, BDRY, OUTIDENT, BERROR | 74F241 (enabled only in its own bus phase) |
-| Push-pull output | OUTGRANT | 74F00 (point-to-point daisy chain) |
-| Inputs **with pull-up on the CPU card** | BREQ, BINT10–13, BINT15, LOAD, STOP, CONTINUE, RESTART | 74F244 + pull-ups (10 lines) |
-| Inputs without pull-up (read-back) | BAPR, BDAP, BDRY, BINPUT, BPERR, PANREQ | 74F244 |
-
-About **46 distinct bus lines** (24 BD + ~22 control), plus ~34 pull-up resistors that live on the
-CPU card. With the LOKI-style 8-bit internal bus, the host needs about **32 pins**:
-15 for the BD path (DBUS0–7, 3× OE_IN, 3× LE_OUT, BD_OE), ~14 direct fast handshake lines
-(BAPR, BDAP, BDRY, BINPUT in/out, BIOXE, BINACK, BMEM, OUTIDENT, OUTGRANT, BREQ) and ~3 strobes for a
-slow control latch + status buffer (BREF, BMCL, RUN, BMINH, BINT, panel lines, BPERR).
-
-### 10. The three options
-
-| | **A. Dual-mode LOKI** | **B. Dedicated CPU card, Olimex BB48R** | **C. Dedicated CPU card, Tang Nano 20K** |
-|---|---|---|---|
-| What runs the "CPU" | RP2350 firmware (bus-protocol generator) | RP2350 firmware (protocol generator, or a software ND-100 emulator using the 8 MB PSRAM) | **FPGA ND-120 core** (nd-120 repo) — real instruction execution |
-| Pins needed / available | 15 extra signals squeezed into a full 48-pin map via latch + buffer | ~32 (+7 ESP link) of 48 — **comfortable**, fast lines can all be direct | ~32 of **34** usable Tang header balls — **fits, but no spare** |
-| Bus timing | 0.5–1.5 µs per cycle (control lines go through a latch) | ~real ND timing possible (PIO, direct lines) | real ND timing, cycle-accurate possible |
-| Pull-ups / termination | not on LOKI (would need a BOM variant) → must be on the test backplane | **on the card**, as on a real CPU card | **on the card** |
-| (2026-11-30) | ND 1988 sheet: termination belongs on the **backplane** for all three options | same | same |
-| Push-pull outputs (BIOXE, BINACK, OUTIDENT…) | open-drain stand-ins | proper tri-state drivers ('125/'244) | proper tri-state drivers |
-| Memory for DMA tests | RP2350 answers memory cycles | RP2350 / PSRAM answers memory cycles | Tang's on-package SDRAM |
-| New PCB | no (rev1 grows +3 ICs, tight on 100×100) | yes | yes |
-| Re-use from LOKI | everything | Backplane, BusData slices, BusControl sheets, power entry, firmware PIO/HAL | same hardware sheets; firmware replaced by Verilog |
-| Level conversion 3.3 V ↔ 5 V TTL | as LOKI (LVC, 5 V-tolerant inputs) | same | same (Tang I/O is 3.3 V LVCMOS, not 5 V tolerant — everything through LVC parts) |
-| Risk / effort | low HW, medium FW, compromises LOKI layout | medium HW (mostly copy), medium FW | medium HW (copy), **high** FPGA effort, depends on the ND-120 core's maturity |
-| What you get | a bench exerciser for device cards | a fast bench exerciser; could grow into an emulator | a real ND-120 CPU replacement card |
-
-### 11. Recommendation
-
-1. **Keep LOKI controller-only.** It stays 99.8 × 99.8 mm, one BOM, routable, and focused. Keep J5
-   as a CONFIG jumper (e.g. "never drive the bus" safe-boot). Reserve nothing else.
-2. **Make the CPU a separate card**, designed once as a "mirror LOKI": same J1 footprint, same
-   BD slice architecture, but with the CPU-side drivers (tri-state BIOXE/BINACK/BDRY/OUTIDENT,
-   push-pull OUTGRANT, open-drain BAPR/BMEM/BREF/BMCL/RUN) and the ~34 CPU-card pull-ups on board.
-3. **Pick the brain by goal:**
-   - If the goal is **running real ND software** on a modern CPU card → **C (Tang Nano 20K)**. It is
-     what the nd-120 core and the existing Tang rig are heading towards. Budget the 34 balls
-     carefully (§9 needs ~32); a bigger Gowin board would remove the squeeze.
-   - If the goal is **testing LOKI cards soon** → **B (Olimex)**. Same MCU, toolchain and PIO
-     know-how as LOKI, plenty of pins, can be built before the FPGA core is ready.
-   - Both can share the same bus-interface schematic; only the module footprint and pin map differ.
-
-## LOKI-CPU — analysis of a dedicated ND-100/120 CPU-slot card
-
-*(Was `hardware/kicad/rev1/vector-rev1/LOKI-CPU-CARD-ANALYSIS.md`.)*
-
-Status: architecture analysis, no schematic yet. Working name **LOKI-CPU**. Bus facts from
-[ND-100-BUS-C-CONNECTOR.md](https://github.com/RetroCoreLabs/NDInsight/blob/main/SINTRAN/Devices/BusSignals/ND-100-BUS-C-CONNECTOR.md) in NDInsight (ND-120 3202D CPU traces); LOKI facts from the rev1 netlist.
-Companion to `HARDWARE.md` (which compared dual-mode LOKI vs. separate card).
-
-> **Correction (2026-11-30) - bus termination is on the backplane.** ND's "ND-100-BUS termination"
-> sheet (General Product Information, 30 June 1988; typed out in NDInsight
-> `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) terminates the bus on the **backplane** at
-> both ends: BD0–23 220 Ω to +5V / 330 Ω to GND (idle 3.0 V); 20 control lines (including BREQ,
-> BINT10–13/15, LOAD, RESTART, CONTINUE, STOP) 180/390 Ω to +5V (idle 3.4 V); BREF, BDRY, BINACK,
-> BMCL, BMEM, BMINH 180/390 Ω to +5V standby; PA0–3 and the daisy-chain pairs not terminated. The
-> "CPU-card pull-ups" below copy what the 3202D carries; they are not what holds the bus up, and on a
-> backplane built to that sheet LOKI-CPU does not need them (each one only adds about 1 mA to every
-> driver's sink load). Whether to keep them is **open**. Every driver on the bus must sink about
-> **50 mA** per control line (49.1 mA at 0.4 V) and **40 mA** per BD line (39.4 mA at 0.4 V).
-> Pin names: A17 is PANREQ in the 1980 table but SEMRQ on the 1988 sheet (open disagreement); B18
-> BPERR is BPARERR on the 1988 sheet.
-
-### 1. Purpose and scope
-
-A card for the **CPU slot** of an ND-100 crate / LOKI test backplane that does everything the bus
-sees from the 3202D CPU card:
-
-- master IOX/IOXT, IDENT PLxx and memory cycles; answer DMA memory cycles when no ND memory card is
-  fitted,
-- be the **BCU**: arbitrate BREQ, originate the OUTGRANT and OUTIDENT daisy chains,
-- generate BREF (refresh), BMCL (master clear), RUN, BMINH,
-- receive BINT10–13/15, BPERR and the panel lines LOAD/STOP/CONTINUE/RESTART/PANREQ,
-- carry the **CPU-card pull-ups** (BD0–23 and the ten wired-OR control inputs).
-
-Brain: either a **Tang Nano 20K** (ND-120 core from the nd-120 repo → real instruction execution) or an
-**Olimex RP2350-PICO2-BB48R** (bus exerciser / software emulator). One PCB, host-agnostic (§4).
-
-### 2. Signal list — what the CPU card drives and receives
-
-| Signal | J1 | CPU card role | 3202D driver | LOKI-CPU driver | Host class |
-|---|---|---|---|---|---|
-| BD0–23 | A/C 3–10, B 3–10 | drive addr+data / read data | 74AS648 3-state / 74ALS534 | 3× 74LVC574 out-latch + 74LVT16245B (as rev1; a 74LVC245 is too weak) / 3× 74LVC574 in-latch | muxed (DBUS) |
-| BAPR | A20 | drive + read back | 7407 OC | open drain (MOSFET; a 74LVC07 is too weak) | fast direct |
-| BDAP | C18 | drive + read back | 7438 OC | open drain (MOSFET; a 74LVC07 is too weak) | fast direct |
-| BMEM | C20 | drive | 7438 OC | open drain (MOSFET; a 74LVC07 is too weak) | fast direct |
-| BINPUT | A18 | drive + read back | 7407 OC | open drain (MOSFET; a 74LVC07 is too weak) | fast direct |
-| BIOXE | C19 | drive | 74F241 3-state | 74LVC125/244 | fast direct |
-| BINACK | B19 | drive | 74F241 3-state | 74LVC125/244 | fast direct |
-| BDRY | A19 | read; drive only when the card answers as memory | 74F241 3-state / '244 in | 74LVC125 (enable only in own phase) + '14 in | fast direct |
-| OUTIDENT | C22 | originate IDENT chain | 74F241 3-state | 74LVC125 | fast direct |
-| OUTGRANT | C23 | originate GRANT chain | 74F00 push-pull | 74LVC125 (always enabled) | fast direct |
-| BREQ | C12 | read (arbiter) | 74F244 + pull-up | 74LVC14 + 4.7 k pull-up | fast direct |
-| BREF | A12 | drive | 7407 OC | open drain (MOSFET; a 74LVC07 is too weak) | control latch |
-| BMCL | B20 | drive + read back | 7406 OC | open drain (MOSFET; a 74LVC07 is too weak) | control latch / status |
-| RUN | B14 | drive | 7407 OC | open drain (MOSFET; a 74LVC07 is too weak) | control latch |
-| BMINH | B23 | drive (power sequencing) | 7407 OC | open drain (MOSFET; a 74LVC07 is too weak) | control latch |
-| BERROR | B21 | drive (reserved) | 74F241 | 74LVC125 | control latch |
-| PANREQ | A17 | drive + read | 7438 OC / '244 | open drain (MOSFET) + status | control latch / status |
-| BINT10–13, 15 | A15, C15, A16, C16, C17 | read | 74F244 + pull-ups | status buffer + 4.7 k pull-ups | status (polled) |
-| LOAD, RESTART, CONTINUE, STOP | B12, B13, B15, B16 | read (panel) | 74F244 + pull-ups | status buffer + 4.7 k pull-ups | status |
-| BPERR | B18 | read | 74F244 | status buffer | status |
-| INIDENT / INGRANT | A22 / A23 | not used in the CPU slot | — | NC (or test point) | — |
-| INCONTR → OUTCONTR | A21 → C21 | reserved chain | — | 0 Ω pass-through (as LOKI R25) | — |
-| PA0–3, BLANK, BCRQ | — | I/O cards only | — | NC | — |
-| POW SENSE | A/B/C 29 | power-fail detect (BINT14 internal) | analogue | optional comparator → status | status |
-
-Totals: 24 BD lines + 26 control lines. **Pull-ups on the card:** 24 × 4.7 k on BD (6 × 4-resistor
-arrays) + 10 × 4.7 k on BREQ, BINT10–13/15, LOAD, RESTART, CONTINUE, STOP. Values follow the 3202D
-BD networks (4.7 k); the control-input pull-up value is not in the reference — 4.7 k assumed.
-
-### 3. Block diagram
-
-```
- host module          host-side translators        bus-logic domain (3.3 V)          ND bus (5 V TTL)
- (Tang / Olimex)      VCCA = host VCCIO            (LOKI glue, proven)               J1 DIN41612 3x32
- ┌──────────┐  DBUS0-7 ┌───────────┐  DBUS0-7  ┌─ 3× 574 out-latch → 3× 245 ─┐    BD0-23 + 24× 4.7k
- │          │◄───────►│ 74LVC8T245 │◄────────►├─ 3× 574 in-latch  ◄──────────┤◄─► 
- │  FPGA /  │ strobes │ 74LVC1T45/ │ strobes   ├─ ctrl 574 → OD  / '125 ─────┤──► BREF BMCL RUN BMINH BERROR
- │  RP2350  │────────►│ 2T45 / 4T  │──────────►├─ status 245 ◄─ '14 ◄────────┤◄── BINT, panel, BPERR (+pull-ups)
- │          │ fast IO │            │ fast IO   ├─ OD  / '125 / '14 ──────────┤◄─► BAPR BDAP BMEM BINPUT BIOXE
- └──────────┘◄──────►└───────────┘◄─────────►└─────────────────────────────┘    BINACK BDRY OUTIDENT OUTGRANT BREQ
-```
-
-### 4. Voltage levels — 3.3 V or 1.8 V host
-
-**Tang Nano 20K:** Sipeed's datasheet/schematic state the header banks run at **VCCIO 3.3 V** and are
-**not 5 V tolerant**; the repo's `nd120_tang20k_rig.cst` already uses `LVCMOS33` on all 34 balls.
-That is *[to confirm on your board's schematic]* — and other candidate FPGA boards (Primer 25K,
-Mega) do have 1.8 V banks. So the card is designed not to care:
-
-- **Bus-logic domain fixed at 3.3 V** — the same 74LVC574/245/07/125/14 glue as LOKI. It must stay
-  ≥ 3.0 V: at 1.8 V its push-pull highs (BD, BIOXE, BINACK, OUTIDENT, OUTGRANT) would be below the
-  2.0 V TTL V_IH. LVC inputs and open-drain outputs tolerate the 5 V bus; push-pull 3.3 V highs meet
-  TTL levels (as on LOKI).
-- **Host-side dual-rail translators** between host and glue, A side powered from the host's own
-  VCCIO pin (1.65–3.6 V or wider), B side 3.3 V:
-  - DBUS0–7 (bidirectional): **74LVC8T245** (direction pin from host, or SN74AXC8T245),
-  - strobes and fast lines (unidirectional): **74LVC1T45 / 2T45 / 4T245**-class.
-  With a 3.3 V host these are just buffers; with a 1.8 V host they translate. One PCB, any host.
-- Optional upgrade: make the three BD transceivers **74LVC8T245 with VCCB = 5 V**, giving real 5 V
-  push-pull highs like the 74AS648. Not required (LOKI uses 3.3 V highs).
-- Translator propagation adds ≈ 4–8 ns per stage — small against the ND bus's ~100 ns windows.
-
-*Verify LCSC/JLC stock for the translators before committing; they are typically "extended" parts.*
-
-### 5. Host pin budget (LOKI-style 8-bit internal bus)
-
-| Group | Pins |
-|---|---|
-| DBUS0–7 (+ DBUS direction for the 8T245) | 9 |
-| OE_IN_0–2, LE_OUT_0–2, BD_OE | 7 |
-| Fast outputs: BAPR, BDAP, BMEM, BINPUT, BIOXE, BINACK, OUTIDENT, OUTGRANT | 8 |
-| Fast inputs: BDRY, BINPUT, BAPR read-back, BREQ | 4 |
-| BDRY output + its enable | 2 |
-| Control latch LE (+ /OE held off by pull-up until init) | 1 |
-| Status buffers ×2 (BINT ×5, panel ×5, BPERR, BMCL, POW-fail, spare) /OE | 2 |
-| **Total** | **≈ 33** |
-
-- **Tang Nano 20K: 34 usable header balls → fits with ~1 spare.** Moving BAPR read-back and BDRY-out
-  enable onto the status/control latches buys 2 more. Tang's USB-UART/JTAG are on the on-board
-  BL616, not on the headers.
-- **Olimex BB48R: 48 → ~15 spare** (enough to keep the ESP32-S3 link from LOKI if wanted).
-
-### 6. Timing feasibility
-
-- FPGA host: a full IOX cycle is FPGA-clocked (27 MHz osc, PLL to ~100 MHz); latch writes take one
-  clock, so ND-native 200–320 ns CPU cycles and ~550 ns DMA cycles are achievable; refresh every
-  15 µs costs ~2 % bus time.
-- RP2350 host: PIO at 150 MHz, latch writes ~10–30 ns; ND-native timing achievable for the fast
-  handshake; IDENT/DMA arbitration in PIO + C.
-- 8 µs bus timeout must be implemented by the card (abort + BINT14-equivalent to the core).
-
-### 7. Size, layers and BOM (estimate)
-
-| Item | Qty |
-|---|---|
-| BD path: 74LVC574 ×6, 74LVT16245B ×2 (first written as 74LVC245 ×3) | 8 |
-| Control: open-drain MOSFETs (one per driven line; first written as 74LVC07 ×2), 74LVC125 ×2 (or '244 ×1 + '125 ×1), 74LVC14 ×1, control 574 ×1, status 245 ×2 | 8 |
-| Host translators: 74LVC8T245 ×1, 4T/2T/1T45 ×3–4 | 4–5 |
-| Pull-ups: 6 × 4-array (BD) + 10 discrete, decoupling ~22 × 100 nF, bulk | ~45 |
-| Host module | Tang Nano 20K (hand-fit on 2 × 20-pin sockets) or BB48R |
-| J1 DIN41612 3×32 male horizontal (TE 5650473-5, as LOKI) | 1 |
-
-≈ 21 ICs, ~5500 mm² of parts incl. J1 and module → **fits 100 × 100 mm on 4 layers** (inner GND +
-3.3 V/5 V), tight. Same JLCPCB process as LOKI; the module is a hand-fit/socketed part.
-
-### 8. Re-use from LOKI rev1
-
-Copy as-is: Backplane sheet (J1 + pinout + supply naming), BD slice sheet (574/245 ×3), power entry
-(F1, OR-ing diodes, TVS), placement pattern (slices beside J1 rows 3–10, control beside rows 12–23).
-Change: BusControl becomes the mirror (drivers ↔ receivers swapped, '125 tri-state drivers, chain
-originators), plus CPU pull-ups, control latch, status buffers, host translators.
-
-### 9. What LOKI-CPU cannot do on its own
-
-- Execute ND software — only with the Tang + ND-120 core (its maturity is the main project risk).
-- Front panel UI: lines are received, but a panel (or a USB/serial "virtual panel") is separate.
-- Memory: if no ND memory card is fitted, memory lives in the host (Tang SDRAM / BB48R 8 MB PSRAM).
-
-### 10. Open questions
-
-1. Host: **Tang Nano 20K** (real ND-120) or **Olimex** first? (One PCB can't easily carry both
-   footprints; pick one, keep the translator-isolated interface so the other can follow.)
-2. Board size: stay ≤ 100 × 100 mm (cheapest JLC tier) or allow larger for easier routing?
-3. Will ND DRAM memory cards be in the test crate (decides BREF and memory emulation)?
-4. Front panel / POW SENSE power-fail detection needed in rev A?
-5. Confirm the Tang Nano 20K header VCCIO on your board's schematic (expected 3.3 V).
-
----
-
-### 11. Control panel as a separate board (serial link to the host)
-
-Idea: the ND front-panel controls — key switch (e.g. LOCK), push-buttons (STOP, LOAD, CONTINUE,
-RESTART, MCL), indicators (RUN, …) — live on a **panel board** that talks to the LOKI-CPU host over a
-serial link. The panel is emulated; the CPU core sees the same events it would get from the real lines.
-
-#### What moves where
-
-| Function | Original ND path | With a panel board |
-|---|---|---|
-| STOP, LOAD, CONTINUE, RESTART | wired-OR bus lines B16, B12, B15, B13 (CPU crate) | panel buttons → link → core; bus lines kept **pulled up** on LOKI-CPU, not received in rev A |
-| MCL (master clear) button | panel → CPU → BMCL | panel → link → core → BMCL driver (already on the card) |
-| Key switch (LOCK/ON/STANDBY) | panel-internal (disables buttons) | panel MCU logic; state reported over link |
-| RUN lamp | CPU drives RUN (B14) | still driven on the bus **and** reported to the panel |
-| PANREQ | panel ↔ CPU semaphore (A17) | handled in the link protocol; bus line kept pulled up (optional driver) |
-| Lamps / displays | panel hardware | panel MCU drives LEDs/display from link messages |
-
-The **bus lines stay terminated** (pull-ups on LOKI-CPU), so any diagnostic card that drives them still
-sees correct levels; receiving them can be added later via the second status buffer (fit/no-fit).
-
-#### Link choice
-
-| Link | Host pins | Notes |
-|---|---|---|
-| SPI | 4 (SCK, MOSI, MISO, CS) + IRQ | fast, but fragile over a ~0.5–1 m ribbon to the crate front |
-| **UART** | **2** (TX, RX) | 1–3 Mbaud is far more than a panel needs; easy framing; tolerant of cable length |
-| UART over **RS-485** | 2 | add a transceiver pair for a long / noisy run; same firmware |
-| I²C to expanders | 2 | panel without an MCU (PCA9555 etc.); fine at 100–400 kHz, short cable only |
-
-**Decision (2026-11-27): UART (optionally RS-485)** with a small MCU on the panel board (RP2040 / ESP32-S3).
-That MCU does debouncing, key-lock logic, LEDs/display, and can also offer a USB or Wi-Fi "virtual
-panel". SPI is fine for the Olimex host (pins to spare) but costs the Tang 2 pins it does not have.
-
-#### Effect on the Tang pin budget (§5)
-
-| Change | Pins |
-|---|---|
-| Panel lines no longer received → one status buffer instead of two | −1 |
-| Panel link (UART) | +2 |
-| Move BAPR read-back and BDRY-out enable onto status/control latch | −2 |
-| **New total** | **≈ 32 of 34** (2 spare) |
-
-With SPI instead of UART it would be 34 of 34 — no spare, not recommended on the Tang.
-
-#### Panel board sketch
-
-- MCU (RP2040 or ESP32-S3), key switch, 5–8 push-buttons, RUN + status LEDs, optional address/data
-  display (LED matrix or OLED).
-- Connector to LOKI-CPU: 4–6 pins (TX, RX, GND, +5 V or +3.3 V, optional RESET/IRQ); 3.3 V logic on
-  both ends, so no level shifting (the LOKI-CPU host-side translators handle a 1.8 V host).
-- Power from the crate via LOKI-CPU, or USB-C on the panel itself.
-- Open: which buttons/indicators the real ND-100/120 panel has, so the emulation matches it.
-
-
-#### Panel / console connector — modelled on the CYD "P1" serial port (decision 2026-11-27, revised)
-
-Reference: ESP32 Cheap Yellow Display (ESP32-2432S028R) `P1`, per
-https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/PINS.md — a **4-pin 1.25 mm**
-(Molex PicoBlade-style / "JST 1.25") connector: **VIN (5 V), TX, RX, GND**; 3.3 V logic; on the CYD
-the TX/RX lines are ESP32 GPIO1/GPIO3, shared with its CH340 USB-serial chip.
-
-**RetroCoreLabs UART connector convention (applies to every card: LOKI, LOKI-CPU, panel, CYD):**
-every card uses *exactly* the CYD P1 pinout **seen from the card itself** — no crossover on any board,
-no crossover cable. See `HARDWARE.md` for the shared rule set.
-
-| Pin | Name | Net on any RCL card | Direction (from this card) |
-|---|---|---|---|
-| 1 | VIN | `UART_5V` (5 V via polyfuse; may be source or sink, see below) | power |
-| 2 | TX  | `UART_TX` — this card's UART TX (through 1 kΩ) | out (default) |
-| 3 | RX  | `UART_RX` — this card's UART RX (through 1 kΩ) | in (default) |
-| 4 | GND | GND | — |
-
-Rules:
-
-- **Straight 1:1 cable, TX meets TX.** Two cards with the identical pinout put TX on TX; the link is
-  made by one end **swapping TX/RX in software**. Convention: the *host/master* card (LOKI, LOKI-CPU)
-  swaps; the *peripheral* (CYD, panel board) keeps its native mapping. On the CYD this matters because
-  its GPIO1/GPIO3 are hard-wired to the CH340 — the CYD side should not swap.
-- How to swap: Tang FPGA — any pin can be TX or RX (constraint / RTL parameter / runtime register);
-  RP2350 — **PIO UART** on any two pins; ESP32-S3 — UART signals routed through the GPIO matrix
-  (`uart_set_pin(…, tx=IOx, rx=IOy)` with the two pins exchanged).
-- **1 kΩ series resistors on both lines are mandatory on every card.** Before firmware has decided
-  which end swaps, both ends may drive the same line; through 2 × 1 kΩ that is \(3.3\,\text{V} / 2\,\text{k}\Omega \approx 1.6\,\text{mA}\)
-  — harmless. They also limit contention with the CYD's CH340 when its USB is plugged in.
-- **Power (pin 1):** a card that supplies the link feeds `UART_5V` from its 5 V rail through a ~500 mA
-  polyfuse **and a series Schottky** (source-only: pin 1 can never back-feed the card). Two supplying
-  cards joined 1:1 then simply diode-OR, whichever rail is higher wins. A CYD draws roughly
-  100–250 mA at 5 V (backlight dominated) [estimate — measure].
-- **Levels:** 3.3 V both sides. On a 1.8 V host the two lines go through the host-side translators
-  (74LVC1T45/2T45) like every other host signal.
-- **ESD:** low-capacitance TVS array on TX/RX and on `UART_5V` (user-plugged connector at the crate front).
-- **Silkscreen:** "1 5V  2 TX  3 RX  4 GND" next to the connector, pin-1 marker.
-- **Host pins:** 2 (UART TX/RX) — already counted in the Tang budget (§11: ≈ 32 of 34).
-- Optional 5th function (CYD has none on P1): if a panel RESET/IRQ is wanted later, add it on a
-  separate connector rather than breaking P1 compatibility.
-- JLC: SMD right-angle 1.25 mm 4-pin PicoBlade-compatible header; verify pin-1 orientation against a
-  CYD cable before ordering.
+## Related boards: ODIN and Bifrost
+
+LOKI is a card of devices. It needs a CPU and a backplane, a real ND-100 crate or these two:
+
+- **[ODIN](https://github.com/RetroCoreLabs/ODIN)** is the CPU card: the ND-120 CPU in an FPGA (a Tang Nano 20K
+  module) on a card with LOKI's bus latches and drivers. It goes in slot 1. LOKI itself cannot be the CPU: it
+  has no drivers for the lines only a CPU drives, such as BINACK~, BMEM~ and the start of the two daisy
+  chains.
+- **[Bifrost](https://github.com/RetroCoreLabs/Bifrost)** is a backplane with four slots, C connector only, with ND's
+  termination, the daisy chains and the slot numbers wired as on ND's own.
+
+### Control panel as a separate board
+
+The front panel of an ND-100 (the buttons STOP, LOAD, CONTINUE, RESTART and MCL, the key switch, the RUN lamp)
+belongs to the CPU, not to LOKI. For ODIN it is a small board of its own with a microcontroller, on a UART
+with the connector described above under "UART / console". ODIN has that connector; what is sent over it is
+described in ODIN's `docs/BUS-INTERFACE.md`, "Control-panel UART".
 
 ## The Olimex RP2350-PICO2-BB48R module
 
@@ -1751,7 +1199,7 @@ GPIO20–23, so one PIO `IN PINS, 12` reads a DBUS byte and the triggers togethe
 
 ### The microSD slot is SPI only
 
-4-bit SDIO is not possible on the BB48R. Checked three ways on 29 July 2026 (firmware pin map,
+4-bit SDIO is not possible on the BB48R. Checked three ways (firmware pin map,
 schematic net trace, Olimex pinout `docs/olimex/RP2350-PICO2-BB48-pinout.png`): the socket
 (`MICRO_SD1` in `docs/olimex/PICO2-BB48_Rev_A.kicad_sch`) brings out only CLK, CMD, DAT0 and CS.
 Socket pin 2 (CD/DAT3/CS) is the SPI chip select (GPIO9); DAT1 (pin 8) and DAT2 (pin 1) end at the
@@ -1772,327 +1220,9 @@ runs from (J2 pin 1).
 
 The BB48R BOM is not in the Olimex repository. `PICO2-BB48_Rev_A_BOM.csv` is the **base BB48**:
 `U1 W25Q16` (2 MB) fitted, while `U4 W25Q128` (16 MB flash), `U5 APS6404L` (8 MB PSRAM) and
-`R19`–`R23` (10 k SD pull-ups) are all `NA`, not fitted. One schematic covers both variants. So the
-original design's claim that the BB48R has *"pull-ups already populated (R19-R23)"* is
-**unverified**: the only BOM we have says otherwise. Check the actual board before relying on it
-for SD.
-
-## Backplane (a separate future board)
-
-The Backplane is a separate PCB that holds multiple controller cards plus a CPU card (real ND-100 CPU or our CPU-mode controller). It provides bus routing, power distribution, and physical card mounting.
-
-> **No version numbering**: This is the **Backplane**, not "Backplane V1" or similar. There is one backplane design.
-
-### Reference Design
-
-The retrobrewcomputers ECB Backplane-4 is a good reference for layout principles:
-- https://www.retrobrewcomputers.org/doku.php?id=boards:ecb:backplane-4:start
-
-Key takeaways:
-- Multiple slot positions on a single PCB
-- Star-grounded power distribution
-- Clear silkscreen labeling per slot
-- Power LED + power switch
-- Standard PC PSU connector for power
-
-### Backplane Specifications
-
-| Feature | Value |
-|---------|-------|
-| Slot count | **4-8 slots** (configurable, recommend 4 for first version) |
-| Slot connector | **DIN 41612 Type C, 96-pin (3 rows × 32 pins, rows A/B/C), female receptacle, vertical through-hole, 2.54 mm (0.1") pitch** |
-| Connector mounting | Vertical THT -- the connector body sits perpendicular to the backplane PCB so cards plug in from above |
-| Slot spacing | 0.6" (15.24 mm) standard ND-100 backplane spacing |
-| Card form factor | Standard ND-100 card height + custom width |
-| Power input | **Molex 15-24-4745** (Farnell 1391827) -- standard PC PSU 4-pin connector |
-| Power rails | +5V, +12V (and GND) from PC PSU; -12V optional from PC PSU |
-| Power switch | SPST toggle, breaks +5V (and +12V) input |
-| Power LED | Green LED indicating bus power is on |
-
-> **Connector clarification**: The receptacle is the **3 rows × 32 pins = 96-pin DIN 41612 Type C female socket, vertical through-hole, 2.54 mm pitch**. The mating part on the controller card is the corresponding male connector. JLCPCB does not stock DIN 41612 in their assembly library, so these are sourced separately (Farnell, Mouser, RS) and **hand-soldered** during board bring-up.
-
-### Power Connector
-
-**Molex 15-24-4745** (Farnell order code **1391827**) is the standard PC PSU 4-pin Molex connector used for floppy/HDD power. This makes it trivial to power the backplane from any standard PC PSU.
-
-| Pin | Wire Color | Function |
-|-----|-----------|----------|
-| 1 | Yellow | +12V |
-| 2 | Black | GND |
-| 3 | Black | GND |
-| 4 | Red | +5V |
-
-This connector mates with the standard PC floppy/HDD power cable, eliminating the need for a custom PSU.
-
-### Backplane Block Diagram
-
-```mermaid
-flowchart TB
-    subgraph PSU["External PC PSU"]
-        PWR["+5V / +12V / GND<br/>via Molex 15-24-4745"]
-    end
-
-    subgraph BP["Backplane PCB"]
-        SW["SPST Power Switch<br/>(breaks +5V)"]
-        LED["Power LED<br/>(green)"]
-        FUSE["Fuse / polyfuse<br/>(optional protection)"]
-
-        subgraph SLOTS["Card Slots (4-8x DIN 41612)"]
-            S1["Slot 1: CPU card<br/>(real ND-100 or<br/>our CPU mode card)"]
-            S2["Slot 2: Device card<br/>(floppy/SMD/term/HDLC)"]
-            S3["Slot 3: Device card"]
-            S4["Slot 4: Device card<br/>(last in chain)"]
-        end
-
-        BUS["96-pin C bus signals<br/>(routed to all slots)"]
-    end
-
-    PWR --> SW
-    SW --> FUSE
-    FUSE --> BUS
-    SW --> LED
-    BUS --> S1
-    BUS --> S2
-    BUS --> S3
-    BUS --> S4
-
-    style PSU fill:#FFF3E0,stroke:#E65100,color:#E65100
-    style BP fill:#E3F2FD,stroke:#0D47A1,color:#0D47A1
-    style SLOTS fill:#E8F5E9,stroke:#2E7D32,color:#2E7D32
-```
-
-### Signal Routing Categories
-
-The 96 pins on the C connector fall into **four** routing categories on the backplane. Mixing them up will silently break the bus, so this is the most important section in the backplane design.
-
-| Category | How it is routed | Signals |
-|----------|------------------|---------|
-| **A. Shared bus** (parallel) | Single net per signal, bussed across **all** slot positions | BD 0-23, BAPR, BMEM, BIOXE, BINPUT, BINACK, BDAP, BDRY, BMCL, BREF, BREQ, BPERR, BINT 10-13, +5 V, +12 V, GND |
-| **B. Daisy chain** (slot-to-slot) | OUTPUT of slot N → INPUT of slot N+1. **No shared net.** Last slot's output is unconnected. | INGRANT/OUTGRANT, INIDENT/OUTIDENT, INCONTR/OUTCONTR |
-| **C. Slot-unique hard-wired** | Per-slot fixed wiring to GND or +3.3 V/+5 V. Different on every slot. | PA 0, PA 1, PA 2, PA 3 (Position Address) |
-| **D. CPU-crate-only** (optional) | Bussed across slots **only if** you have a control panel; otherwise pulled to safe levels | LOAD, RESTART, RUN, CONTINUE, STOP |
-
-Each category gets its own subsection below.
-
-### Category A -- Shared Bus Signals
-
-The bulk of the C connector is shared bus -- one net per signal, every slot connector pin tied to it. These are the data lines, address strobes, IO control, interrupts, refresh, and power rails. Just bus them across.
-
-| Group | Signals | Notes |
-|-------|---------|-------|
-| Data/address lines | BD 0-23 | All 24 lines, tri-state, bussed parallel |
-| Bus cycle control | BAPR, BMEM, BIOXE, BINPUT, BINACK, BDAP, BDRY, BMCL | All wired-OR or active drive |
-| Refresh + DMA | BREF, BREQ | BREF is CPU-out shared, BREQ is wired-OR DMA request |
-| Interrupts | BINT 10, BINT 11, BINT 12, BINT 13 | Wired-OR, shared across all slots |
-| Memory error | BPERR | Memory cards drive, CPU listens |
-| Power rails | +5 V, +12 V (and -12 V if PSU has it), GND | Distributed every slot |
-
-**Bus pull-ups** for the wired-OR signals (BAPR, BREQ, BINT 10-13, BDRY, BINPUT, BMCL) live on the **backplane** in this design (rather than relying on the CPU card). A 4.7 kΩ resistor to +5 V on each wired-OR signal makes the bus well-behaved even before the CPU card is plugged in. Place these in a single resistor array near the CPU slot.
-
-> **Superseded by ND's own rule (2026-11-30):** ND's "ND-100-BUS termination" sheet (General Product Information, 30 June 1988; typed out in NDInsight `SINTRAN/Devices/BusSignals/ND-100-BUS-TERMINATION.md`) terminates the real backplane at **both ends** of the bus, not with one 4.7 kΩ array: BD0-23 220 ohm to +5V / 330 ohm to GND (idle 3.0 V); 20 control lines 180/390 ohm to +5V (idle 3.4 V); BREF, BDRY, BINACK, BMCL, BMEM, BMINH 180/390 ohm to **+5V standby**; PA0-3, INCONTR/OUTCONTR, INIDENT/OUTIDENT, INGRANT/OUTGRANT not terminated. A backplane built to match the real machine uses those values; cards then need about 50 mA (control) / 40 mA (BD) of sink per line. The ND-Schematics 4-slot backwiring (`src/sheets/nd-100/324409-nd-100-backwiring-4-slot.rsc`) is wired from that sheet. In the list above, BPERR is named BPARERR on the 1988 sheet.
-
-### Category B -- Daisy-Chain Signals
-
-There are **three** daisy-chain pairs on the C connector. Each one originates at the CPU slot and walks through every slot in physical order. **Each pair is a sequence of point-to-point links, NOT a shared net.**
-
-| Pair | Input pin (A row) | Output pin (C row) | Purpose |
-|------|-------------------|--------------------|---------|
-| **INGRANT / OUTGRANT** | A23 | C23 | DMA bus-grant priority chain |
-| **INIDENT / OUTIDENT** | A22 | C22 | Interrupt-IDENT priority chain |
-| **INCONTR / OUTCONTR** | A21 | C21 | Bus-control priority chain (reserved for future, route it anyway so future cards work) |
-
-**Routing rule** -- this is what the user explicitly called out:
-
-```
-                    Slot 1 (CPU)        Slot 2              Slot 3              Slot 4 (last)
-                   ┌────────────┐     ┌────────────┐      ┌────────────┐      ┌────────────┐
-  (chain head) ─── │ OUTGRANT   │ ──> │ INGRANT    │      │ INGRANT    │      │ INGRANT    │
-   from CPU's      │            │     │ OUTGRANT   │ ──>  │ OUTGRANT   │ ──>  │ OUTGRANT   │ ──> n/c (chain end)
-   internal logic  └────────────┘     └────────────┘      └────────────┘      └────────────┘
-```
-
-Same pattern, **independently**, for INIDENT/OUTIDENT and INCONTR/OUTCONTR.
-
-**Concrete net naming** (for the schematic):
-
-```
-  GRANT_S1_OUT = CPU.OUTGRANT  ───>  Slot2.INGRANT
-  GRANT_S2_OUT = Slot2.OUTGRANT ──>  Slot3.INGRANT
-  GRANT_S3_OUT = Slot3.OUTGRANT ──>  Slot4.INGRANT
-  GRANT_S4_OUT = Slot4.OUTGRANT ──>  (no connect)
-
-  IDENT_S1_OUT = CPU.OUTIDENT  ───>  Slot2.INIDENT
-  IDENT_S2_OUT = Slot2.OUTIDENT ──>  Slot3.INIDENT
-  IDENT_S3_OUT = Slot3.OUTIDENT ──>  Slot4.INIDENT
-  IDENT_S4_OUT = Slot4.OUTIDENT ──>  (no connect)
-
-  CONTR_S1_OUT = CPU.OUTCONTR  ───>  Slot2.INCONTR
-  CONTR_S2_OUT = Slot2.OUTCONTR ──>  Slot3.INCONTR
-  CONTR_S3_OUT = Slot3.OUTCONTR ──>  Slot4.INCONTR
-  CONTR_S4_OUT = Slot4.OUTCONTR ──>  (no connect)
-```
-
-For an **N-slot backplane**, this is **3 × N nets** (or 3 × (N-1) point-to-point links plus 3 dangling chain ends). Do not be tempted to short these together "just in case" -- the OUTGRANT driver on the original 3202D is **74F00 push-pull** and will fight any other driver. Wiring two OUTGRANTs to the same net will damage chips.
-
-The **CPU slot is always the chain head** by convention. By construction, **slot N has higher priority than slot N+1** for all three chains. Plan slot ordering accordingly: put performance-critical or latency-sensitive controllers (HDLC, SMD) close to the CPU slot.
-
-### Category C -- Slot-Unique Hard-Wired Pins (PA 0-3)
-
-The Position Address pins are inputs to every controller card and tell the card which physical slot it lives in. They are **not connected** to a shared bus net; instead, the backplane PCB has **per-slot fixed wiring** to GND or +3.3 V/+5 V (level matches the card's input buffer).
-
-| Signal | Pin | Encodes |
-|--------|-----|---------|
-| **PA 0** | C13 | bit 0 |
-| **PA 1** | A13 | bit 1 |
-| **PA 2** | C14 | bit 2 |
-| **PA 3** | A14 | bit 3 |
-
-A 4-bit code allows **up to 16 distinct slot addresses**, plenty for any homebrew backplane.
-
-**Encoding scheme** (active LOW = 0, pull-up = 1):
-
-| Slot | PA3 | PA2 | PA1 | PA0 | Hex |
-|------|-----|-----|-----|-----|-----|
-| 1 (CPU) | 1 | 1 | 1 | 1 | F |
-| 2 | 1 | 1 | 1 | 0 | E |
-| 3 | 1 | 1 | 0 | 1 | D |
-| 4 | 1 | 1 | 0 | 0 | C |
-| 5 | 1 | 0 | 1 | 1 | B |
-| ... | ... | ... | ... | ... | ... |
-| 16 | 0 | 0 | 0 | 0 | 0 |
-
-> Note: the exact encoding (Gray code, binary, hex) is not pinned down by the bus spec -- I/O cards typically use these bits as a *tag* and the OS configures the device-number-to-slot mapping. The simplest scheme is **straight binary**, with slot 0 = CPU.
-
-On the PCB, each slot connector's PA0-3 pins go to **per-slot 0-ohm jumper pads** that select GND or +5 V. To change the slot address, depopulate the wrong jumper and populate the right one. No DIP switch, no rework -- just one resistor pad per bit.
-
-### Category D -- CPU-Crate-Only Signals (LOAD/RESTART/RUN/CONTINUE/STOP)
-
-These are control-panel signals on Row B pins 12-16. They are wired-OR shared bus signals, but only meaningful if you have a physical control panel or a diagnostic device.
-
-| Signal | Pin | Notes |
-|--------|-----|-------|
-| LOAD | B12 | Activate load microprogram (STOP mode only) |
-| RESTART | B13 | Start at address 20₈ (STOP mode only) |
-| RUN | B14 | CPU is currently running (CPU output) |
-| CONTINUE | B15 | Resume from STOP |
-| STOP | B16 | Force STOP mode |
-
-Backplane handling:
-
-- **If you have no control panel**: leave these as a **2x5 pin header** at one edge of the backplane. Pull LOAD/RESTART/CONTINUE/STOP to +5 V via 10 kΩ (inactive). Bring RUN out as an output. The header is for plugging in a panel later.
-- **If you have a control panel**: route the panel ribbon cable to that header.
-- **For our CPU-mode controller card**: the BB48R can drive these signals via firmware (it lives in the CPU slot). The header is still a useful debug interface.
-
-### Slot Layout (visual)
-
-```
-  +─── DIN 41612 socket per slot (vertical THT, 96-pin) ───+
-  │                                                       │
-  │  Slot 1     Slot 2     Slot 3     Slot 4              │
-  │  (CPU)      (Floppy)   (HDLC)     (last/SMD)          │
-  │  ┌───┐      ┌───┐      ┌───┐      ┌───┐               │
-  │  │   │ ───> │   │ ───> │   │ ───> │   │ ───> n/c      │  GRANT chain
-  │  │   │ ───> │   │ ───> │   │ ───> │   │ ───> n/c      │  IDENT chain
-  │  │   │ ───> │   │ ───> │   │ ───> │   │ ───> n/c      │  CONTR chain
-  │  │   │      │   │      │   │      │   │               │
-  │  └───┘      └───┘      └───┘      └───┘               │
-  │   ====     ====        ====       ====                │
-  │   |||| Shared bus signals (BD 0-23, BAPR, ...) ||||   │
-  │   ====     ====        ====       ====                │
-  │  PA=F      PA=E       PA=D       PA=C                 │  (slot-unique)
-  │                                                       │
-  │  +5V/+12V/GND distribution (every slot)               │
-  │                                                       │
-  +─── Control Panel header (LOAD/RESTART/RUN/...)  ──────+
-  +─── Molex 15-24-4745 PSU connector  ───────────────────+
-```
-
-> **Slot ordering matters**: higher priority cards go closer to the CPU slot (left in the diagram). Once the slot order is fixed in the PCB it is hard to change because the IDENT/GRANT chains are physically wired between specific connector positions.
-
-### Slot Position Coding (PA 0-3)
-
-Per the bus spec, each slot has **Position Address (PA) 0-3** signals that are hard-wired on the backplane. The card reads these to know its physical slot number.
-
-| Slot | PA0 | PA1 | PA2 | PA3 | Binary | Decimal |
-|------|-----|-----|-----|-----|--------|---------|
-| 1 | 0 | 0 | 0 | 0 | 0000 | 0 |
-| 2 | 1 | 0 | 0 | 0 | 0001 | 1 |
-| 3 | 0 | 1 | 0 | 0 | 0010 | 2 |
-| 4 | 1 | 1 | 0 | 0 | 0011 | 3 |
-| ... | ... | ... | ... | ... | ... | ... |
-
-The PA pins are simple GND or pull-up jumpers per slot, encoded according to the slot position.
-
-### Backplane Power Distribution
-
-| Rail | Source | Distribution |
-|------|--------|--------------|
-| +5V | Molex pin 4 (red) | All bus pins 2/31 (every slot) |
-| +12V | Molex pin 1 (yellow) | Bus pin 28 (memory rail) |
-| GND | Molex pins 2/3 (black) | All bus GND pins 1/11/24/32 (every slot) |
-| -12V | Optional Molex (depends on PSU) | Bus pin 27 (analog supply) |
-| +15V | LDO from +12V (or external) | Bus pin 25 (analog +) |
-| -15V | LDO from -12V (or external) | Bus pin 27 (analog -) |
-| 5V Standby | Optional, external | Bus pin 30 |
-
-For simplicity, **+15V/-15V are optional** -- only needed if analog process I/O cards are used. Most digital controller cards don't need them.
-
-### Power Switch and LED
-
-| Component | Notes |
-|-----------|-------|
-| Power switch | SPST toggle, rated 5A @ 12V minimum, panel mount |
-| Power LED | Green 0805 SMD, 1K resistor to +5V (LED on when bus powered) |
-| Optional: per-rail LEDs | Separate LEDs for +5V and +12V rails to verify both present |
-| Optional: polyfuse | 3A polyfuse on +5V rail to protect against short circuits |
-
-### Backplane Components List
-
-| Item | Quantity | Part |
-|------|----------|------|
-| DIN 41612 Type C female receptacle (96-pin) | 4-8 | Standard part, sourced from Farnell/Mouser |
-| Molex 15-24-4745 PC PSU connector | 1 | Farnell **1391827** |
-| SPST toggle switch | 1 | Panel mount, 5A rating |
-| Power LED (green, 0805 SMD) | 1 | Standard |
-| Current limiting resistor (1K) | 1 | 0805 SMD |
-| Polyfuse (3A) | 1 (optional) | 0805 SMD or through-hole |
-| Decoupling caps (10uF + 0.1uF per slot) | 2 per slot | 0805/0603 SMD |
-| Mounting holes | 4 | M3 standoff |
-
-### PCB Notes
-
-- **Power distribution**: Star-grounded, with the Molex connector as the central point
-- **Signal routing**: Bus signals run as parallel traces across the slot array
-- **Decoupling**: 10uF + 0.1uF caps per slot, close to the connectors
-- **Trace impedance**: Not critical at the bus speeds, but keep traces short
-- **Layer count**: **2-layer is sufficient** for the backplane (no high-speed signals; everything is at the ND-100 bus rate of ~8 MHz). Top = signals, bottom = ground pour + power distribution.
-- **Mechanical**: Mounting holes for case, optional rack mount
-- **Dimensions**: depends on slot count -- 4 slots = ~150 mm x 100 mm
-
-### Test Setup with Backplane
-
-```
-   +-----------------+         +-----------------+
-   | Backplane PCB   |         | PC PSU          |
-   |  4 x slots      |<--Molex-| (5V + 12V out)  |
-   |  Power switch   |         +-----------------+
-   |  Power LED      |
-   +-----------------+
-        |    |    |    |
-        |    |    |    +- Slot 4: Controller (Device mode, last)
-        |    |    +- Slot 3: Controller (Device mode)
-        |    +- Slot 2: Controller (Device mode)
-        +- Slot 1: Controller (CPU mode, MODE_SELECT jumper IN)
-                  OR real ND-100 CPU card if available
-```
-
-This setup lets you:
-- Run integration tests without a real ND-100
-- Validate bus protocol on real hardware
-- Develop and debug controller firmware safely
-- Stress test with multiple devices
-
----
+`R19`–`R23` (10 k SD pull-ups) are all `NA`, not fitted. One schematic covers both variants. So
+whether the BB48R has the SD pull-ups R19–R23 fitted is **not known**: check the actual board before
+relying on them.
 
 ## To measure on real hardware
 

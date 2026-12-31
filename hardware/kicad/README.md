@@ -7,7 +7,7 @@ depend on any other revision's files.
 
 | Folder | Status |
 |---|---|
-| [`rev1/`](rev1/) | **Current - being worked on.** Routed, not fabricated yet. Project: `rev1/LOKI.kicad_pro` (renamed from `NDModuleE.kicad_pro`). Interactive BOM, manufacturing files and board notes: [`docs/HARDWARE.md`](../../docs/HARDWARE.md) |
+| [`rev1/`](rev1/) | **Current.** Made; runs on the bench. Project: `rev1/LOKI.kicad_pro`. Interactive BOM, manufacturing files and board notes: [`docs/HARDWARE.md`](../../docs/HARDWARE.md) |
 
 ## Starting a new revision
 
@@ -19,8 +19,3 @@ fixes go into the next revision, never back into it.
 
 `*-backups/`, `*.kicad_prl` (per-user view settings) and `fp-info-cache` are ignored (see the
 repo `.gitignore`); KiCad recreates them.
-
-## History
-
-`rev1/` came from Ronny's local KiCad working copy `NDModuleE-2026` (last schematic edits
-6-8 May 2026). Older drafts (v1-v4, reduced, latch) stay outside the repo.

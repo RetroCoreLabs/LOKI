@@ -148,7 +148,7 @@ uint32_t nd_devices_tick_stage(void)
 /* ====================================================================== *
  *  CORRUPTION GUARD (task #4)                                            *
  * ====================================================================== *
- * STATUS 2026-07-30: the corruption (GAP B, DMA-STORAGE-CONCURRENCY.md) does
+ * STATUS 2026-07-30: the corruption ("GAP B") does
  * NOT reproduce on the current FreeRTOS-SMP firmware. Three lines agree: the
  * DMA FIFO has only core-1 writers (can't be a race ON the FIFO); the host
  * enforcing test (NDDeviceCore test_multicontroller) is clean; and tens of
