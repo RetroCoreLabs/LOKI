@@ -790,8 +790,8 @@ Results on the Olimex board, with the images on the SD card. Every read gave the
 |---|---|---|---|
 | Floppy | 1232 of 1024 bytes, the whole diskette | 98 KB/s | 211 KB/s |
 | SMD | 74070 of 1024 bytes, the whole disc | 98 KB/s | 199 KB/s |
-| SCSI disc | 76800 of 1024 bytes, the whole disc | 49 KB/s | 82 KB/s |
-| SCSI tape | 38000 blocks of 512 bytes | 44 KB/s | 76 KB/s |
+| SCSI disc | 76800 of 1024 bytes, the whole disc | 80 KB/s | 183 KB/s |
+| SCSI tape | 38000 blocks of 512 bytes | 63 KB/s | 164 KB/s |
 
 The register accesses come from the board's other processor, not over the bus pins; the longest one took 4 us of the 8 us
 an ND-100 allows. This says nothing about the bus pins.
