@@ -78,61 +78,6 @@ void ndm_ftp_hangup(ndm_ftp *f)
 
 /* ---- names -------------------------------------------------------------------- */
 
-/* cwd + what was typed, without "." and ".."; into f->path. */
-static bool make_path(ndm_ftp *f, const char *arg)
-{
-    char   full[2u * NDM_FILE_PATH_MAX + 2u];
-    size_t len = 0u, i = 0u, n;
-
-    if (strlen(arg) > NDM_FILE_PATH_MAX)
-        return false;
-    snprintf(full, sizeof(full), "%s/%s", (arg[0] == '/') ? "" : f->cwd, arg);
-    f->path[0] = '\0';
-    while (full[i] != '\0')
-    {
-        while (full[i] == '/')
-            i++;
-        for (n = 0u; full[i + n] != '\0' && full[i + n] != '/'; n++)
-            if ((unsigned char)full[i + n] < 32u || full[i + n] == '\\')
-                return false;                   /* the card's code takes \ for / */
-        if (n == 2u && full[i] == '.' && full[i + 1u] == '.')
-        {
-            while (len > 0u && f->path[--len] != '/')
-                ;
-        }
-        else if (n > 0u && !(n == 1u && full[i] == '.'))
-        {
-            if (len + 1u + n > NDM_FILE_PATH_MAX)
-                return false;
-            f->path[len++] = '/';
-            memcpy(&f->path[len], &full[i], n);
-            len += n;
-        }
-        f->path[len] = '\0';
-        i += n;
-    }
-    if (len == 0u)
-        strcpy(f->path, "/");
-    return true;
-}
-
-static const char *why(uint8_t status)
-{
-    switch (status)
-    {
-    case NDM_LINK_ERR_BUSY:      return "the card is busy with something else, try again";
-    case NDM_LINK_ERR_IN_USE:    return "in use by LOKI: eject the image first";
-    case NDM_LINK_ERR_NOT_FOUND: return "not found";
-    case NDM_LINK_ERR_READ_ONLY: return "write protected";
-    case NDM_LINK_ERR_FULL:      return "the card is full";
-    case NDM_LINK_ERR_EXISTS:    return "exists already, or the folder is not empty";
-    case NDM_LINK_ERR_NO_CARD:   return "no SD card in LOKI";
-    case NDM_LINK_ERR_BAD_DATA:  return "bad name";
-    case NDM_FC_LINK_LOST:       return "LOKI restarted";
-    default:                     return "the card gave an error";
-    }
-}
-
 static int code_of(uint8_t status)
 {
     if (status == NDM_LINK_ERR_BUSY || status == NDM_LINK_ERR_NO_CARD || status == NDM_FC_LINK_LOST)
@@ -146,7 +91,7 @@ static void begin(ndm_ftp *f, uint8_t job, bool started, uint32_t now)
 {
     if (!started)
     {
-        say(f, "450 %s", why(NDM_LINK_ERR_BUSY));
+        say(f, "450 %s", ndm_file_why(NDM_LINK_ERR_BUSY));
         return;
     }
     f->job       = job;
@@ -220,9 +165,9 @@ static bool name_command(ndm_ftp *f, const char *cmd, const char *arg, uint32_t 
         say(f, "501 %s needs a name", cmd);
         return true;
     }
-    if (!make_path(f, arg))
+    if (!ndm_file_path_make(f->path, f->cwd, arg))
     {
-        say(f, "553 %s", why(NDM_LINK_ERR_BAD_DATA));
+        say(f, "553 %s", ndm_file_why(NDM_LINK_ERR_BAD_DATA));
         return true;
     }
     if (is_transfer(job) && !f->passive && !f->data_open)
@@ -339,7 +284,7 @@ static void command(ndm_ftp *f, uint32_t now)
         say(f, "257 \"%s\"", f->cwd);
     else if (strcmp(cmd, "CDUP") == 0 || strcmp(cmd, "XCUP") == 0)
     {
-        (void)make_path(f, "..");
+        (void)ndm_file_path_make(f->path, f->cwd, "..");
         strcpy(f->cwd, f->path);
         say(f, "250 %s", f->cwd);
     }
@@ -445,7 +390,7 @@ static void poll_transfer(ndm_ftp *f, uint32_t now)
 
     if (!f->told && c->state == NDM_FC_ENDED && c->status != 0u)
     {
-        say(f, "%d %s", code_of(c->status), why(c->status));    /* could not even open it */
+        say(f, "%d %s", code_of(c->status), ndm_file_why(c->status));    /* could not even open it */
         end_transfer(f);
         return;
     }
@@ -474,7 +419,7 @@ static void poll_transfer(ndm_ftp *f, uint32_t now)
     if (f->aborted)
         say(f, (f->timed_out && !f->told) ? "425 No data connection" : "426 Stopped");
     else if (c->status != 0u)
-        say(f, "%d %s", (code_of(c->status) == 552) ? 552 : 451, why(c->status));
+        say(f, "%d %s", (code_of(c->status) == 552) ? 552 : 451, ndm_file_why(c->status));
     else if (!f->told || (sends && (ndm_file_cli_waiting(c) != 0u || f->text_len != 0u)))
         return;                                 /* not all sent yet */
     else
@@ -491,7 +436,7 @@ static void done(ndm_ftp *f, uint32_t now)
     f->job = JOB_NONE;
     if (f->file->status != 0u)
     {
-        say(f, "%d %s", code_of(f->file->status), why(f->file->status));
+        say(f, "%d %s", code_of(f->file->status), ndm_file_why(f->file->status));
         return;
     }
     switch (job)
@@ -615,42 +560,18 @@ size_t ndm_ftp_data_in(ndm_ftp *f, const uint8_t *in, size_t n, uint32_t now)
     return n;
 }
 
-/* One entry of a folder as a line of text. @return false: not all of it is here
- * yet. The entry comes in one piece once its last byte is in (it is taken out
- * of the ring only then). */
+/* One entry of a folder as a line of text. @return false: not all of it is here yet. */
 static bool list_line(ndm_ftp *f)
 {
-    static const char MON[12][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    ndm_file_cli *c = f->file;
-    uint8_t       h[NDM_FILE_ENTRY_HDR];
-    char          name[256];
-    uint32_t      size, time;
-    unsigned      month;
+    ndm_file_info e;
     int           n;
 
-    if (ndm_file_cli_waiting(c) < sizeof(h))
+    if (!ndm_file_cli_entry(f->file, &e))
         return false;
-    h[9] = c->ring[(c->tail + 9u) & (NDM_FILE_RING - 1u)];
-    if (ndm_file_cli_waiting(c) < sizeof(h) + h[9])
-        return false;
-    (void)ndm_file_cli_read(c, h, sizeof(h));
-    (void)ndm_file_cli_read(c, (uint8_t *)name, h[9]);
-    name[h[9]] = '\0';
-    size = (uint32_t)h[1] | ((uint32_t)h[2] << 8) | ((uint32_t)h[3] << 16) | ((uint32_t)h[4] << 24);
-    time = (uint32_t)h[5] | ((uint32_t)h[6] << 8) | ((uint32_t)h[7] << 16) | ((uint32_t)h[8] << 24);
-    if (f->job == JOB_NLST)
-        n = snprintf(f->text, sizeof(f->text), "%s\r\n", name);
-    else
-    {
-        month = (unsigned)(time >> 21) & 15u;
-        n = snprintf(f->text, sizeof(f->text), "%s 1 loki loki %10lu %s %2u %5u %s\r\n",
-                     (h[0] & NDM_FILE_IS_FOLDER) ? "drwxr-xr-x"
-                     : (h[0] & (NDM_FILE_IS_RO | NDM_FILE_IS_USED)) ? "-r--r--r--" : "-rw-r--r--",
-                     (unsigned long)size, MON[(month >= 1u && month <= 12u) ? month - 1u : 0u],
-                     ((time >> 16) & 31u) ? (unsigned)(time >> 16) & 31u : 1u, 1980u + (unsigned)(time >> 25), name);
-    }
-    f->text_len = (uint16_t)n;
+    n = (f->job == JOB_NLST) ? snprintf(f->text, sizeof(f->text), "%s", e.name)
+                             : ndm_file_ls_line(f->text, sizeof(f->text), &e);
+    memcpy(&f->text[n], "\r\n", 3u);
+    f->text_len = (uint16_t)(n + 2);
     f->text_off = 0u;
     return true;
 }

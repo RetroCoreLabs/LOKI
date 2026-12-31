@@ -499,7 +499,9 @@ static void busloop_task(void *pv)
      * words core 0 watches (device 0's vtable field + array slot). The DWT is
      * banked per core, so a core-1 store is only caught by a comparator
      * programmed while executing on core 1 - exactly here, the first thing the
-     * core-1 task does. */
+     * core-1 task does. The self-test first: without it "0 hits" on this core
+     * says nothing. */
+    nd_wp_selftest();
     nd_wp_arm_write(0u, nd_devices_watch_vt_addr());
     nd_wp_arm_write(1u, nd_devices_watch_dev_addr());
 

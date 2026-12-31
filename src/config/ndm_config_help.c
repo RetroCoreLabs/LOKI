@@ -142,12 +142,13 @@ static const char HELP_HDLC[] =
     NL
     "There is room for two. The first in the list is channel 0, the second 1." NL
     NL
-    "Where the link goes is set in the ESP32-S3 module, on its own USB port:" NL
-    "    HDLC 0 LISTEN 5001                 wait for the other end to call" NL
-    "    HDLC 0 DIAL 192.168.1.50 5001      or call the other end" NL
-    "    HDLC 0 OFF" NL
-    "One end listens, the other dials. `wifi` here shows the network, `advanced on`" NL
-    "and `link` show the state of each line." NL;
+    "Then say where the link goes:" NL
+    "    network hdlc 0 listen 5001              wait for the other end to call" NL
+    "    network hdlc 0 dial 192.168.1.50 5001   or call the other end" NL
+    "    network hdlc 0 off" NL
+    "    network restart                         and use it" NL
+    "One end listens, the other dials. `network` shows the state of each line," NL
+    "`network help hdlc` explains more." NL;
 
 static const char HELP_MEMORY[] =
     "MEMORY: LOKI as a memory card for the ND-100" NL

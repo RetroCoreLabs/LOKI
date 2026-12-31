@@ -33,9 +33,15 @@ $build = "-DLOKI_ESP_REV=$rev"
 # room (docs/COMPANION-LINK.md section 11).
 $fqbn = "esp32:esp32:lolin_s3_mini:CDCOnBoot=cdc,PartitionScheme=min_spiffs"
 
+# SSH for SFTP; a submodule, so that every build has the same one.
+$ssh = Join-Path $repo "lib\LibSSH-ESP32"
+if (-not (Test-Path (Join-Path $ssh "library.properties"))) {
+    throw "lib/LibSSH-ESP32 is empty. Run: git submodule update --init lib/LibSSH-ESP32"
+}
+
 $cliArgs = @(
     "compile", "--fqbn", $fqbn, "--warnings", "all",
-    "--build-path", $BuildPath,
+    "--build-path", $BuildPath, "--library", $ssh,
     "--build-property", "compiler.c.extra_flags=$flags",
     "--build-property", "compiler.cpp.extra_flags=$flags $build",
     $sketch

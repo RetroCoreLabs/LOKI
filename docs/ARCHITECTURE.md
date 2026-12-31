@@ -212,7 +212,8 @@ files, CMake `-DNDM_HAL=rig|card` picks one and both keep compiling.
 ## 1.6 Submodules
 
 `git submodule update --init --recursive` — `lib/NDDeviceCore` and
-`lib/norskdata-ndfs` are required; the FreeRTOS kernel is the **Raspberry Pi fork**
+`lib/norskdata-ndfs` are required, `lib/libxmsg` for the link to the ESP32-S3, and
+`lib/LibSSH-ESP32` only to build the ESP32-S3's program; the FreeRTOS kernel is the **Raspberry Pi fork**
 pinned by commit SHA (upstream has no RP2350 port; the fork has no tags). FatFs is
 a vendored source drop in `external/FatFs`, not a submodule.
 

@@ -27,4 +27,8 @@ void handle_ping(const char *args);
  *  there, whole. */
 bool wifi_fetch(const char *url, const char *file);
 
+/** Read a line from the console without showing it: a password.
+ *  @return false when it was stopped (ESC, Ctrl-C), empty or too long. */
+bool console_read_secret(char *buf, unsigned cap);
+
 #endif /* WIFI_CMD_H */

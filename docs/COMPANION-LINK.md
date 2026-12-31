@@ -1,8 +1,8 @@
 # LOKI companion link — RP2350 ↔ ESP32-S3 over SPI
 
 **Status:** runs on the rev1 board: the link itself (9.375 MHz, no damaged frames), the ESP32's Wi-Fi set from
-LOKI's console, FTP to the SD card, updates of both programs, and the telnet login. HDLC traffic is
-host-tested only. The code is `src/link/`, build option `NDM_ENABLE_LINK` (off by default, on in the released
+LOKI's console, its other settings, FTP and SFTP to the SD card, updates of both programs, and the telnet login.
+HDLC traffic is host-tested only. The code is `src/link/`, build option `NDM_ENABLE_LINK` (off by default, on in the released
 program).
 
 ## 1. What the link is for
@@ -15,7 +15,7 @@ USB console); the ESP never sees the bus and the RP2350 never sees TCP.
 |---|---|---|
 | **Terminal server** | telnet (port 23): login, a menu of LOKI's terminal lines, pick a free one | `CHAR_*`: plain bytes to and from an emulated character port (terminal line, printer, tape) |
 | **HDLC line, TCP route** | RFC 1662 byte-stuffed HDLC over TCP, listening (port 1362) or dialling out: HDLCGW, nd100x, the RetroCore ND-100 emulator, another LOKI | `HDLC_*`: whole HDLC frames to and from the emulated HDLC controller |
-| **FTP** | port 21: LOKI's SD card (disk images, config) | `FILE_*` |
+| **FTP and SFTP** | ports 21 and 22: LOKI's SD card (disk images, config) | `FILE_*` |
 | **Clock, status** | NTP; push events to connected clients | `CLOCK_SET`, `BUS_MASTER_CLEAR` |
 
 **The ESP is a raw transport only.** It runs no XMSG node, no LAPB and no COSMOS: HDLC frames pass
@@ -243,8 +243,8 @@ one by number and then moves bytes. Code: `src/link/ndm_link_char.c/.h`, test
 | 0x50 | `HDLC_FRAME` | both | u8 channel, u8 flags (bit 0 first piece, 1 last piece, 2 abort, 3 FCS was bad on the TCP line), up to 490 bytes of the frame |
 | 0x51 | `HDLC_LINK` | ESP → RP | u8 channel, u8 state (0 down, 1 up), u8 route (0 off, 1 TCP server, 2 TCP client) |
 | 0x52 | `HDLC_CREDIT` | both | u8 channel, u8 frames: how many more complete frames the sender of the credit will take |
-| 0x53 | `HDLC_CONFIG` | RP → ESP | u8 channel, u8 route, u16 TCP port, host name or address (client route) → `HDLC_RESULT`. Stored by the ESP |
-| 0x5F | `HDLC_RESULT` | ESP → RP | u8 status |
+| 0x53 | `HDLC_CONFIG` | – | not used: the routes are set with `CFG_RUN` (§6.10) |
+| 0x5F | `HDLC_RESULT` | – | not used |
 
 ### 6.5 Files on LOKI's SD card (§9) - implemented, host-tested, run on the rev1 board
 
@@ -316,7 +316,9 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
   with `-DNDM_ENABLE_LINK=ON -DNDM_ESP_IMAGE=build/loki-esp.bin`.
 - Run on the first rev1 board: 923,664 bytes in 7.5 s and 11.5 s; a program with one
   changed bit was refused; the RP2350 taken away at 50 % left the old program running; taken away right
-  after the update, the ESP went back to its old program by itself. NOT RUN: `link update sd` with a card.
+  after the update, the ESP went back to its old program by itself. `link update sd`: 1,439,776 bytes from the card
+  in 17.4 s; refused, with the old program still running: a file that is not there, one that is not an ESP32-S3
+  program, and the first 200,000 bytes of a real one.
 
 ### 6.8 The ESP32's Wi-Fi, set from LOKI's console - implemented, host-tested, run on the rev1 board
 
@@ -406,6 +408,29 @@ that way (erratum RP2350-E10). A board without this step works as before; `updat
 Code: `src/update/` (host test `host_fw_update_loki`: the list, damaged files, power lost at every step of the
 writing), `src/app/update_cmd.c`. The files are made by `.github/workflows/release.yml`.
 
+### 6.10 The ESP32's settings from LOKI's console - implemented, host-tested, run on the rev1 board
+
+Everything about the ESP that is not the Wi-Fi itself (§6.8) is set with `network` on LOKI's console: its host name,
+the telnet and FTP users, the HDLC routes, a restart, and the whole state. Nothing needs the ESP's own USB port.
+One command at a time.
+
+| Type | Name | Dir | Data |
+|---|---|---|---|
+| 0xB0 | `CFG_RUN` | RP → ESP | the command's words, each ended with a zero byte: at most 6 words, 240 bytes |
+| 0xB1 | `CFG_TEXT` | ESP → RP | the answer as text, in pieces of up to 200 bytes, 1800 in all |
+| 0xBF | `CFG_RESULT` | ESP → RP | u8 status: done, refused (the text says why), damaged request, busy |
+
+- The words are those of the ESP's USB console (§11), and one piece of code carries them out for both:
+  `esp32/loki-esp/cfg_run.cpp`. Every value is checked there; a wrong one is refused with the reason.
+- A password travels in `CFG_RUN` and is wiped at both ends as soon as it was used. It is never sent back.
+- The host name and the HDLC routes are stored at once and used after `network restart`; users count at once.
+  The restart waits until its own answer has arrived.
+- Code: `src/link/ndm_espcfg.c` (both ends, host test `host_espcfg`: longest command and answer, damaged frames,
+  restarts of either chip), `src/app/network_cmd.c`.
+- Run on the rev1 board: the state, a new name, one HDLC line set to listen and one to dial, both in use after
+  `network restart` and off again; users added, deleted and given a new password that FTP and SFTP took at once;
+  wrong line numbers, names and ports refused. No HDLC frames were sent.
+
 Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 
 ## 7. Terminal server
@@ -445,8 +470,8 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
   controller shows the ND driver as carrier / line ready.
 - **`HDLC_CREDIT`**: the RP2350 grants frames as the ND has receive buffers set up in the emulated
   controller; the ESP grants as its TCP queue has room. No frame is sent without credit.
-- **Configuration**: route, port and host per channel are ESP settings, set on the ESP's console or
-  from LOKI's USB console through `HDLC_CONFIG`. One channel per emulated HDLC controller.
+- **Configuration**: route, port and host per channel are ESP settings, set from LOKI's console with
+  `network hdlc` (§6.10; also on the ESP's own). One channel per emulated HDLC controller.
 - **The RP2350 end** (host-tested against the real route: `host_link_hdlc`; not run on a board):
   `src/link/ndm_link_hdlc.c` turns the messages into whole frames, `src/bus/nd_hdlc_backend.c`
   holds two frames each way per controller between core 0 and core 1. Credit is the free places
@@ -465,7 +490,8 @@ Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (
 
 For copying disc images over Wi-Fi without opening the case. One FTP user at a time, port 21, data port
 2121, **admin users only** (the same users as telnet, and like its `CONSOLE`): the card holds the
-configuration too. A user who must still change the first password does that by telnet first. **The
+configuration too. The first user, admin, must get a new password before FTP works: with `network user password
+admin` on LOKI's console, or at the first telnet login. **The
 password and the files travel unencrypted**; use it on a network you trust.
 
 - In the FTP program: passive mode, and one connection at a time (FileZilla: Site Manager, Transfer
@@ -489,8 +515,30 @@ password and the files travel unencrypted**; use it on a network you trust.
   reads through the emulated controller during copies were all right. The bus loop's longest pass
   was the same with and without copying (2.8 µs; no real bus pins in that build).
 
-Not built: **encrypted transfer.** SFTP would need an SSH server on the ESP (its size: §11). FTPS needs TLS and a certificate
-of our own, which clients will warn about.
+### SFTP: the same, encrypted - implemented, host-tested, run on the rev1 board
+
+Port 22, for WinSCP, FileZilla, `sftp`, `scp` and the like. Admin users only, by password, one at a time, and not
+at the same time as FTP or an update: the link has one file open at a time.
+
+- **LOKI's key.** An SSH program shows a fingerprint the first time and asks if it is right. Compare it with the one
+  `network` shows on LOKI's console. The key is made on the ESP's first start and kept, also through updates.
+- Can do and cannot do: as FTP. A file is replaced as a whole; a broken upload cannot be continued. A program may ask
+  for any place in a file when reading.
+- Rights and times that a program wants to set are accepted and not kept: the card has no rights, and the date is the
+  one described above. A refusal would make WinSCP report every upload as failed.
+- WinSCP uploads large files under another name and renames them when all is there; `sftp` and `scp` do not. LOKI keeps the
+  old file if the connection breaks, but a program that is stopped by its user may close the file properly, and
+  then the part that came is the file.
+- The rules above for the ND-100's turn and for attached images are the same code.
+- FTPS (FTP with TLS) is not built.
+- Code: `src/net/ndm_sftp.c`, version 3 of the protocol (host test `host_sftp`: transfers with requests far ahead,
+  damaged frames, a full card, a card that fails, broken connections), `esp32/loki-esp/sftp.cpp` (libssh in a task of its
+  own that exists only while somebody is connected).
+- Run on the rev1 board with `sftp` and `scp` of OpenSSH 10: files of 0 bytes, 1 byte and 3 MB came back the same;
+  3 MB took 21 s up and 19 s down, login included. An image in a drive could not be deleted, replaced, renamed or
+  read. FTP during a copy got "421 The SD card is in use by SFTP or an update"; SFTP during an FTP copy was refused.
+  A broken upload left the old file. The bus loop's longest pass was 3.8 µs during copies (no real bus pins in
+  that build). WinSCP and FileZilla are NOT RUN.
 
 ## 10. Start-up and reset
 
@@ -528,20 +576,19 @@ of our own, which clients will warn about.
     a time) or a dial-out (300 ms connect timeout, retried every 10 s).
   - `users.cpp`: users in NVS, admin/admin on a new board (must be changed at first login),
     PBKDF2 2000 rounds through mbedTLS.
-  - `console.cpp`: USB serial setup: `STATUS`, `WIFI` (names with spaces in double quotes), `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
+  - `sftp.cpp`: SSH for SFTP (§9), with the submodule `lib/LibSSH-ESP32` (LGPL-2.1).
+  - `cfg_run.cpp`: the settings commands, for LOKI's console (§6.10) and the ESP's own.
+  - `console.cpp`: the ESP's own console on its USB port, not needed for setting up LOKI; it also works when the link
+    does not. `STATUS`, `WIFI` (names with spaces in double quotes), `HOSTNAME`, `HDLC <ch> OFF | LISTEN <port>
     | DIAL <host> <port> | ESCAPE ALL|NONE`, `USERS`, `USER ADD|DEL|PASSWORD`, `RESTART`.
   - The four HDLC routes take 74 272 bytes of static RAM whether a channel is on or
     not (frame queues of 4 × 2048 bytes each way); the terminal server 16 744 bytes.
-  - Not built: `HDLC_CONFIG` from LOKI's console (routes are set on the ESP's console only), SSH,
-    the one-TCP-port-per-line option.
+  - Not built: a terminal over SSH (telnet only), the one-TCP-port-per-line option.
 - `spi_slave_initialize(SPI2_HOST, …)`: MOSI IO11, MISO IO13, SCLK IO12, CS IO10, mode 0,
   `queue_size = 2`, `SPI_DMA_CH_AUTO`, two 512-byte `MALLOC_CAP_DMA`, word-aligned buffers.
   `post_setup_cb` sets IO8 (RDY) high, `post_trans_cb` sets it low, both in IRAM. IO7 (REQ): rising
   edge interrupt wakes the link task. The frame/delivery core `src/link/ndm_link_proto.c` is plain
   C11 and builds unchanged in the ESP project.
-- **Room for an SSH server.** A test build with LibSSH-ESP32 5.10.0 (Ed25519 host key, key exchange, password
-  login, one shell) added about 320 KB of program and 1.4 KB of static RAM; an app slot is 1 966 080 bytes.
-  libssh is LGPL-2.1.
 
 ## 12. Limits, and what is not measured
 

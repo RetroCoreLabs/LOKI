@@ -202,6 +202,7 @@ ndm_host_test(host_esp_link test_esp_link.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
     ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
     ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_char.c
@@ -219,6 +220,7 @@ ndm_host_test(host_fw_update test_fw_update.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
     ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
     ${REPO_ROOT}/src/net/ndm_hdlc_route.c
@@ -233,12 +235,28 @@ ndm_host_test(host_net_ctl test_net_ctl.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
     ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
     ${REPO_ROOT}/src/net/ndm_hdlc_route.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
 target_include_directories(host_net_ctl PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
+# 2c9. The ESP32's other settings from LOKI: both ends over the real frame layer.
+ndm_host_test(host_espcfg test_espcfg.c
+    ${REPO_ROOT}/src/link/ndm_fw_update.c
+    ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_file.c
+    ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_espcfg PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
 # 2c10. New firmware for LOKI itself: the release's list, and writing the free slot.
@@ -490,6 +508,7 @@ ndm_host_test(host_ftp test_ftp.c
     ${REPO_ROOT}/src/link/ndm_file.c
     ${REPO_ROOT}/src/link/ndm_esp_link.c
     ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
     ${REPO_ROOT}/src/link/ndm_fw_update.c
     ${REPO_ROOT}/src/link/ndm_char_client.c
     ${REPO_ROOT}/src/link/ndm_link_proto.c
@@ -498,6 +517,22 @@ ndm_host_test(host_ftp test_ftp.c
     ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c
     ${LIBXMSG_AUTH}/auth_user.c ${LIBXMSG_AUTH}/auth_hash.c)
 target_include_directories(host_ftp PRIVATE
+    ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
+
+# 2c10a. The same card and link under the SFTP server.
+ndm_host_test(host_sftp test_sftp.c
+    ${REPO_ROOT}/src/net/ndm_sftp.c
+    ${REPO_ROOT}/src/link/ndm_file.c
+    ${REPO_ROOT}/src/link/ndm_esp_link.c
+    ${REPO_ROOT}/src/link/ndm_net_ctl.c
+    ${REPO_ROOT}/src/link/ndm_espcfg.c
+    ${REPO_ROOT}/src/link/ndm_fw_update.c
+    ${REPO_ROOT}/src/link/ndm_char_client.c
+    ${REPO_ROOT}/src/link/ndm_link_proto.c
+    ${REPO_ROOT}/src/net/ndm_hdlc_route.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/byte_frame.c
+    ${REPO_ROOT}/lib/libxmsg/src/libhdlc/hdlc.c)
+target_include_directories(host_sftp PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
 # 2c10b. Who may start the SD card: only the first one to mount it.

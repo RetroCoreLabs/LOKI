@@ -40,7 +40,7 @@ extern "C" {
 #define NDM_LINK_MSG_HDLC_FRAME   0x50u  /* both: u8 channel, u8 flags, bytes          */
 #define NDM_LINK_MSG_HDLC_LINK    0x51u  /* ESP -> RP: u8 channel, u8 state, u8 route  */
 #define NDM_LINK_MSG_HDLC_CREDIT  0x52u  /* both: u8 channel, u8 frames               */
-#define NDM_LINK_MSG_HDLC_CONFIG  0x53u  /* RP -> ESP (not handled here)              */
+#define NDM_LINK_MSG_HDLC_CONFIG  0x53u  /* not used: CFG_RUN sets the routes         */
 #define NDM_LINK_MSG_HDLC_RESULT  0x5Fu
 
 #define NDM_HDLC_F_FIRST   0x01u

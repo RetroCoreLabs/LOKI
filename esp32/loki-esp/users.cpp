@@ -173,13 +173,20 @@ int users_delete(const char *name, const char **why)
 
 int users_set_password(const char *name, const char *password, const char **why)
 {
-    int i = find(name);
+    AuthUser u;
+    int      i = find(name);
+
     if (i < 0) { *why = "no such user"; return -1; }
-    if (auth_user_reset_password(&s_users[i], password, &s_rng) != 0)
+    /* A new record, not auth_user_reset_password(): that one asks for another
+     * password at the next telnet login, and whoever types here has the board
+     * itself. FTP and SFTP take the user at once. */
+    if (auth_user_make(&u, s_users[i].name, password, USERS_ITERATIONS, &s_rng) != 0)
     {
         *why = "could not make the record";
         return -2;
     }
+    u.level    = s_users[i].level;
+    s_users[i] = u;
     if (!store_all()) { *why = "NVS did not keep it"; return -3; }
     return 0;
 }

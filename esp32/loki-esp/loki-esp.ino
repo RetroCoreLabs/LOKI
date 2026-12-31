@@ -28,6 +28,8 @@
 #include "console.h"
 #include "fw_update.h"
 #include "ftp.h"
+#include "sftp.h"
+#include "cfg_run.h"
 #include "ndm_esp_link.h"
 #include "ndm_term_server.h"
 #include "ndm_hdlc_route.h"
@@ -80,7 +82,9 @@ void setup()
     wifi_begin(&g_set, &g_link);
     net_begin(&g_set, &g_ts, g_routes);
     ftp_begin(&g_link);
-    console_begin(&g_set, &g_link, g_spi_ok);
+    sftp_begin();
+    cfg_begin(&g_set, &g_link);
+    console_begin(g_spi_ok);
 }
 
 void loop()
@@ -91,7 +95,9 @@ void loop()
     wifi_poll(now);
     net_poll(now);
     ftp_poll(now);
+    sftp_poll(now);
     fw_poll(&g_link, now);
+    cfg_poll(&g_link);
     console_poll();
     delay(1);           /* let the idle task run; the link is polled 1000 times a second */
 }

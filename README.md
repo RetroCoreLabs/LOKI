@@ -164,6 +164,8 @@ picotool load -fx build/ndmodule.uf2   # board in BOOTSEL mode
 | `src/hal/rp2350-card/`, `src/hal/rig-tang/` | the two bus HALs; `nd_bus_pins.h` is the pin map |
 | `boards/`, `include/` | board header, FreeRTOS config |
 | `lib/NDDeviceCore`, `lib/norskdata-ndfs` | submodules: device cores, ND filesystem library |
+| `lib/libxmsg`, `lib/LibSSH-ESP32` | submodules for the network side: HDLC framing, users and login; SSH for the ESP32-S3 |
+| `src/link/`, `src/net/`, `esp32/loki-esp/` | the link to the ESP32-S3, the network protocols (tested on the PC), the ESP32-S3's program |
 | `external/` | FreeRTOS kernel (submodule), FatFs (vendored) |
 | `test/host/` | host tests for the firmware layer |
 | `hardware/kicad/` | KiCad projects, one folder per board revision (`rev1/` is current) |

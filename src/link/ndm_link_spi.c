@@ -89,6 +89,7 @@ static ndm_link_hdlc       s_hdlc;     /* HDLC frames; under s_lock */
 #define LINK_HDLC 0
 #endif
 static ndm_net_cli         s_net;      /* the ESP's Wi-Fi settings; under s_lock */
+static ndm_espcfg_cli         s_cfg;      /* ... and its other settings; under s_lock */
 
 static uint8_t s_tx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
 static uint8_t s_rx_frame[NDM_LINK_FRAME_SIZE] __attribute__((aligned(4)));
@@ -255,6 +256,7 @@ static void refill_and_set_req(void)
                 ndm_char_fill(&s_char, &s_out);
                 ndm_fw_tx_fill(&s_fw, &s_out);
                 ndm_net_cli_fill(&s_net, &s_out);
+                ndm_espcfg_cli_fill(&s_cfg, &s_out);
 #if LINK_HDLC
                 ndm_link_hdlc_fill(&s_hdlc, &s_out);
 #endif
@@ -384,6 +386,15 @@ static void dispatch(const uint8_t *payload, uint16_t len)
                     xSemaphoreGive(s_lock);
                 }
             }
+            else if ((m.type & 0xF0u) == 0xB0u)
+            {
+                /* CFG_*: the answer to a settings command (ndm_espcfg.c) */
+                if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE)
+                {
+                    (void)ndm_espcfg_cli_handle(&s_cfg, &m);
+                    xSemaphoreGive(s_lock);
+                }
+            }
             else if ((m.type & 0xF0u) == 0x70u)
             {
                 /* FILE_*: files on the SD card; the work itself is done by a
@@ -463,6 +474,7 @@ static void exchange(void)
             ndm_link_hdlc_peer_reset(&s_hdlc);
 #endif
             ndm_net_cli_peer_reset(&s_net);
+            ndm_espcfg_cli_peer_reset(&s_cfg);
             ndm_file_fat_peer_reset();
             ndm_link_payload_clear(&s_out);
             xSemaphoreGive(s_lock);
@@ -580,6 +592,7 @@ void ndm_link_start(void)
     ndm_char_ports_init(&s_char);
     ndm_fw_tx_init(&s_fw);
     ndm_net_cli_init(&s_net);
+    ndm_espcfg_cli_init(&s_cfg);
 #if LINK_HDLC
     ndm_link_hdlc_init(&s_hdlc);
     nd_hdlc_backend_set_hook(link_wake);
@@ -807,5 +820,36 @@ void ndm_link_net_get(ndm_net_cli *out)
     if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
         return;
     *out = s_net;
+    xSemaphoreGive(s_lock);
+}
+
+/* ---- the ESP's other settings: the console task's side of s_cfg ------------ */
+
+bool ndm_link_cfg_run(unsigned n, const char *const *words)
+{
+    bool ok;
+
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return false;
+    ok = ndm_espcfg_cli_run(&s_cfg, n, words);
+    xSemaphoreGive(s_lock);
+    link_wake();
+    return ok;
+}
+
+void ndm_link_cfg_cancel(void)
+{
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    ndm_espcfg_cli_cancel(&s_cfg);
+    xSemaphoreGive(s_lock);
+}
+
+void ndm_link_cfg_get(ndm_espcfg_cli *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (s_lock == NULL || xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    *out = s_cfg;
     xSemaphoreGive(s_lock);
 }

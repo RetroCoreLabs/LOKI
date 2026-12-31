@@ -158,6 +158,19 @@ void ndm_file_cli_close(ndm_file_cli *c, bool keep);
 /** Data that ndm_file_cli_read() can give now. */
 size_t ndm_file_cli_waiting(const ndm_file_cli *c);
 
+/* ---- for the servers on top of it (FTP, SFTP) ---- */
+/** `cwd` + what was typed, without "." and "..", into out[NDM_FILE_PATH_MAX + 1].
+ *  @return false: too long, or a character no name on the card may have. */
+bool ndm_file_path_make(char *out, const char *cwd, const char *typed);
+/** What went wrong, for a person. */
+const char *ndm_file_why(uint8_t status);
+/** The next entry of a folder being read. @return false: not all of it is here
+ *  yet (or, once ENDED, there are no more). */
+bool ndm_file_cli_entry(ndm_file_cli *c, ndm_file_info *e);
+/** An entry as a line of `ls -l`, with no line end. @return its length. */
+int  ndm_file_ls_line(char *to, size_t cap, const ndm_file_info *e);
+#define NDM_FILE_LS_MAX 320u        /* 48 + a name of 255 letters              */
+
 bool ndm_file_cli_handle(ndm_file_cli *c, const ndm_link_msg *m);
 void ndm_file_cli_fill(ndm_file_cli *c, ndm_link_payload *p);
 void ndm_file_cli_peer_reset(ndm_file_cli *c);

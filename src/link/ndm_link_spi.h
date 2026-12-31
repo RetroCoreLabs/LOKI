@@ -26,6 +26,7 @@
 #include "ndm_link_proto.h"
 #include "ndm_fw_update.h"
 #include "ndm_net_ctl.h"
+#include "ndm_espcfg.h"
 #if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
 #include "ndm_link_hdlc.h"
 #endif
@@ -101,6 +102,12 @@ bool ndm_link_net_fetch(const char *url, const char *file);
 void ndm_link_net_stop(void);      /* the fetch; it still ends with an answer */
 void ndm_link_net_cancel(void);
 void ndm_link_net_get(ndm_net_cli *out);
+
+/** The ESP's other settings (ndm_espcfg.h), from one task (the console): start
+ *  one command, then poll with _get() until it has ENDED, or _cancel() it. */
+bool ndm_link_cfg_run(unsigned n, const char *const *words);
+void ndm_link_cfg_cancel(void);
+void ndm_link_cfg_get(ndm_espcfg_cli *out);
 
 #if NDM_ENABLE_BUSSIM && NDM_ENABLE_FAT
 /** One HDLC channel's state and counters. */

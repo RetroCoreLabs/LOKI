@@ -139,8 +139,8 @@ static void scan(void)
     printf("%u networks. Join one with: wifi join <number>\r\n", s_n_list);
 }
 
-/* Read a line without showing it. @return false when cancelled or empty. */
-static bool read_secret(char *buf, unsigned cap)
+/* See wifi_cmd.h. */
+bool console_read_secret(char *buf, unsigned cap)
 {
     unsigned   n    = 0u;
     TickType_t last = xTaskGetTickCount();
@@ -176,7 +176,7 @@ static bool read_secret(char *buf, unsigned cap)
         {
             if (n >= cap - 1u)
             {
-                printf("\r\nwifi: too long");
+                printf("\r\ntoo long");
                 break;
             }
             buf[n++] = (char)c;
@@ -218,7 +218,7 @@ static void join(const char *who)
     {
         printf("Password for \"%s\" (not shown, ESC stops): ", ssid);
         fflush(stdout);
-        if (!read_secret(pass, sizeof(pass)))
+        if (!console_read_secret(pass, sizeof(pass)))
         {
             printf("wifi: nothing changed\r\n");
             return;

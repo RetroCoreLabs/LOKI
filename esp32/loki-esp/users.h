@@ -34,6 +34,7 @@ const AuthRandom    *users_random(void);
 /** Console commands. @return 0, or a negative error (text in *why). */
 int users_add(const char *name, const char *password, bool admin, const char **why);
 int users_delete(const char *name, const char **why);
+/** The user's own new password: nothing has to be changed at the next login. */
 int users_set_password(const char *name, const char *password, const char **why);
 
 /** For the console's listing. */

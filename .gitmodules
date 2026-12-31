@@ -10,3 +10,6 @@
 [submodule "lib/libxmsg"]
 	path = lib/libxmsg
 	url = https://github.com/RetroCoreLabs/libxmsg.git
+[submodule "lib/LibSSH-ESP32"]
+	path = lib/LibSSH-ESP32
+	url = https://github.com/ewpa/LibSSH-ESP32.git

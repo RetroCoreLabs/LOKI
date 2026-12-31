@@ -87,7 +87,7 @@ typedef enum
     NDM_LINK_MSG_HDLC_FRAME       = 0x50,
     NDM_LINK_MSG_HDLC_LINK        = 0x51,
     NDM_LINK_MSG_HDLC_CREDIT      = 0x52,
-    NDM_LINK_MSG_HDLC_CONFIG      = 0x53,
+    NDM_LINK_MSG_HDLC_CONFIG      = 0x53, /* not used: routes are set with CFG_RUN    */
     NDM_LINK_MSG_HDLC_RESULT      = 0x5F,
     /* 0x70-0x7F: files on LOKI's SD card (ndm_file.h) */
     NDM_LINK_MSG_FILE_OPEN        = 0x70,
@@ -118,7 +118,11 @@ typedef enum
     NDM_LINK_MSG_NET_FETCH        = 0xA8,
     NDM_LINK_MSG_NET_PROGRESS     = 0xA9,
     NDM_LINK_MSG_NET_STOP         = 0xAA,
-    NDM_LINK_MSG_NET_RESULT       = 0xAF
+    NDM_LINK_MSG_NET_RESULT       = 0xAF,
+    /* 0xB0-0xBF: the ESP32's other settings, from LOKI's console (ndm_espcfg.h) */
+    NDM_LINK_MSG_CFG_RUN          = 0xB0,
+    NDM_LINK_MSG_CFG_TEXT         = 0xB1,
+    NDM_LINK_MSG_CFG_RESULT       = 0xBF
 } ndm_link_msg_type;
 
 /* HDLC_FRAME flags (docs/COMPANION-LINK.md sec 8). */

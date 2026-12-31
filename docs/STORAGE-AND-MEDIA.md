@@ -244,8 +244,8 @@ config save
 
 A disc image is the disc's blocks of 1024 bytes in order. A tape image is a `.tap` file as the SIMH emulator uses:
 each block with its length before and after it, a length of 0 for a filemark. Make an empty one with `mktape` in `dos`.
-Its size is the length of the tape; the file does not grow. The ND-100's ERASE command only puts the end mark at the
-start of the tape: the old data can no longer be read by the drive, but it is still in the file.
+Its size is the length of the tape; the file does not grow. The ND-100's ERASE command overwrites the whole tape: the
+old data is gone from the file too.
 
 ### 4.2 Architecture — one reusable core, thin front-ends
 
@@ -365,7 +365,7 @@ is the driver's business (SMD 1024 B/sector; floppy 512 vs 1024 by image size).
 
 The link has message numbers for listing, attaching and ejecting images (`MEDIA_*`, group 0x30 in
 [COMPANION-LINK.md](COMPANION-LINK.md)). They are not built: images are changed on the console, and files
-are moved with FTP.
+are moved with FTP or SFTP.
 
 ## 5. NDFS: looking inside an ND disc image
 

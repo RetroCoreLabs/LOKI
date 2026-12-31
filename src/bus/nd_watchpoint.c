@@ -63,12 +63,15 @@ static void barrier(void)
     __asm volatile("isb 0xf" ::: "memory");
 }
 
-static volatile uint32_t g_watch_addr[ND_WP_MAX];      /* armed target per comp    */
+/* All of this is per core: each core has a DWT and a DEMCR of its own. */
+static volatile uint32_t g_watch_addr[2][ND_WP_MAX];   /* [core][comp] armed target */
 static nd_wp_capture     g_cap[2][ND_WP_MAX];          /* [core][comp] first hit   */
-static volatile int      g_selftest_done = 0;
-static volatile int      g_selftest_pass = 0;
-static volatile uint32_t g_selftest_var  = 0;          /* deliberate trip target   */
-static volatile int      g_demcr_ready    = 0;         /* per-core DEMCR set once   */
+static volatile int      g_selftest_done[2];
+static volatile int      g_selftest_pass[2];
+static volatile uint32_t g_selftest_var[2];            /* deliberate trip target   */
+/* One for each core. It was one for both: core 0 came first and set it, so core 1
+ * never switched its own DWT on, and a write by core 1 was never trapped. */
+static volatile int      g_demcr_ready[2];
 
 /* Enable DEMCR routing + DebugMonitor priority once per core. Idempotent. */
 static void ensure_demcr(void)
@@ -87,7 +90,7 @@ static void ensure_demcr(void)
     SHPR3  = (SHPR3 & ~0xFFUL);           /* DebugMonitor priority 0 = most precise  */
     DEMCR |= DEMCR_MON_EN | DEMCR_SDME;   /* route watchpoint -> DebugMonitor exc    */
     barrier();
-    g_demcr_ready = 1;
+    g_demcr_ready[get_core_num() & 1u] = 1;
 }
 
 /* C half of the DebugMonitor handler. `frame` points at the exception stack
@@ -110,8 +113,8 @@ void nd_wp_debugmon_c(uint32_t *frame, uint32_t exc_return)
                 c->pc    = frame[6];
                 c->xpsr  = frame[7];
                 c->lr    = exc_return;
-                c->addr  = g_watch_addr[n];
-                c->value = g_watch_addr[n] ? REG32(g_watch_addr[n]) : 0u;
+                c->addr  = g_watch_addr[core][n];
+                c->value = c->addr ? REG32(c->addr) : 0u;
             }
             c->hits++;
             DWT_FUNCn(n) = 0u;           /* one-shot: disable this comp on THIS core */
@@ -139,12 +142,14 @@ __attribute__((naked)) void isr_debugmonitor(void)
 
 void nd_wp_arm_write(unsigned comp, volatile void *addr)
 {
+    unsigned core = get_core_num() & 1u;
+
     if (comp >= ND_WP_MAX)
         return;
-    if (!g_demcr_ready)
+    if (!g_demcr_ready[core])
         ensure_demcr();
 
-    g_watch_addr[comp] = (uint32_t)(uintptr_t)addr;
+    g_watch_addr[core][comp] = (uint32_t)(uintptr_t)addr;
 
     DWT_FUNCn(comp) = 0u;                          /* disable while (re)programming  */
     DWT_COMPn(comp) = (uint32_t)(uintptr_t)addr;   /* the word-aligned data address  */
@@ -159,19 +164,19 @@ int nd_wp_selftest(void)
 
     g_cap[core][0].hits = 0u;
 
-    nd_wp_arm_write(0u, &g_selftest_var);
-    g_selftest_var = 0xA5A5A5A5u;       /* THIS store must trip comp0 */
+    nd_wp_arm_write(0u, &g_selftest_var[core]);
+    g_selftest_var[core] = 0xA5A5A5A5u;       /* THIS store must trip comp0 */
     barrier();
     for (volatile int i = 0; i < 4000; i++)   /* let the async event be taken */
         __asm volatile("nop");
 
-    g_selftest_pass = (g_cap[core][0].hits > 0u);
-    g_selftest_done = 1;
+    g_selftest_pass[core] = (g_cap[core][0].hits > 0u);
+    g_selftest_done[core] = 1;
 
     DWT_FUNCn(0u)       = 0u;           /* leave comp0 clean for the real arm */
     g_cap[core][0].hits = 0u;          /* reset so a real hit is unambiguous  */
     barrier();
-    return g_selftest_pass;
+    return g_selftest_pass[core];
 }
 
 const nd_wp_capture *nd_wp_get(unsigned core, unsigned comp)
@@ -183,14 +188,17 @@ void nd_wp_print_status(void)
 {
     unsigned n, core;
 
-    printf("WATCHPT   dwt self-test %s\r\n",
-           g_selftest_done ? (g_selftest_pass
-                                  ? "PASS"
-                                  : "FAIL (no trap - secure-debug gated or PRIMASK)")
-                           : "not run");
-    for (n = 0; n < ND_WP_MAX; n++)
-        printf("WATCHPT   comp%u watching 0x%08lx (write)\r\n",
-               n, (unsigned long)g_watch_addr[n]);
+    for (core = 0; core < 2u; core++)
+    {
+        printf("WATCHPT   CORE%u dwt self-test %s\r\n", core,
+               g_selftest_done[core] ? (g_selftest_pass[core]
+                                            ? "PASS"
+                                            : "FAIL (no trap - secure-debug gated or PRIMASK)")
+                                     : "not run");
+        for (n = 0; n < ND_WP_MAX; n++)
+            printf("WATCHPT   CORE%u comp%u watching 0x%08lx (write)\r\n",
+                   core, n, (unsigned long)g_watch_addr[core][n]);
+    }
 
     for (core = 0; core < 2u; core++)
         for (n = 0; n < ND_WP_MAX; n++)

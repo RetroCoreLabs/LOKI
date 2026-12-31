@@ -171,9 +171,19 @@ config restart
 ```
 
 HDLC thumbwheels are 1 to 5, not 0. There is room for two; the first in the list is channel 0, the second
-channel 1. Where a channel goes is set in the ESP32-S3 module, on its own USB port: `HDLC 0 LISTEN 5001` on one
-end, `HDLC 0 DIAL 192.168.1.50 5001` on the other. On LOKI's console `wifi` shows the network, and
-`advanced on` and `link` the state of each line.
+channel 1. Then say where the channel goes: one end waits for a call, the other calls it.
+
+```
+network hdlc 0 listen 5001
+network restart
+```
+
+```
+network hdlc 0 dial 192.168.1.50 5001
+network restart
+```
+
+`network` shows each line and whether it is connected, `network help hdlc` explains the rest.
 
 ### Give the ND-100 more memory
 

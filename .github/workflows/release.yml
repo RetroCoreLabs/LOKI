@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init --depth 1 lib/libxmsg   # the only one the S3 needs
+      - run: git submodule update --init --depth 1 lib/libxmsg lib/LibSSH-ESP32   # what the S3 needs
       - uses: arduino/setup-arduino-cli@v2
       - run: |
           arduino-cli config init
@@ -97,10 +97,14 @@ jobs:
               <(echo "Source: https://github.com/espressif/arduino-esp32/tree/$ESP32_CORE"
                 echo "To build loki-esp.bin with a changed core: esp32/loki-esp/build.ps1"; echo
                 curl -fsSL "https://raw.githubusercontent.com/espressif/arduino-esp32/$ESP32_CORE/LICENSE.md")
+            part "loki-esp.bin: LibSSH-ESP32 (libssh), LGPL-2.1" \
+              <(echo "Source: https://github.com/ewpa/LibSSH-ESP32, the version of LOKI's lib/LibSSH-ESP32"
+                echo "To build loki-esp.bin with a changed libssh: esp32/loki-esp/build.ps1"; echo
+                cat lib/LibSSH-ESP32/COPYING lib/LibSSH-ESP32/BSD)
             part "loki-esp.bin: ESP-IDF, inside the Arduino core, Apache-2.0" \
               <(curl -fsSL https://raw.githubusercontent.com/espressif/esp-idf/master/LICENSE)
           } > build/files/LICENSES.txt
-          test "$(grep -c '^======== ' build/files/LICENSES.txt)" = 11
+          test "$(grep -c '^======== ' build/files/LICENSES.txt)" = 12
           test "$(wc -c < build/files/LICENSES.txt)" -gt 114000   # smaller: a text was not fetched
       - uses: actions/upload-artifact@v7
         with:

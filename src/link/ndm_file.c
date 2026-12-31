@@ -3,6 +3,7 @@
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
+#include <stdio.h>
 #include <string.h>
 
 #include "ndm_file.h"
@@ -615,4 +616,94 @@ void ndm_file_cli_peer_reset(ndm_file_cli *c)
 {
     if (c->state == NDM_FC_WAIT || c->state == NDM_FC_STREAM)
         cli_end(c, NDM_FC_LINK_LOST);
+}
+
+/* ---- for the servers on top of it ------------------------------------------------ */
+
+bool ndm_file_path_make(char *out, const char *cwd, const char *typed)
+{
+    char   full[2u * NDM_FILE_PATH_MAX + 2u];
+    size_t len = 0u, i = 0u, n;
+
+    if (strlen(typed) > NDM_FILE_PATH_MAX)
+        return false;
+    snprintf(full, sizeof(full), "%s/%s", (typed[0] == '/') ? "" : cwd, typed);
+    out[0] = '\0';
+    while (full[i] != '\0')
+    {
+        while (full[i] == '/')
+            i++;
+        for (n = 0u; full[i + n] != '\0' && full[i + n] != '/'; n++)
+            if ((unsigned char)full[i + n] < 32u || full[i + n] == '\\')
+                return false;                   /* the card's code takes \ for / */
+        if (n == 2u && full[i] == '.' && full[i + 1u] == '.')
+        {
+            while (len > 0u && out[--len] != '/')
+                ;
+        }
+        else if (n > 0u && !(n == 1u && full[i] == '.'))
+        {
+            if (len + 1u + n > NDM_FILE_PATH_MAX)
+                return false;
+            out[len++] = '/';
+            memcpy(&out[len], &full[i], n);
+            len += n;
+        }
+        out[len] = '\0';
+        i += n;
+    }
+    if (len == 0u)
+        strcpy(out, "/");
+    return true;
+}
+
+const char *ndm_file_why(uint8_t status)
+{
+    switch (status)
+    {
+    case NDM_LINK_ERR_BUSY:      return "the card is busy with something else, try again";
+    case NDM_LINK_ERR_IN_USE:    return "in use by LOKI: eject the image first";
+    case NDM_LINK_ERR_NOT_FOUND: return "not found";
+    case NDM_LINK_ERR_READ_ONLY: return "write protected";
+    case NDM_LINK_ERR_FULL:      return "the card is full";
+    case NDM_LINK_ERR_EXISTS:    return "exists already, or the folder is not empty";
+    case NDM_LINK_ERR_NO_CARD:   return "no SD card in LOKI";
+    case NDM_LINK_ERR_BAD_DATA:  return "bad name";
+    case NDM_FC_LINK_LOST:       return "LOKI restarted";
+    default:                     return "the card gave an error";
+    }
+}
+
+/* An entry is taken out of the ring only when its last byte is in. */
+bool ndm_file_cli_entry(ndm_file_cli *c, ndm_file_info *e)
+{
+    uint8_t h[NDM_FILE_ENTRY_HDR];
+    uint8_t name_len;
+
+    if (ndm_file_cli_waiting(c) < sizeof(h))
+        return false;
+    name_len = c->ring[(c->tail + 9u) & (NDM_FILE_RING - 1u)];
+    if (ndm_file_cli_waiting(c) < sizeof(h) + name_len)
+        return false;
+    (void)ndm_file_cli_read(c, h, sizeof(h));
+    (void)ndm_file_cli_read(c, (uint8_t *)e->name, name_len);
+    e->name[name_len] = '\0';
+    e->flags = h[0];
+    e->size  = get32(&h[1]);
+    e->time  = get32(&h[5]);
+    return true;
+}
+
+int ndm_file_ls_line(char *to, size_t cap, const ndm_file_info *e)
+{
+    static const char MON[12][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    unsigned month = (unsigned)(e->time >> 21) & 15u;
+    unsigned day   = (unsigned)(e->time >> 16) & 31u;
+
+    return snprintf(to, cap, "%s 1 loki loki %10lu %s %2u %5u %s",
+                    (e->flags & NDM_FILE_IS_FOLDER) ? "drwxr-xr-x"
+                    : (e->flags & (NDM_FILE_IS_RO | NDM_FILE_IS_USED)) ? "-r--r--r--" : "-rw-r--r--",
+                    (unsigned long)e->size, MON[(month >= 1u && month <= 12u) ? month - 1u : 0u],
+                    (day != 0u) ? day : 1u, 1980u + (unsigned)(e->time >> 25), e->name);
 }

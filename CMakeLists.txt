@@ -472,10 +472,12 @@ if(NDM_ENABLE_LINK)
         src/link/ndm_link_spi.c          # RP2350 SPI0 master + REQ/RDY (stub)
         src/link/ndm_fw_update.c         # new firmware for the ESP32 (host-tested)
         src/link/ndm_net_ctl.c           # the ESP32's Wi-Fi settings (host-tested)
+        src/link/ndm_espcfg.c           # ... and its other settings (host-tested)
         src/link/ndm_file.c              # files on the SD card for the ESP32 (host-tested)
         src/link/ndm_file_fat.c          # ... its SD card end and task
         src/app/s3update.c               # console `link`, `link update`
         src/app/wifi_cmd.c               # console `wifi`
+        src/app/network_cmd.c            # console `network`
     )
     if(NDM_ENABLE_FAT)
         target_sources(ndmodule_core PRIVATE

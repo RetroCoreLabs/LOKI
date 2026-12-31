@@ -52,6 +52,7 @@ static uint32_t sram_heap_free(void)
 
 #if NDM_ENABLE_LINK
 #include "wifi_cmd.h"         /* `wifi`: the ESP32-S3's network */
+#include "network_cmd.h"       /* `network` - the ESP32's other settings */
 #if NDM_ENABLE_FAT
 #include "update_cmd.h"       /* `update`: new firmware from GitHub */
 #endif
@@ -75,7 +76,7 @@ static uint32_t sram_heap_free(void)
 #include <stdlib.h>           /* atoi - parse the connect line number */
 #include "nd_busloop.h"       /* core-1 heartbeat, shown in `info` */
 #include "nd_watchpoint.h"    /* task #4: DWT watchpoint status in `info` */
-#include "nd_devices.h"       /* core-1 tick sub-stage (wedge locator) */
+#include "nd_devices.h"       /* core-1 tick sub-stage (where core 1 is) */
 #include "nd_bus_virtual.h"   /* inject-queue level */
 #include "nd_terminal_backend.h" /* connect the console to a terminal line */
 
@@ -130,6 +131,7 @@ static const command ROOT_COMMANDS[] = {
 #if NDM_ENABLE_FAT
     { "update", "new firmware for LOKI and its S3: start with update help", handle_update },
 #endif
+    { "network", "name, users, HDLC lines: start with network help", handle_network },
     { "ping",  "ping <address or name>, over the Wi-Fi",        handle_ping },
 #endif
 #if NDM_ENABLE_MEMCARD
@@ -294,7 +296,7 @@ void handle_info(const char *args)
            (unsigned long)nd_busloop_core1_heartbeat(),
            (unsigned long)nd_busloop_core1_sampled(),
            nd_bus_virtual_level());
-    printf("CORE1     stage %lu   dev-substage %lu   (wedge locator)\r\n",
+    printf("CORE1     stage %lu   dev-substage %lu   (where core 1 is; it stands still when core 1 hangs)\r\n",
            (unsigned long)nd_busloop_core1_stage(),
            (unsigned long)nd_devices_tick_stage());
     {
@@ -436,7 +438,7 @@ static void handle_guard(const char *args)
     {
         nd_busloop_guard_enable(0);
         printf("guard OFF - race unmasked; DWT watchpoint will catch the write. "
-               "core 1 may wedge after (info still prints the hit from core 0).\r\n");
+               "core 1 may hang after (info still prints the hit from core 0).\r\n");
     }
     else if (args != NULL && strcasecmp(args, "on") == 0)
     {

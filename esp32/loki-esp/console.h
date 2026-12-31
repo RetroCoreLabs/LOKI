@@ -5,17 +5,18 @@
 ** HDLC <ch> OFF | LISTEN <port> | DIAL <host> <port> | ESCAPE ALL|NONE,  **
 ** USERS, USER ADD <name> <password> [ADMIN], USER DEL <name>,            **
 ** USER PASSWORD <name> <password>, RESTART, HELP.                        **
-** Wi-Fi and HDLC changes are stored at once and used after RESTART.      **
+** Not needed for setting up LOKI: its own console does all of it (wifi,  **
+** network). This one also works when the link between the two chips does **
+** not. The commands themselves: cfg_run.h.                               **
 **                                                                        **
 ** Ronny Hansen                                                           **
 ***************************************************************************/
 #ifndef LOKI_CONSOLE_H
 #define LOKI_CONSOLE_H
 
-#include "settings.h"
-#include "ndm_esp_link.h"
+#include <stdbool.h>
 
-void console_begin(loki_settings *s, const ndm_esp_link *link, bool spi_ok);
+void console_begin(bool spi_ok);
 void console_poll(void);
 
 #endif /* LOKI_CONSOLE_H */

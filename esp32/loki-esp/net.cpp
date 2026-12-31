@@ -10,6 +10,7 @@
 #include "net.h"
 #include "wifi_join.h"
 #include "ftp.h"
+#include "sftp.h"
 #include "libhdlc/byte_frame.h"
 
 /* A socket with what it read and what it still has to write. */
@@ -23,6 +24,9 @@ typedef struct
 } sock;
 
 static const loki_settings *s_set;
+/* The HDLC lines as they run. A change to the settings is used after a
+ * restart: the listeners and routes are made once, at the start. */
+static loki_hdlc_setting    s_hset[LOKI_HDLC_CHANNELS];
 static ndm_term_server     *s_ts;
 static ndm_hdlc_route      *s_routes;
 
@@ -39,6 +43,7 @@ void net_begin(const loki_settings *s, ndm_term_server *ts, ndm_hdlc_route *rout
 {
     unsigned ch;
     s_set = s;
+    memcpy(s_hset, s->hdlc, sizeof(s_hset));
     s_ts = ts;
     s_routes = routes;
     /* the radio and the network: wifi_join.cpp, started before this */
@@ -134,7 +139,7 @@ static void telnet_poll(uint32_t now)
 
 static void route_poll(unsigned ch, uint32_t now)
 {
-    const loki_hdlc_setting *h = &s_set->hdlc[ch];
+    const loki_hdlc_setting *h = &s_hset[ch];
     ndm_hdlc_route *r = &s_routes[ch];
     sock *k = &s_hsock[ch];
 
@@ -189,6 +194,17 @@ void net_poll(uint32_t now_ms)
         route_poll(ch, now_ms);
 }
 
+/* "off", "listen 5001", "dial 192.168.1.50:5001" */
+static void route_text(const loki_hdlc_setting *h, char *buf, unsigned cap)
+{
+    if (h->mode == NDM_HDLC_ROUTE_TCP_SERVER)
+        snprintf(buf, cap, "listen %u%s", h->port, h->escape_ctrl ? ", escape all" : "");
+    else if (h->mode == NDM_HDLC_ROUTE_TCP_CLIENT)
+        snprintf(buf, cap, "dial %s:%u%s", h->host, h->port, h->escape_ctrl ? ", escape all" : "");
+    else
+        snprintf(buf, cap, "off");
+}
+
 void net_status(char *buf, unsigned cap)
 {
     unsigned i, sessions = 0u, n;
@@ -197,16 +213,27 @@ void net_status(char *buf, unsigned cap)
             sessions++;
     wifi_status(buf, cap);
     n = (unsigned)strlen(buf);
-    n += (unsigned)snprintf(buf + n, cap - n, "telnet sessions %u\r\nftp: %s\r\n", sessions, ftp_status());
+    n += (unsigned)snprintf(buf + n, cap - n, "name: %s\r\ntelnet sessions %u\r\nftp: %s\r\n",
+                            s_set->hostname, sessions, ftp_status());
+    n += (unsigned)snprintf(buf + n, cap - n, "sftp: ");
+    sftp_status(buf + n, cap - n);
+    n = (unsigned)strlen(buf);
+    n += (unsigned)snprintf(buf + n, cap - n, "\r\n");
     for (i = 0u; i < LOKI_HDLC_CHANNELS && n < cap; i++)
     {
         const ndm_hr_stats *st = &s_routes[i].stats;
+        char                now[96], later[96];
+
+        route_text(&s_hset[i], now, sizeof(now));
+        route_text(&s_set->hdlc[i], later, sizeof(later));
         n += (unsigned)snprintf(buf + n, cap - n,
-                                "hdlc %u: %s  frames in %lu out %lu  fcs errors %lu\r\n", i,
-                                s_set->hdlc[i].mode == NDM_HDLC_ROUTE_OFF ? "off"
-                                : s_hup[i]                                 ? "connected"
-                                                                           : "waiting",
+                                "hdlc %u: %s%s  frames in %lu out %lu  fcs errors %lu\r\n", i, now,
+                                s_hset[i].mode == NDM_HDLC_ROUTE_OFF ? ""
+                                : s_hup[i]                            ? "  connected"
+                                                                      : "  waiting",
                                 (unsigned long)st->frames_from_tcp,
                                 (unsigned long)st->frames_to_tcp, (unsigned long)st->fcs_errors);
+        if (n < cap && strcmp(now, later) != 0)
+            n += (unsigned)snprintf(buf + n, cap - n, "        after a restart: %s\r\n", later);
     }
 }

@@ -23,7 +23,7 @@ static WiFiServer    s_ctl_srv(NDM_FTP_PORT);
 static WiFiServer    s_data_srv(NDM_FTP_DATA_PORT);
 static WiFiClient    s_ctl, s_data;
 static bool          s_ctl_up, s_data_up;
-static bool          s_lent;             /* a download has the file client */
+static bool          s_lent;             /* SFTP or a download has the file client */
 static bool          s_finishing;        /* the transfer is over, its last bytes are not out yet */
 static uint32_t      s_finish_at;
 static ndm_file_cli  s_file;
@@ -166,7 +166,7 @@ void ftp_poll(uint32_t now)
         }
         else
         {
-            const char *busy = s_lent ? "421 LOKI is fetching new firmware; try again soon\r\n"
+            const char *busy = s_lent ? "421 The SD card is in use by SFTP or an update; try again soon\r\n"
                                       : "421 One connection at a time, and there is one\r\n";
             (void)send(c.fd(), busy, strlen(busy), MSG_DONTWAIT);
             c.stop();

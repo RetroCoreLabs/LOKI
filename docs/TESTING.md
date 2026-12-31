@@ -852,8 +852,9 @@ What ND's programs say about LOKI's controllers in the emulator:
 | Controller | Program and command | Result |
 |---|---|---|
 | Floppy | FLOPPY-STREA, the whole test | no errors |
+| Floppy | SINTRAN III K: `FORMAT-FLOPPY`, `CREATE-DIRECTORY` and `CREATE-USER` on a diskette of 1261568 bytes and on one of 315392 | formatted to the last byte, no errors |
 | SMD | DISC-TEMA PARITY-CHECK, COMPARE, FORMAT | no errors |
-| SMD | DISC-TEMA FUNCTION, 7 tests | 6 pass; test 5 reports two errors, see below |
+| SMD | DISC-TEMA FUNCTION, 7 tests | all pass |
 | Winchester | DISC-TEMA PARITY-CHECK, COMPARE, FORMAT | no errors; FUNCTION does not exist for this disc |
 | SCSI | SCSI-TV, 6 card tests and 10 disc tests | all pass |
 | SCSI | DISK-MM VERIFY and MATCH-DATA over the whole disc, COPY-DATA, REASSIGN, FORMAT-INITIALIZE | no errors |
@@ -861,8 +862,13 @@ What ND's programs say about LOKI's controllers in the emulator:
 | SCSI tape | SCSI-TV test 30, 36000 blocks written, read and compared | no errors |
 | SCSI tape | SINTRAN III L, BACKUP-SYSTEM I05: `DEVICE-COPY` of a whole SCSI disc (61036 pages) to tape, and back to another disc | "OK"; the restored disc is equal to the original |
 
-SMD test 5 keeps the ND-100's bus so busy that a real controller loses data, and wants to see the status bit for it
-("overrun"). LOKI's disc waits for the memory: no data is lost, and the bit never comes on.
+SMD test 5 keeps the ND-100's bus so busy that the controller loses data, and wants to see the status bit for it
+("overrun"). Time therefore counts in this emulator: an instruction takes 1.9 us, and an IOX that nobody answers holds the
+bus until its 10 us are over.
+
+To format a diskette from SINTRAN: `@DEVICE-FUNCTION FLOPPY-1`, `SET-FLOPPY-FORMAT`, `17` for one of 1261568 bytes (leave
+this step out for one of 315392 bytes), then `@DEVICE-FUNCTION FLOPPY-1`, `FORMAT-FLOPPY`. An image cannot change its
+size: a format that needs another size is refused with "FORMATTING ERROR".
 
 BACKUP-SYSTEM needs `@DEFINE-MASS-STORAGE-UNIT` for both the disc and the tape, and restores only to a
 disc that already was a SINTRAN pack: use a copy of a pack. A disc image of only zeros is refused ("Unit not generated").
