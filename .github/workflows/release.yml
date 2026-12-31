@@ -19,8 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
+      - run: git submodule update --init --depth 1 lib/libxmsg   # the only one the S3 needs
       - uses: arduino/setup-arduino-cli@v2
       - run: |
           arduino-cli config init
@@ -77,6 +76,29 @@ jobs:
           python3 tools/make_release_list.py build/release build/files/loki.bin \
             build/files/loki-esp.bin build/files/firmware.txt \
             ${{ github.ref_type == 'tag' && '"$GITHUB_REF_NAME"' || '' }}
+      - name: Licences of the code in the two programs
+        run: |
+          part() { printf '\n\n======== %s ========\n\n' "$1"; shift; cat "$@"; }
+          {
+            echo "Licences of the code in LOKI's firmware. LOKI itself: https://github.com/RetroCoreLabs/LOKI"
+            part "LOKI" LICENSE
+            part "NDDeviceCore" lib/NDDeviceCore/LICENSE
+            part "libxmsg" lib/libxmsg/LICENSE
+            part "norskdata-ndfs" lib/norskdata-ndfs/LICENSE
+            part "FreeRTOS kernel" external/FreeRTOS-Kernel/LICENSE.md
+            part "FatFs" <(sed -n '/^\/\*/,/\*\/$/p;/\*\/$/q' external/FatFs/ff.c)
+            part "Raspberry Pi Pico SDK" "$PICO_SDK_PATH/LICENSE.TXT"
+            part "TinyUSB" "$PICO_SDK_PATH/lib/tinyusb/LICENSE"
+            part "newlib (the Arm compiler's C library)" <(curl -fsSL https://sourceware.org/newlib/COPYING.NEWLIB)
+            part "loki-esp.bin: Arduino core for the ESP32, version $ESP32_CORE, LGPL-2.1" \
+              <(echo "Source: https://github.com/espressif/arduino-esp32/tree/$ESP32_CORE"
+                echo "To build loki-esp.bin with a changed core: esp32/loki-esp/build.ps1"; echo
+                curl -fsSL "https://raw.githubusercontent.com/espressif/arduino-esp32/$ESP32_CORE/LICENSE.md")
+            part "loki-esp.bin: ESP-IDF, inside the Arduino core, Apache-2.0" \
+              <(curl -fsSL https://raw.githubusercontent.com/espressif/esp-idf/master/LICENSE)
+          } > build/files/LICENSES.txt
+          test "$(grep -c '^======== ' build/files/LICENSES.txt)" = 11
+          test "$(wc -c < build/files/LICENSES.txt)" -gt 114000   # smaller: a text was not fetched
       - uses: actions/upload-artifact@v7
         with:
           name: firmware
@@ -86,4 +108,4 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/files/* --verify-tag --title "LOKI $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" build/files/* --verify-tag --title "LOKI $GITHUB_REF_NAME" --notes-file .github/release-notes.md

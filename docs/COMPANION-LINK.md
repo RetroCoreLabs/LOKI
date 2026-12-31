@@ -370,6 +370,7 @@ A release on GitHub has these files:
 | `loki.bin` | the program for LOKI (the RP2350) |
 | `loki-esp.bin` | the program for the ESP32-S3 |
 | `loki-slots.uf2`, `loki.uf2` | for the first set-up over USB |
+| `LICENSES.txt` | licences of the code in the two programs |
 
 **Once, over USB.** The flash must be divided in two places for a program, A and B
 (`src/update/slots.json`). LOKI's settings, at the end of the flash, and the SD card are not touched:
