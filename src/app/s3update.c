@@ -110,7 +110,7 @@ static bool s3_answers(void)
     return false;
 }
 
-static bool s3_runs(const char *id)
+bool s3_runs(const char *id)
 {
     ndm_link_status st;
 
@@ -133,8 +133,8 @@ static const char *why(uint8_t status)
     }
 }
 
-/* Send s_src and wait until the S3 is back. */
-static void update(void)
+/* Send s_src and wait until the S3 is back. @return true if it runs s_src. */
+static bool update(void)
 {
     char       id[9];
     ndm_fw_tx  t;
@@ -145,18 +145,18 @@ static void update(void)
     if (s_src.size < S3_HEAD || !source_read(0u, s_buf, S3_HEAD) || !head_ok(s_buf, id))
     {
         printf("link: that is not an ESP32-S3 program; nothing sent\r\n");
-        return;
+        return false;
     }
     if (!s3_answers())
     {
         printf("link: the S3 does not answer. Try link reset. It must run a LOKI program to be\r\n"
                "  updated here; an empty or foreign S3 is loaded over its own USB.\r\n");
-        return;
+        return false;
     }
     if (s3_runs(id))
     {
         printf("link: the S3 already runs build %s; nothing to do\r\n", id);
-        return;
+        return true;
     }
     for (off = 0u; off < s_src.size; off += n)
     {
@@ -166,14 +166,14 @@ static void update(void)
         if (!source_read(off, s_buf, n))
         {
             printf("link: read error at %lu; nothing sent\r\n", (unsigned long)off);
-            return;
+            return false;
         }
         crc = ndm_link_crc32_add(crc, s_buf, n);
     }
     if (!ndm_link_fw_begin(s_src.size, crc))
     {
         printf("link: an update is already running\r\n");
-        return;
+        return false;
     }
     printf("link: sending build %s, %lu bytes. Leave the power on.\r\n", id, (unsigned long)s_src.size);
     t0 = moved = xTaskGetTickCount();
@@ -210,7 +210,7 @@ static void update(void)
     if (t.status != NDM_FW_OK)
     {
         printf("link: update FAILED: %s. The S3 keeps its old program.\r\n", why(t.status));
-        return;
+        return false;
     }
     printf("link: all sent and checked in %lu ms; the S3 restarts\r\n",
            (unsigned long)((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS));
@@ -224,17 +224,18 @@ static void update(void)
         if (s3_runs(id))
         {
             printf("link: DONE, the S3 runs build %s\r\n", id);
-            return;
+            return true;
         }
         ndm_link_get_status(&st);
         if (st.up && st.proto.peer_resets != 0u && xTaskGetTickCount() - t0 > pdMS_TO_TICKS(15000))
         {
             printf("link: the S3 is back on its OLD program (%s)\r\n", st.peer_build);
-            return;
+            return false;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     printf("link: the S3 did not come back; look at it over its own USB\r\n");
+    return false;
 }
 
 static void update_packed(void)
@@ -242,22 +243,22 @@ static void update_packed(void)
 #if NDM_ESP_IMAGE_PACKED
     s_src.mem  = s3_image_start;
     s_src.size = (uint32_t)(s3_image_end - s3_image_start);
-    update();
+    (void)update();
 #else
     printf("link: no S3 firmware is packed in this build (CMake NDM_ESP_IMAGE);\r\n"
            "  use: link update sd [file]\r\n");
 #endif
 }
 
-static void update_sd(const char *path)
+bool s3_update_file(const char *path)
 {
 #if NDM_ENABLE_FAT
-    if (path[0] == '\0')
-        path = S3_FILE_DEFAULT;
+    bool ok = false;
+
     if (ndm_fs_mount() != FR_OK)
     {
         printf("link: no SD card\r\n");
-        return;
+        return false;
     }
     if (f_open(&s_src.fil, path, FA_READ) != FR_OK)
     {
@@ -267,13 +268,15 @@ static void update_sd(const char *path)
     {
         s_src.mem  = NULL;
         s_src.size = (uint32_t)f_size(&s_src.fil);
-        update();
+        ok = update();
         f_close(&s_src.fil);
     }
     ndm_fs_unmount();
+    return ok;
 #else
     (void)path;
     printf("link: this build has no SD card support\r\n");
+    return false;
 #endif
 }
 
@@ -362,7 +365,7 @@ void s3_link_command(const char *args)
         args += 9;
         while (*args == ' ')
             args++;
-        update_sd(args);
+        (void)s3_update_file((args[0] != '\0') ? args : S3_FILE_DEFAULT);
     }
     else
     {

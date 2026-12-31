@@ -38,7 +38,8 @@
 #endif
 
 /* The sector just below the debug settings sector (ndm_settings.c uses the
- * last one). Both are far above the firmware image. */
+ * last one). Both are far above the firmware image, and read through the
+ * window that no update slot moves (see ndm_settings.c). */
 #define CFG_OFFSET  (PICO_FLASH_SIZE_BYTES - 2u * FLASH_SECTOR_SIZE)
 
 /* ---- flash ------------------------------------------------------------------- */
@@ -46,7 +47,7 @@
 static const uint8_t *hw_flash_sector(size_t *size)
 {
     *size = FLASH_SECTOR_SIZE;
-    return (const uint8_t *)(XIP_BASE + CFG_OFFSET);
+    return (const uint8_t *)(XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + CFG_OFFSET);
 }
 
 typedef struct

@@ -20,6 +20,11 @@ const char *ndm_build_text(void)
     return NDM_VERSION_STR "  " NDM_GIT_REV "  " NDM_BUILD_TS;
 }
 
+const char *ndm_build_rev(void)
+{
+    return NDM_GIT_REV;
+}
+
 void handle_build(const char *args)
 {
     (void)args;

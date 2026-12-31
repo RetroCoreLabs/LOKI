@@ -241,6 +241,14 @@ ndm_host_test(host_net_ctl test_net_ctl.c
 target_include_directories(host_net_ctl PRIVATE
     ${REPO_ROOT}/src/net ${REPO_ROOT}/src/link ${REPO_ROOT}/lib/libxmsg/src)
 
+# 2c10. New firmware for LOKI itself: the release's list, and writing the free slot.
+ndm_host_test(host_fw_update_loki test_fw_update_loki.c
+    ${REPO_ROOT}/src/update/ndm_fw_list.c
+    ${REPO_ROOT}/src/update/ndm_slot.c
+    ${REPO_ROOT}/lib/libxmsg/src/libxmsg/auth/auth_hash.c)
+target_include_directories(host_fw_update_loki PRIVATE
+    ${REPO_ROOT}/src/update ${REPO_ROOT}/lib/libxmsg/src)
+
 # 2c9. When the ESP32 joins the Wi-Fi network, and what its light shows.
 ndm_host_test(host_wifi_retry test_wifi_retry.c ${REPO_ROOT}/src/net/ndm_wifi_retry.c)
 target_include_directories(host_wifi_retry PRIVATE ${REPO_ROOT}/src/net)

@@ -20,6 +20,7 @@
 #define WAIT_SCAN_MS  25000u     /* the S3 gives up after 20 s                  */
 #define WAIT_JOIN_MS  35000u     /* leaving 15 s + joining 15 s at the most     */
 #define WAIT_PING_MS  40000u     /* a slow name server, then the pings          */
+#define FETCH_STALL_MS 60000u   /* no byte for this long: give up             */
 #define KEY_WAIT_MS  120000u     /* nobody types the password: give up          */
 
 /* The answer, and the last scan's list for `wifi join <n>`. Static: too
@@ -82,7 +83,7 @@ static const char *status_text(uint8_t s)
     switch (s)
     {
     case NDM_NET_BAD_DATA:  return "the S3 did not accept the name or password";
-    case NDM_NET_BUSY:      return "the S3 is still busy with a scan, a join or a ping; try again soon";
+    case NDM_NET_BUSY:      return "the S3 is still busy with a scan, a join, a ping or a file; try again soon";
     case NDM_NET_FAILED:    return "the S3's radio or its settings store failed";
     case NDM_NET_LINK_LOST: return "the S3 restarted meanwhile";
     case NDM_NET_NO_HOST:   return "no address found for that name";
@@ -324,4 +325,100 @@ void handle_ping(const char *args)
         printf("ping: the S3 is not on a network (see: wifi)\r\n");
     else
         printf("ping: %s\r\n", status_text(s_ans.status));
+}
+
+static const char *card_text(uint8_t e)
+{
+    switch (e)
+    {
+    case NDM_LINK_ERR_FULL:      return "the SD card is full";
+    case NDM_LINK_ERR_NO_CARD:   return "no SD card";
+    case NDM_LINK_ERR_NOT_FOUND: return "no such folder on the SD card";
+    case NDM_LINK_ERR_IN_USE:    return "that file is in use";
+    case NDM_LINK_ERR_BUSY:      return "the SD card is busy with another file for the S3; try again soon";
+    default:                     return "the SD card could not be written";
+    }
+}
+
+static void fetch_failed(void)
+{
+    switch (s_ans.status)
+    {
+    case NDM_NET_NOT_JOINED: printf("fetch: the S3 is not on a network (see: wifi)\r\n"); break;
+    case NDM_NET_BUSY:       printf("fetch: the S3 is busy: somebody uses FTP, or another request runs\r\n"); break;
+    case NDM_NET_BAD_DATA:   printf("fetch: only addresses that start with https:// work\r\n"); break;
+    case NDM_NET_NO_SERVER:  printf("fetch: no connection to the server, or its certificate is not right\r\n"); break;
+    case NDM_NET_NO_FILE:    printf("fetch: the server has no such file\r\n"); break;
+    case NDM_NET_REFUSED:    printf("fetch: the server answered with code %u\r\n", 300u + s_ans.reason); break;
+    case NDM_NET_BROKEN:     printf("fetch: the connection broke; nothing is kept\r\n"); break;
+    case NDM_NET_CARD:       printf("fetch: %s\r\n", card_text(s_ans.reason)); break;
+    case NDM_NET_CANCELLED:  printf("fetch: stopped; nothing is kept\r\n"); break;
+    default:                 printf("fetch: %s\r\n", status_text(s_ans.status)); break;
+    }
+}
+
+bool wifi_fetch(const char *url, const char *file)
+{
+    TickType_t moved = xTaskGetTickCount();
+    uint32_t   last = 0u, shown = 0u;
+    bool       stopped = false;
+
+    if (strlen(url) > NDM_NET_URL_MAX || strlen(file) > NDM_NET_FILE_MAX)
+    {
+        printf("fetch: address or file name too long\r\n");
+        return false;
+    }
+    if (!ndm_link_up())
+    {
+        printf("fetch: no link to the S3 (see: advanced on, link)\r\n");
+        return false;
+    }
+    if (!ndm_link_net_fetch(url, file))
+    {
+        printf("fetch: a wifi command is still running\r\n");
+        return false;
+    }
+    for (;;)
+    {
+        int c = getchar_timeout_us(0);
+
+        ndm_link_net_get(&s_ans);
+        if (s_ans.state == NDM_NET_CLI_ENDED)
+            break;
+        if (s_ans.done != last)
+        {
+            last  = s_ans.done;
+            moved = xTaskGetTickCount();
+        }
+        if (last - shown >= 256u * 1024u)
+        {
+            shown = last;
+            if (s_ans.total != 0u)
+                printf("  %lu of %lu KB\r\n", (unsigned long)(last / 1024u), (unsigned long)(s_ans.total / 1024u));
+            else
+                printf("  %lu KB\r\n", (unsigned long)(last / 1024u));
+        }
+        if (!stopped && (c == 0x03 || c == 0x1B))    /* Ctrl-C, ESC */
+        {
+            stopped = true;
+            printf("fetch: stopping...\r\n");
+            ndm_link_net_stop();
+        }
+        if (xTaskGetTickCount() - moved > pdMS_TO_TICKS(FETCH_STALL_MS))
+        {
+            ndm_link_net_stop();                     /* for an S3 that still works on it */
+            vTaskDelay(pdMS_TO_TICKS(200));
+            ndm_link_net_cancel();
+            printf("fetch: the S3 did not answer. If its program is older than this one: link update\r\n");
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (s_ans.status != NDM_NET_OK)
+    {
+        fetch_failed();
+        return false;
+    }
+    printf("fetch: %s, %lu bytes\r\n", file, (unsigned long)s_ans.done);
+    return true;
 }

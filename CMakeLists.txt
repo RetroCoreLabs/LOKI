@@ -477,6 +477,18 @@ if(NDM_ENABLE_LINK)
         src/app/s3update.c               # console `link`, `link update`
         src/app/wifi_cmd.c               # console `wifi`
     )
+    if(NDM_ENABLE_FAT)
+        target_sources(ndmodule_core PRIVATE
+            src/update/ndm_fw_list.c     # what a release holds (host-tested)
+            src/update/ndm_slot.c        # writing a program slot (host-tested)
+            src/update/ndm_slot_fw.c     # ... its flash and boot ROM side, the trial
+            src/app/update_cmd.c         # console `update`
+            lib/libxmsg/src/libxmsg/auth/auth_hash.c   # SHA-256
+        )
+        target_include_directories(ndmodule_core PUBLIC
+            ${CMAKE_CURRENT_LIST_DIR}/src/update ${CMAKE_CURRENT_LIST_DIR}/lib/libxmsg/src)
+        target_link_libraries(ndmodule_core PUBLIC pico_bootrom boot_picobin_headers boot_picoboot_headers)
+    endif()
     if(NDM_ESP_IMAGE)
         configure_file(src/app/s3_image.S.in ${CMAKE_CURRENT_BINARY_DIR}/s3_image.S @ONLY)
         target_sources(ndmodule_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/s3_image.S)
@@ -546,6 +558,12 @@ target_link_libraries(ndmodule_core PUBLIC
 # driving" safety as a flag instead of as four separate programs.
 add_executable(ndmodule src/main.c)
 target_link_libraries(ndmodule PRIVATE ndmodule_core)
+
+# The version in the program's own header, for the RP2350's choice between two
+# program slots (src/update/ndm_slot_fw.h): the higher one starts.
+math(EXPR NDM_VERSION_LOW "${PROJECT_VERSION_MINOR} * 256 + ${PROJECT_VERSION_PATCH}")
+target_compile_definitions(ndmodule PRIVATE
+    PICO_CRT0_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} PICO_CRT0_VERSION_MINOR=${NDM_VERSION_LOW})
 
 # Console is USB CDC. UART stdio stays off: GPIO0/1 carry the companion (ESP32)
 # INT lines on the card, so stdio must not claim them.

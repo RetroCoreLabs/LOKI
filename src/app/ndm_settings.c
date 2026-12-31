@@ -27,7 +27,9 @@
 #define NDM_SETTINGS_VERSION 2u             /* bumped: added dbg_log_pins */
 
 /* Offset of the reserved sector = the very last sector of flash (past the
- * firmware image). XIP_BASE + offset is its read-only memory-mapped address. */
+ * firmware image). Read through the window that shows the flash as it is: when
+ * the firmware runs from an update slot, the chip moves the normal window
+ * (XIP_BASE) to the start of that slot. flash_range_*() take fixed offsets. */
 #define NDM_SETTINGS_OFFSET  (PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE)
 
 /* On-flash record. Kept well under one 256-byte program page. */
@@ -58,7 +60,7 @@ static uint32_t crc32(const uint8_t *p, size_t n)
 bool ndm_settings_load(ndm_settings *out)
 {
     const ndm_settings_store *f =
-        (const ndm_settings_store *)(XIP_BASE + NDM_SETTINGS_OFFSET);
+        (const ndm_settings_store *)(XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + NDM_SETTINGS_OFFSET);
 
     if (out == NULL)
         return false;

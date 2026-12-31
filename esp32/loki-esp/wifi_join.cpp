@@ -9,6 +9,7 @@
 
 #include "wifi_join.h"
 #include "ping.h"
+#include "fetch.h"
 
 typedef enum
 {
@@ -126,7 +127,19 @@ static bool op_ping(void *ctx, const char *host)
     return ping_start(host);
 }
 
-static const ndm_net_ops OPS = { op_state, op_scan, op_join, op_ping, op_forget };
+static uint8_t op_fetch(void *ctx, const char *url, const char *file)
+{
+    (void)ctx;
+    return (s_try == TRY_NONE && up()) ? fetch_start(url, file) : (uint8_t)NDM_NET_NOT_JOINED;
+}
+
+static void op_stop(void *ctx)
+{
+    (void)ctx;
+    fetch_stop();
+}
+
+static const ndm_net_ops OPS = { op_state, op_scan, op_join, op_ping, op_forget, op_fetch, op_stop };
 
 /* ---- a new network ------------------------------------------------------- */
 
@@ -274,6 +287,7 @@ void wifi_begin(loki_settings *s, ndm_esp_link *l)
 void wifi_poll(uint32_t now_ms)
 {
     ping_poll(&s_srv, s_try == TRY_NONE && up());
+    fetch_poll(&s_srv);
     light_poll(now_ms);
     if (s_try != TRY_NONE)
     {

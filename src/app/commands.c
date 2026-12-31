@@ -52,6 +52,9 @@ static uint32_t sram_heap_free(void)
 
 #if NDM_ENABLE_LINK
 #include "wifi_cmd.h"         /* `wifi`: the ESP32-S3's network */
+#if NDM_ENABLE_FAT
+#include "update_cmd.h"       /* `update`: new firmware from GitHub */
+#endif
 #include "s3update.h"         /* `link`: the ESP32-S3, its state and its firmware */
 #endif
 
@@ -124,6 +127,9 @@ static const command ROOT_COMMANDS[] = {
 #if NDM_ENABLE_LINK
     { "link",  "ESP32-S3: status; link reset; link update [sd <file>]", s3_link_command, true },
     { "wifi",  "network: wifi scan | wifi join <number> | wifi forget", handle_wifi },
+#if NDM_ENABLE_FAT
+    { "update", "new firmware for LOKI and its S3: start with update help", handle_update },
+#endif
     { "ping",  "ping <address or name>, over the Wi-Fi",        handle_ping },
 #endif
 #if NDM_ENABLE_MEMCARD

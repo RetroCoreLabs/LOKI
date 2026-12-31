@@ -209,6 +209,18 @@ uint32_t nd_busloop_core1_sampled(void)
     return g_core1_sampled;
 }
 
+uint32_t nd_busloop_cycles(void)
+{
+#if NDM_BUS_PIO
+    nd_bus_pio_stats s;
+
+    nd_bus_pio_get_stats(&s);
+    return s.iox_answered + s.ident_answered + s.mem_reads + s.mem_writes + s.dma_words;
+#else
+    return g_core1_sampled;
+#endif
+}
+
 uint32_t nd_busloop_core1_stage(void)
 {
     return g_core1_stage;

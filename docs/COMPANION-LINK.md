@@ -333,7 +333,10 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
 | 0xA5 | `NET_FORGET` | RP → ESP | – → `NET_RESULT` |
 | 0xA6 | `NET_PING` | RP → ESP | name or IPv4 address, 1–63 characters → 4 × `NET_PONG`, then `NET_RESULT` |
 | 0xA7 | `NET_PONG` | ESP → RP | u8 answered (1) or not (0), u16 milliseconds, 4 bytes address pinged; sent as each ping ends |
-| 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined, 7 no address for that name; u8 reason (ESP-IDF code) |
+| 0xA8 | `NET_FETCH` | RP → ESP | u8 length of the address, address (`https://` only, at most 200), file on the SD card (at most 100) → `NET_PROGRESS` now and then, then `NET_RESULT` |
+| 0xA9 | `NET_PROGRESS` | ESP → RP | u32 bytes on the card, u32 bytes in all (0 not known) |
+| 0xAA | `NET_STOP` | RP → ESP | – ends a `NET_FETCH`, which still gets its `NET_RESULT` |
+| 0xAF | `NET_RESULT` | ESP → RP | u8: 0 ok, 1 bad data, 2 busy, 3 radio or settings store failed, 4 not joined, 7 no address for that name; for a fetch also 8 no connection or a wrong certificate, 9 the server has no such file, 10 another HTTP answer, 11 ended too early, 12 SD card; u8 reason (ESP-IDF code; for 10 the HTTP code − 300; for 12 the error code of §6) |
 
 - A new network is **tried first (15 s) and stored only once it has joined**; otherwise the stored one is
   kept and joined again. A network that is lost is joined again at once; a join gets 15 s, and after a
@@ -349,6 +352,60 @@ an offset in sectors, and a request is split into pieces of at most 480 bytes of
   a restart of the ESP the network was up again by itself in 3.6 s; telnet answered on port 23 both times.
   `ping`: an address, a name, an unknown name, an address nobody has, ESC, ten in a row, and with the
   network still down after a restart: each gave the right answer.
+
+- **Fetching a file** (`esp32/loki-esp/fetch.cpp`): the ESP gets it over HTTPS, checks the server's
+  certificate and writes it to LOKI's SD card with `FILE_*`, by the same rules as FTP (§9): the ND-100
+  comes first, an attached image is refused, and the file takes its name only when all of it is there.
+  A fetch and an FTP user exclude each other. Console: `update` (§6.9).
+- Fetched on the rev1 board: 85 bytes and 855,083 bytes from GitHub releases, the large one in 8.3 s
+  with the right checksum on the card; plain `http://` and an expired certificate were refused.
+
+### 6.9 New firmware for LOKI itself
+
+A release on GitHub has these files:
+
+| File | What it is |
+|---|---|
+| `firmware.txt` | the list: version, then size, SHA-256 and build of the two programs below |
+| `loki.bin` | the program for LOKI (the RP2350) |
+| `loki-esp.bin` | the program for the ESP32-S3 |
+| `loki-slots.uf2`, `loki.uf2` | for the first set-up over USB |
+
+**Once, over USB.** The flash must be divided in two places for a program, A and B
+(`src/update/slots.json`). LOKI's settings, at the end of the flash, and the SD card are not touched:
+
+```sh
+picotool load -f loki-slots.uf2
+picotool reboot -f -u
+picotool load -f -x loki.uf2
+```
+
+Use picotool, not a copy to the USB drive: on the RP2350 A2 a file for a divided flash can be refused
+that way (erratum RP2350-E10). A board without this step works as before; `update` then renews the ESP32-S3 only.
+
+**After that, from the console.** `update check` asks GitHub, `update install` fetches and installs,
+`update sd` installs files already in `/update` on the SD card. LOKI never asks GitHub by itself.
+
+- What is already running is not installed again: the list's builds are compared with those that run.
+- Both files are fetched and checked (size, SHA-256) before anything changes. Then the ESP32-S3 (§6.7),
+  then LOKI. The list is not signed: it is trusted because it comes over HTTPS from this project.
+- **The ND-100 comes first.** Writing the flash stops both cores for tens of milliseconds at a time, so
+  LOKI refuses while the ND-100 uses it, and stops if it begins to. Stop SINTRAN first.
+- The new program goes into the place that is not running. Its first sector is erased first and written
+  last, so a half-written program is never started.
+- LOKI restarts into it **on trial**. After 6 s with both cores running it confirms the program and
+  restarts once more. If it hangs, the RP2350's own watchdog (16.7 s) starts the old program again; the
+  same after a crash or a power cut.
+
+- Run on the rev1 board: three installs, into A and into B, each confirmed after its trial, with the settings
+  unchanged; a file that did not match the list was refused; a program that hangs at its start was replaced
+  by the old one 23 s after the install; a restart in the middle of a trial brought the old one back. ESC stops a
+  fetch. The bus loop's
+  longest pass was 3.64 µs during a fetch and 3.60 µs without (no real bus pins in that build).
+  NOT RUN: a whole update from a release on GitHub, and any of this beside a real ND-100.
+
+Code: `src/update/` (host test `host_fw_update_loki`: the list, damaged files, power lost at every step of the
+writing), `src/app/update_cmd.c`. The files are made by `.github/workflows/release.yml`.
 
 Reserved: 0x60–0x6F LOKI console over the network, 0x80–0x8F block devices (§6.6), 0xE0–0xFF experiments (never in a release).
 
@@ -436,9 +493,6 @@ password and the files travel unencrypted**; use it on a network you trust.
 Not built: **encrypted transfer.** SFTP runs on the SSH server whose size is measured in §11, which also
 gives an encrypted terminal; to check first: whether LibSSH-ESP32 has the server side of SFTP, and the
 RAM one session needs. FTPS needs TLS and a certificate of our own, which clients will warn about.
-
-For updates from GitHub (§12): `src/common/update.cpp` + `update_http.cpp` in the HDLCGW repository have
-the release list and the download over HTTPS.
 
 ## 10. Start-up and reset
 
@@ -529,13 +583,7 @@ the release list and the download over HTTPS.
 2. Terminal server: telnet, menu, `CHAR_*`, line ownership.
 3. HDLC TCP route (server and client), `HDLC_*`.
 4. `FILE_*` and FTP to the SD card, with the in-use rule (§9): done.
-5. Remote update from GitHub releases, only when asked (Ronny, 2026-12-28): one console command checks,
-   another installs, and LOKI never contacts GitHub by itself. The ESP downloads the release files
-   over Wi-Fi (HTTPS) and writes them to LOKI's SD card with `FILE_*`; LOKI checks them, then updates the
-   ESP (§6.7) and itself. Still to build: the release files and their checksum list, the download, and
-   LOKI's own update. For that last one the RP2350 boot ROM has two program slots and "try before you
-   buy" (go back if the new program does not confirm itself); it needs a partition table on the flash,
-   loaded once over USB, that leaves the settings and config sectors at the end of the flash alone.
+5. Updates from GitHub releases, only when asked (§6.9): done.
 6. SSH in front of the same console, and SFTP on it (size checked on the S3, §11; run-time RAM still to measure).
 
 ## 13. Open points

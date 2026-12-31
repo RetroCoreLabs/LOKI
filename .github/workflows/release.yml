@@ -1,0 +1,89 @@
+# Builds the firmware for LOKI and its ESP32-S3.
+#   a tag v<version>   makes a release with the files LOKI's `update` command fetches
+#   started by hand    builds the same files and keeps them with the run; no release
+# The tag must be the version in CMakeLists.txt, or the build stops.
+name: Firmware release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PICO_SDK_VERSION: "2.3.0"
+  ARM_GCC: "15.2.rel1"
+  ESP32_CORE: "3.3.12"
+jobs:
+  s3:
+    # Windows: esp32/loki-esp/build.ps1 is the same build as on a developer's PC.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@$env:ESP32_CORE"
+      - run: .\esp32\loki-esp\build.ps1 -BuildPath "$env:RUNNER_TEMP\loki-esp-build"
+      - run: Copy-Item "$env:RUNNER_TEMP\loki-esp-build\loki-esp.ino.bin" "$env:RUNNER_TEMP\loki-esp.bin"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s3
+          path: ${{ runner.temp }}/loki-esp.bin
+          if-no-files-found: error
+  loki:
+    needs: s3
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: s3
+          path: build
+      - name: Tests on the PC
+        run: |
+          cmake -S test/host -B build-host
+          cmake --build build-host -j 4
+          ctest --test-dir build-host --output-on-failure -j 2
+      - name: Pico SDK and compiler
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          git clone --depth 1 --branch "$PICO_SDK_VERSION" https://github.com/raspberrypi/pico-sdk.git
+          git -C pico-sdk submodule update --init --depth 1 lib/tinyusb lib/mbedtls
+          curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/$ARM_GCC/binrel/arm-gnu-toolchain-$ARM_GCC-x86_64-arm-none-eabi.tar.xz" | tar -xJ
+          echo "PICO_SDK_PATH=$PWD/pico-sdk" >> "$GITHUB_ENV"
+          echo "PICO_TOOLCHAIN_PATH=$PWD/arm-gnu-toolchain-$ARM_GCC-x86_64-arm-none-eabi" >> "$GITHUB_ENV"
+      - name: Firmware
+        run: |
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DNDM_ENABLE_LINK=ON -DNDM_ESP_IMAGE=build/loki-esp.bin
+          ninja -C build/release
+      - name: Release files
+        run: |
+          mkdir build/files
+          cp build/release/ndmodule.bin build/files/loki.bin
+          cp build/release/ndmodule.uf2 build/files/loki.uf2
+          cp build/loki-esp.bin build/files/
+          "$(find build/release/_deps -name picotool -type f -perm -u+x | head -1)" \
+            partition create src/update/slots.json build/files/loki-slots.uf2
+          python3 tools/make_release_list.py build/release build/files/loki.bin \
+            build/files/loki-esp.bin build/files/firmware.txt \
+            ${{ github.ref_type == 'tag' && '"$GITHUB_REF_NAME"' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: build/files
+          if-no-files-found: error
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/files/* --verify-tag --title "LOKI $GITHUB_REF_NAME" --generate-notes

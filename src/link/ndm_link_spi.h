@@ -97,6 +97,8 @@ bool ndm_link_net_scan(void);
 bool ndm_link_net_join(const char *ssid, const char *pass);
 bool ndm_link_net_forget(void);
 bool ndm_link_net_ping(const char *host);
+bool ndm_link_net_fetch(const char *url, const char *file);
+void ndm_link_net_stop(void);      /* the fetch; it still ends with an answer */
 void ndm_link_net_cancel(void);
 void ndm_link_net_get(ndm_net_cli *out);
 

@@ -58,6 +58,7 @@ cannot enter `debug` (an advanced root command) without advanced mode on.
 | `connect <n>` | ✓ | attach the console to a terminal line (BUSSIM) |
 | `link`, `link reset`, `link update`, `link update sd [file]` | ✓ | the ESP32-S3: state of the link and of each HDLC line, restart it, give it the firmware packed in this build or a file from the SD card (built with `NDM_ENABLE_LINK`) |
 | `wifi`, `wifi scan`, `wifi join <number or name>`, `wifi forget` | | the ESP32-S3's network: state, list of networks, join one (asks for the password without showing it; stored only once joined), forget it (built with `NDM_ENABLE_LINK`) |
+| `update`, `update check`, `update install`, `update sd`, `update get <https address> <file>`, `update help` | | new firmware from GitHub, for LOKI and its ESP32-S3: what runs, ask GitHub for the newest release, fetch and install it, install the one in `/update` on the SD card, fetch any file onto the card. Only when typed; see [COMPANION-LINK.md](COMPANION-LINK.md) §6.9 (built with `NDM_ENABLE_LINK` and `NDM_ENABLE_FAT`) |
 | `ping <address or name>` | | the ESP32-S3 pings it four times over the Wi-Fi; prints each answer time; ESC stops (built with `NDM_ENABLE_LINK`) |
 | `hwtest <test>` | ✓ | bench test of a new LOKI board: `pins`, `watch`, `bench`, `loop`, `ctl`, `all`, `bd`, `assert`, `int`, `daisy`, `esp` — bench only, see [BRINGUP-REV1.md](BRINGUP-REV1.md) (not built with a real-pins bus back end) |
 

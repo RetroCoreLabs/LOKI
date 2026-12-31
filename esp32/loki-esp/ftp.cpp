@@ -23,6 +23,7 @@ static WiFiServer    s_ctl_srv(NDM_FTP_PORT);
 static WiFiServer    s_data_srv(NDM_FTP_DATA_PORT);
 static WiFiClient    s_ctl, s_data;
 static bool          s_ctl_up, s_data_up;
+static bool          s_lent;             /* a download has the file client */
 static bool          s_finishing;        /* the transfer is over, its last bytes are not out yet */
 static uint32_t      s_finish_at;
 static ndm_file_cli  s_file;
@@ -45,6 +46,16 @@ void ftp_begin(ndm_esp_link *link)
     s_ctl_srv.setNoDelay(true);
     s_data_srv.begin();
 }
+
+ndm_file_cli *ftp_file_take(void)
+{
+    if (s_lent || s_ctl_up || (s_file.state != NDM_FC_IDLE && s_file.state != NDM_FC_ENDED))
+        return NULL;
+    s_lent = true;
+    return &s_file;
+}
+
+void ftp_file_give_back(void) { s_lent = false; }
 
 const char *ftp_status(void)
 {
@@ -146,7 +157,7 @@ void ftp_poll(uint32_t now)
         IPAddress  ip = c.localIP();
         uint8_t    a[4] = { ip[0], ip[1], ip[2], ip[3] };
 
-        if (ndm_ftp_connect(&s_ftp, a, now))
+        if (!s_lent && ndm_ftp_connect(&s_ftp, a, now))
         {
             s_ctl    = c;
             s_ctl_up = true;
@@ -155,8 +166,9 @@ void ftp_poll(uint32_t now)
         }
         else
         {
-            static const char busy[] = "421 One connection at a time, and there is one\r\n";
-            (void)send(c.fd(), busy, sizeof(busy) - 1u, MSG_DONTWAIT);
+            const char *busy = s_lent ? "421 LOKI is fetching new firmware; try again soon\r\n"
+                                      : "421 One connection at a time, and there is one\r\n";
+            (void)send(c.fd(), busy, strlen(busy), MSG_DONTWAIT);
             c.stop();
         }
     }
@@ -181,7 +193,7 @@ void ftp_poll(uint32_t now)
             ndm_ftp_hangup(&s_ftp);
         }
     }
-    else
+    else if (!s_lent)
         ndm_ftp_poll(&s_ftp, now);
     /* The last bytes are taken from the file and handed to put() above; close
      * only when the socket has them. */

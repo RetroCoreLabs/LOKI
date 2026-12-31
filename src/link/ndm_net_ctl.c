@@ -11,6 +11,20 @@
 #define FOUND_HDR 2u    /* rssi, flags; then the name                         */
 #define FOUND_SECURED 0x01u
 #define PONG_LEN  7u    /* answered, ms (u16), ip[4]                          */
+#define PROGRESS_LEN 8u /* done, total (u32 each)                             */
+
+static void put_u32(uint8_t *to, uint32_t v)
+{
+    to[0] = (uint8_t)v;
+    to[1] = (uint8_t)(v >> 8);
+    to[2] = (uint8_t)(v >> 16);
+    to[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
 
 /* A name from a message: not zero-ended there. */
 static void take_ssid(char *to, const uint8_t *from, uint16_t n)
@@ -29,6 +43,7 @@ static void cli_end(ndm_net_cli *c, uint8_t status, uint8_t reason)
     c->status = status;
     c->reason = reason;
     c->due    = false;
+    c->stop_due = false;
     memset(c->req, 0, sizeof(c->req));          /* it may hold a password */
 }
 
@@ -82,7 +97,7 @@ bool ndm_net_cli_join(ndm_net_cli *c, const char *ssid, const char *pass)
     c->req[0] = (uint8_t)ns;
     memcpy(&c->req[1], ssid, ns);
     memcpy(&c->req[1u + ns], pass, np);
-    c->req_len = (uint8_t)(1u + ns + np);
+    c->req_len = (uint16_t)(1u + ns + np);
     return true;
 }
 
@@ -93,9 +108,31 @@ bool ndm_net_cli_ping(ndm_net_cli *c, const char *host)
     if (n == 0u || n > NDM_NET_HOST_MAX || !cli_begin(c, NDM_LINK_MSG_NET_PING))
         return false;
     memcpy(c->req, host, n);
-    c->req_len = (uint8_t)n;
+    c->req_len = (uint16_t)n;
     c->n_pong  = 0u;
     return true;
+}
+
+bool ndm_net_cli_fetch(ndm_net_cli *c, const char *url, const char *file)
+{
+    size_t nu = strlen(url), nf = strlen(file);
+
+    if (nu == 0u || nu > NDM_NET_URL_MAX || nf == 0u || nf > NDM_NET_FILE_MAX ||
+        !cli_begin(c, NDM_LINK_MSG_NET_FETCH))
+        return false;
+    c->req[0] = (uint8_t)nu;
+    memcpy(&c->req[1], url, nu);
+    memcpy(&c->req[1u + nu], file, nf);
+    c->req_len = (uint16_t)(1u + nu + nf);
+    c->done    = 0u;
+    c->total   = 0u;
+    return true;
+}
+
+void ndm_net_cli_stop(ndm_net_cli *c)
+{
+    if (c->state == NDM_NET_CLI_RUNNING && c->type == NDM_LINK_MSG_NET_FETCH)
+        c->stop_due = true;
 }
 
 void ndm_net_cli_cancel(ndm_net_cli *c)
@@ -111,12 +148,15 @@ void ndm_net_cli_fill(ndm_net_cli *c, ndm_link_payload *p)
         c->due = false;
         memset(c->req, 0, sizeof(c->req));
     }
+    if (c->stop_due && !c->due && ndm_link_msg_put(p, NDM_LINK_MSG_NET_STOP, c->tag, NULL, 0u))
+        c->stop_due = false;
 }
 
 bool ndm_net_cli_handle(ndm_net_cli *c, const ndm_link_msg *m)
 {
     if (m->type != NDM_LINK_MSG_NET_STATE && m->type != NDM_LINK_MSG_NET_FOUND &&
-        m->type != NDM_LINK_MSG_NET_PONG && m->type != NDM_LINK_MSG_NET_RESULT)
+        m->type != NDM_LINK_MSG_NET_PONG && m->type != NDM_LINK_MSG_NET_PROGRESS &&
+        m->type != NDM_LINK_MSG_NET_RESULT)
         return false;
     if (c->state != NDM_NET_CLI_RUNNING || m->tag != c->tag)
         return true;                            /* an older request: ignore */
@@ -151,6 +191,11 @@ bool ndm_net_cli_handle(ndm_net_cli *c, const ndm_link_msg *m)
             g->ms = (uint16_t)(m->data[1] | (m->data[2] << 8));
             memcpy(g->ip, &m->data[3], 4u);
         }
+    }
+    else if (m->type == NDM_LINK_MSG_NET_PROGRESS && m->len >= PROGRESS_LEN)
+    {
+        c->done  = get_u32(&m->data[0]);
+        c->total = get_u32(&m->data[4]);
     }
     else if (m->type == NDM_LINK_MSG_NET_RESULT && m->len >= 2u)
     {
@@ -226,9 +271,19 @@ void ndm_net_srv_pong(ndm_net_srv *s, const uint8_t ip[4], bool ok, uint32_t ms)
     memcpy(g->ip, ip, 4u);
 }
 
+void ndm_net_srv_progress(ndm_net_srv *s, uint32_t done, uint32_t total)
+{
+    if (!s->wanted || !s->fetching)
+        return;
+    s->done         = done;
+    s->total        = total;
+    s->progress_due = true;
+}
+
 void ndm_net_srv_end(ndm_net_srv *s, uint8_t status, uint8_t reason)
 {
-    s->working = false;
+    s->working  = false;
+    s->fetching = false;
     if (!s->wanted)
         return;                                 /* the RP2350 restarted meanwhile */
     s->wanted     = false;
@@ -254,6 +309,8 @@ static void srv_start(ndm_net_srv *s, uint8_t tag)
     s->n_sent     = 0u;
     s->n_pong      = 0u;
     s->n_pong_sent = 0u;
+    s->fetching     = false;
+    s->progress_due = false;
 }
 
 static void srv_join(ndm_net_srv *s, const ndm_link_msg *m)
@@ -294,6 +351,31 @@ static void srv_ping(ndm_net_srv *s, const ndm_link_msg *m)
         ndm_net_srv_end(s, NDM_NET_FAILED, 0u);
 }
 
+static void srv_fetch(ndm_net_srv *s, const ndm_link_msg *m)
+{
+    char     url[NDM_NET_URL_MAX + 1u];
+    char     file[NDM_NET_FILE_MAX + 1u];
+    uint16_t nu = (m->len > 0u) ? m->data[0] : 0u;
+    uint16_t nf;
+    uint8_t  rc;
+
+    if (nu == 0u || nu > NDM_NET_URL_MAX || m->len <= 1u + nu || m->len - 1u - nu > NDM_NET_FILE_MAX)
+    {
+        srv_refuse(s, m->tag, NDM_NET_BAD_DATA);
+        return;
+    }
+    nf = (uint16_t)(m->len - 1u - nu);
+    memcpy(url, &m->data[1], nu);
+    url[nu] = '\0';
+    memcpy(file, &m->data[1u + nu], nf);
+    file[nf] = '\0';
+    srv_start(s, m->tag);
+    s->fetching = true;
+    rc = s->ops->fetch(s->ctx, url, file);
+    if (rc != NDM_NET_OK)
+        ndm_net_srv_end(s, rc, 0u);
+}
+
 bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
 {
     switch (m->type)
@@ -306,7 +388,12 @@ bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
     case NDM_LINK_MSG_NET_JOIN:
     case NDM_LINK_MSG_NET_FORGET:
     case NDM_LINK_MSG_NET_PING:
+    case NDM_LINK_MSG_NET_FETCH:
         break;
+    case NDM_LINK_MSG_NET_STOP:                 /* one that comes too late: nothing to do */
+        if (s->fetching && s->wanted && m->tag == s->tag)
+            s->ops->stop(s->ctx);
+        return true;
     default:
         return false;
     }
@@ -321,6 +408,10 @@ bool ndm_net_srv_handle(ndm_net_srv *s, const ndm_link_msg *m)
     else if (m->type == NDM_LINK_MSG_NET_PING)
     {
         srv_ping(s, m);
+    }
+    else if (m->type == NDM_LINK_MSG_NET_FETCH)
+    {
+        srv_fetch(s, m);
     }
     else if (m->type == NDM_LINK_MSG_NET_SCAN)
     {
@@ -375,6 +466,14 @@ void ndm_net_srv_fill(ndm_net_srv *s, ndm_link_payload *p)
             return;
         s->n_pong_sent++;
     }
+    if (s->progress_due)
+    {
+        put_u32(&d[0], s->done);
+        put_u32(&d[4], s->total);
+        if (!ndm_link_msg_put(p, NDM_LINK_MSG_NET_PROGRESS, s->tag, d, PROGRESS_LEN))
+            return;                             /* before the result, always */
+        s->progress_due = false;
+    }
     if (!s->result_due)
         return;
     while (s->n_sent < s->n_found)              /* the list before its result */
@@ -399,5 +498,8 @@ void ndm_net_srv_peer_reset(ndm_net_srv *s)
     s->state_due  = false;
     s->refuse_due = false;
     s->result_due = false;
-    s->n_pong_sent = s->n_pong;                 /* what is not sent yet: drop */
+    s->n_pong_sent  = s->n_pong;                /* what is not sent yet: drop */
+    s->progress_due = false;
+    if (s->fetching)
+        s->ops->stop(s->ctx);                   /* nobody waits for it, and its file is lost */
 }

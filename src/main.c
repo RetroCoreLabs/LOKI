@@ -94,6 +94,9 @@ void ndm_live_fault_scratch(uint32_t out[4])
 #endif
 #if NDM_ENABLE_LINK
 #include "ndm_link_spi.h"
+#if NDM_ENABLE_FAT
+#include "ndm_slot_fw.h"                 /* a new program on trial */
+#endif
 #endif
 
 /*
@@ -169,6 +172,12 @@ int main(void)
     /* On-board LED: keepalive heartbeat that switches to disk-I/O activity on the
      * first block op and falls back after 30 s idle (see ndm_led.c). */
     ndm_led_start();
+
+#if NDM_ENABLE_LINK && NDM_ENABLE_FAT
+    /* If this program was just installed by `update`: keep it once it has run
+     * for some seconds. Does nothing on any other start. */
+    ndm_slot_trial_start();
+#endif
 
     vTaskStartScheduler();
 

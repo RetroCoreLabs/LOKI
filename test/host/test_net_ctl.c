@@ -14,7 +14,9 @@
 /* ---- the sketch's part: a radio that does what the test says ---- */
 static struct
 {
-    int  scans, joins, forgets, pings;
+    int  scans, joins, forgets, pings, fetches, stops;
+    char url[NDM_NET_URL_MAX + 1u], file[NDM_NET_FILE_MAX + 1u];
+    uint8_t fetch_rc;
     char host[NDM_NET_HOST_MAX + 1u];
     bool refuse;
     char ssid[NDM_NET_SSID_MAX + 1u], pass[NDM_NET_PASS_MAX + 1u];
@@ -29,7 +31,12 @@ static bool r_join(void *c, const char *s, const char *p)
 }
 static bool r_forget(void *c) { (void)c; R.forgets++; return !R.refuse; }
 static bool r_ping(void *c, const char *h) { (void)c; R.pings++; strcpy(R.host, h); return !R.refuse; }
-static const ndm_net_ops OPS = { r_state, r_scan, r_join, r_ping, r_forget };
+static uint8_t r_fetch(void *c, const char *u, const char *f)
+{
+    (void)c; R.fetches++; strcpy(R.url, u); strcpy(R.file, f); return R.fetch_rc;
+}
+static void r_stop(void *c) { (void)c; R.stops++; }
+static const ndm_net_ops OPS = { r_state, r_scan, r_join, r_ping, r_forget, r_fetch, r_stop };
 
 static ndm_link_arq     g_arq;
 static ndm_net_cli      g_cli;
@@ -356,6 +363,93 @@ int main(void)
         CHECK(!g_srv.result_due && g_srv.n_pong_sent == g_srv.n_pong, "nobody waits after a restart");
         R.refuse = true;
         CHECK(ndm_net_cli_ping(&g_cli, "e"), "asked"); pump(10); ended(NDM_NET_FAILED, "did not start");
+        CHECK_EQ(g_el.unknown_msgs, 0u, "no unknown message");
+    }
+
+    printf("8. fetching a file\n");
+    {
+        char u201[202], f101[102];
+        unsigned i;
+
+        memset(u201, 'u', 201u); u201[201] = '\0';
+        memset(f101, 'f', 101u); f101[101] = '\0';
+        fresh();
+        CHECK(!ndm_net_cli_fetch(&g_cli, "", "/a") && !ndm_net_cli_fetch(&g_cli, "https://a", "") &&
+              !ndm_net_cli_fetch(&g_cli, u201, "/a") && !ndm_net_cli_fetch(&g_cli, "https://a", f101),
+              "impossible ones refused here");
+        u201[200] = '\0'; f101[100] = '\0';
+        CHECK(ndm_net_cli_fetch(&g_cli, u201, f101), "the longest ones");
+        pump(10);
+        CHECK(strcmp(R.url, u201) == 0 && strcmp(R.file, f101) == 0, "arrive whole");
+        ndm_net_srv_progress(&g_srv, 70000u, 1337612u);
+        pump(6);
+        CHECK(g_cli.state == NDM_NET_CLI_RUNNING && g_cli.done == 70000u && g_cli.total == 1337612u, "how far it is");
+        CHECK(ndm_net_cli_get(&g_cli) == false, "one at a time");
+        ndm_net_srv_progress(&g_srv, 1337612u, 1337612u);
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        pump(10);
+        ended(NDM_NET_OK, "done");
+        CHECK_EQ(g_cli.done, 1337612u, "the last progress comes before the result");
+
+        CHECK(ndm_net_cli_fetch(&g_cli, "https://a", "/b"), "asked");
+        CHECK(g_cli.done == 0u && g_cli.total == 0u, "from the start again");
+        ndm_net_cli_stop(&g_cli);                       /* before it has even gone out */
+        pump(10);
+        CHECK_EQ(R.stops, 1, "stopped, after it was started");
+        CHECK_EQ(R.fetches, 2, "once");
+        CHECK(g_cli.state == NDM_NET_CLI_RUNNING, "waits for the end");
+        ndm_net_srv_end(&g_srv, NDM_NET_CANCELLED, 0u);
+        pump(10);
+        ended(NDM_NET_CANCELLED, "stopped");
+        ndm_net_cli_stop(&g_cli);
+        pump(10);
+        CHECK_EQ(R.stops, 1, "nothing runs: nothing to stop");
+
+        R.fetch_rc = NDM_NET_BUSY;
+        CHECK(ndm_net_cli_fetch(&g_cli, "https://a", "/b"), "asked");
+        pump(10);
+        ended(NDM_NET_BUSY, "the sketch says why not");
+        R.fetch_rc = NDM_NET_OK;
+
+        CHECK(ndm_net_cli_ping(&g_cli, "a"), "asked");
+        pump(10);
+        ndm_net_srv_progress(&g_srv, 1u, 2u);
+        CHECK(!g_srv.progress_due, "no progress of something else");
+        ndm_net_srv_end(&g_srv, NDM_NET_OK, 0u);
+        pump(10);
+
+        g_damage = 3u;
+        CHECK(ndm_net_cli_fetch(&g_cli, "https://a", "/b"), "asked");
+        for (i = 1u; i <= 50u; i++)
+        {
+            pump(5);
+            ndm_net_srv_progress(&g_srv, i, 50u);
+        }
+        ndm_net_srv_end(&g_srv, NDM_NET_CARD, NDM_LINK_ERR_FULL);
+        pump(200);
+        g_damage = 0u;
+        ended(NDM_NET_CARD, "over damaged frames");
+        CHECK(g_cli.reason == NDM_LINK_ERR_FULL && g_cli.done == 50u, "with its reason");
+
+        i = (unsigned)R.stops;
+        CHECK(ndm_net_cli_fetch(&g_cli, "https://a", "/b"), "asked");
+        pump(10);
+        rp_boot(204u);
+        pump(20);
+        CHECK_EQ(R.stops, i + 1u, "LOKI restarted: the fetch is given up");
+        ndm_net_srv_end(&g_srv, NDM_NET_CANCELLED, 0u);
+        CHECK(!g_srv.result_due, "and nobody waits for its result");
+        {
+            uint8_t d[8] = { 3u, 'u', 'r', 'l' };
+            ndm_link_msg m = { NDM_LINK_MSG_NET_FETCH, 9u, 4u, d };
+            int n = R.fetches;
+
+            CHECK(ndm_net_srv_handle(&g_srv, &m) && g_srv.refuse_due, "no file name: refused");
+            g_srv.refuse_due = false;
+            m.len = 0u;
+            CHECK(ndm_net_srv_handle(&g_srv, &m) && g_srv.refuse_due, "empty: refused");
+            CHECK_EQ(R.fetches, n, "nothing was started");
+        }
         CHECK_EQ(g_el.unknown_msgs, 0u, "no unknown message");
     }
 

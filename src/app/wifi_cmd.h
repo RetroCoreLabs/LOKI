@@ -15,9 +15,16 @@
 #ifndef WIFI_CMD_H
 #define WIFI_CMD_H
 
+#include <stdbool.h>
+
 void handle_wifi(const char *args);
 
 /** `ping <address or name>`: the S3 pings it over the Wi-Fi. */
 void handle_ping(const char *args);
+
+/** Let the S3 fetch `url` (https://) into `file` on the SD card. Prints how far
+ *  it is and what went wrong; ESC or Ctrl-C stops it. @return true if `file` is
+ *  there, whole. */
+bool wifi_fetch(const char *url, const char *file);
 
 #endif /* WIFI_CMD_H */

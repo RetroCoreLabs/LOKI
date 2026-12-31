@@ -23,6 +23,9 @@ extern "C" {
  * was last compiled, not the day the firmware was built. */
 const char *ndm_build_text(void);
 
+/** Only the git revision: what a release's firmware.txt names. */
+const char *ndm_build_rev(void);
+
 /** `build` console command handler. */
 void handle_build(const char *args);
 
