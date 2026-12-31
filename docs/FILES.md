@@ -2,7 +2,7 @@
 
 Everything to download for LOKI rev 1 in one place: the ND-100 controller card with an Olimex
 RP2350-PICO2-BB48R and an ESP32-S3 companion. Re-routed 2026-12-15 with the stronger bus drivers
-and the BERROR input ([the bus drive review](BUS-INTERFACE-HW.md)); not fabricated yet.
+and the BERROR input ([the bus drive review](BUS-INTERFACE-HW.md)); made, not yet in a backplane.
 
 **[Open the interactive BOM](hardware/loki-rev1-ibom.html)** ·
 **[Download the gerbers](../hardware/kicad/rev1/vector-rev1/LOKI-manufacturing/LOKI-gerbers.zip)**

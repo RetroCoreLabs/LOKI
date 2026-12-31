@@ -30,7 +30,7 @@ Made with the KiCad plugin *Interactive Html BOM* 2.12.0 (`org_openscopeproject_
 run from the command line so that it can be repeated:
 
 ```
-"C:\Program Files\KiCad\9.0\bin\python.exe" ^
+"%ProgramFiles%\KiCad\9.0\bin\python.exe" ^
   "%USERPROFILE%\OneDrive\Documents\KiCad\9.0\3rdparty\plugins\org_openscopeproject_InteractiveHtmlBom\generate_interactive_bom.py" ^
   --no-browser --dest-dir <repo>\docs\hardware --name-format loki-rev1-ibom ^
   --include-tracks --include-nets --highlight-pin1 all ^

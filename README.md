@@ -13,6 +13,9 @@ for a real ND-100 / ND-110 / ND-120 computer, using an RP2350 microcontroller.**
 
 *(Formerly NDModulE — the old name is still in code identifiers such as `ndmodule` and `NDM_*`.)*
 
+[![release](https://img.shields.io/github/v/release/RetroCoreLabs/LOKI)](https://github.com/RetroCoreLabs/LOKI/releases/latest)
+[![firmware](https://github.com/RetroCoreLabs/LOKI/actions/workflows/release.yml/badge.svg)](https://github.com/RetroCoreLabs/LOKI/actions/workflows/release.yml)
+[![docs](https://github.com/RetroCoreLabs/LOKI/actions/workflows/docs.yml/badge.svg)](https://retrocorelabs.github.io/LOKI/)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
 [Status](#status) · [Quick start](#quick-start) · [Building from source](#building-from-source) ·
@@ -22,7 +25,8 @@ This repository holds the card's **firmware** (C, FreeRTOS, pico-sdk), its **KiC
 its design documents.
 
 Documentation site, with search and every document in a menu: <https://retrocorelabs.github.io/LOKI/>.
-Source and issues: <https://github.com/RetroCoreLabs/LOKI>.
+Source and issues: <https://github.com/RetroCoreLabs/LOKI>. Ready-made firmware:
+[the newest release](https://github.com/RetroCoreLabs/LOKI/releases/latest), and how to [load it](#quick-start).
 
 ![LOKI rev1: the card in 3D, with the DIN 41612 backplane connector, the bus latches and the sockets for the two modules](docs/hardware/loki-rev1-3d.png)
 
@@ -61,17 +65,16 @@ same `.c` run in Verilator and on the card.
 
 Only what has been checked:
 
-- **Firmware runs on the Olimex RP2350-PICO2-BB48R module** on the bench, with no bus attached: USB
-  console, SD card, media manager, NDFS, and the virtual bus harness (devices driven from the
-  console, no pins). See [Testing](docs/TESTING.md) for what was proven where.
+- **Firmware runs on the rev1 board** (Olimex RP2350-PICO2-BB48R module and ESP32-S3) on the bench, with no
+  bus attached: USB console, SD card, Wi-Fi, updates from GitHub, media manager, NDFS, and the virtual bus
+  harness (devices driven from the console, no pins). See [Testing](docs/TESTING.md) for what was proven where.
 - **Real bus pins: not run on hardware.** Two pin back ends exist, both off by default and marked
   unvalidated in `CMakeLists.txt`: `NDM_ENABLE_BUSGPIO` (polled gpio, for the slow Tang rig) and
   `NDM_BUS_PIO` (the PIO bus engine, for a real ND-100; simulated on the host only).
 - **Tang Nano 20K rig:** 33 wires between the Olimex module and an ND-120 in a Tang Nano 20K
   ([Tang rig](docs/TANG-RIG.md)). Nothing is wired yet.
-- **Board rev1:** re-placed and re-routed in KiCad on 2026-12-15 for the current schematic
-  (DRC and schematic parity clean); gerber, drill, BOM and placement files regenerated the same day.
-  Not fabricated yet — see [Hardware](docs/HARDWARE.md) for what to confirm before ordering.
+- **Board rev1:** made, with both modules running in it. It has not been in a backplane yet. See
+  [Hardware](docs/HARDWARE.md).
 
 ## Prerequisites
 
@@ -86,6 +89,22 @@ Only what has been checked:
 
 ## Quick start
 
+Load the [newest release](https://github.com/RetroCoreLabs/LOKI/releases/latest): `loki-slots.uf2` and `loki.uf2`.
+You need [picotool](https://github.com/raspberrypi/picotool). Hold the module's BOOT button while you plug in its USB
+cable, then:
+
+```sh
+picotool load -f loki-slots.uf2    # once: divides the flash in two places for a program
+picotool reboot -f -u
+picotool load -f -x loki.uf2
+```
+
+Open the board's USB serial port in a terminal and type `help`. Later versions need no cable: with an SD card in and
+[Wi-Fi set up](docs/COMPANION-LINK.md), type `update install`. This release is for the bench: it does not
+drive the ND-100 bus.
+
+To build it yourself:
+
 ```sh
 git clone --recursive https://github.com/RetroCoreLabs/LOKI.git
 cd LOKI
@@ -93,8 +112,6 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 ninja -C build                     # makes build/ndmodule.uf2
 picotool load -fx build/ndmodule.uf2   # board in BOOTSEL mode
 ```
-
-Then open the board's USB serial port in a terminal and type `help`.
 
 ## Building from source
 

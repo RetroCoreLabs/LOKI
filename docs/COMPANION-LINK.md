@@ -403,7 +403,8 @@ that way (erratum RP2350-E10). A board without this step works as before; `updat
   by the old one 23 s after the install; a restart in the middle of a trial brought the old one back. ESC stops a
   fetch. The bus loop's
   longest pass was 3.64 µs during a fetch and 3.60 µs without (no real bus pins in that build).
-  NOT RUN: a whole update from a release on GitHub, and any of this beside a real ND-100.
+  A whole update from a release on GitHub, LOKI and ESP32-S3 both, went through as well.
+  NOT RUN: any of this beside a real ND-100.
 
 Code: `src/update/` (host test `host_fw_update_loki`: the list, damaged files, power lost at every step of the
 writing), `src/app/update_cmd.c`. The files are made by `.github/workflows/release.yml`.
