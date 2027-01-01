@@ -58,7 +58,7 @@ endif()
 include(pico_sdk_import.cmake)
 
 project(NDModulE
-    VERSION 0.1.0
+    VERSION 0.2.0
     LANGUAGES C CXX ASM
     DESCRIPTION "ND Controller card Emulator - RP2350 on the ND-100 bus"
 )
