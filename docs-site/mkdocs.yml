@@ -36,7 +36,11 @@ theme:
       scheme: slate
       toggle: {icon: material/brightness-4, name: Switch to system preference}
   features:
-    - navigation.indexes
+    # All menus are on the left: the headings of the open page stand in the page tree, under
+    # the page, not in a column on the right. navigation.indexes is left out because the
+    # headings of a section's own page would then be in no menu; that page is an entry of its
+    # own in the tree, named "Overview" (hooks.py).
+    - toc.integrate
     # a small site: show the whole page tree open, not folded sections
     - navigation.expand
     - navigation.path

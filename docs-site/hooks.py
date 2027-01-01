@@ -116,6 +116,11 @@ def _collapse(item, parent):
         return _collapse(children[0], parent)
     item.parent = parent
     item.children = [_collapse(child, item) for child in children]
+    # The folder's own page (its README) is the first entry of the folder, named "Overview".
+    for child in item.children:
+        file = getattr(child, "file", None)
+        if file is not None and os.path.basename(file.src_uri).lower() in ("readme.md", "index.md"):
+            child.title = "Overview"
     return item
 
 
